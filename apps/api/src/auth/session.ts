@@ -15,6 +15,7 @@ interface SessionRow {
   company_id: string | null;
   idle_expires_at: Date;
   absolute_expires_at: Date;
+  preferred_locale: AuthUser['preferredLocale'];
   customer_username: string | null;
   customer_status: string | null;
   customer_must_change: boolean | null;
@@ -143,7 +144,7 @@ export async function findSession(
   const result = await pool.query<SessionRow>(
     `SELECT s.id, s.user_type, s.customer_user_id, s.internal_user_id, s.company_id,
             s.idle_expires_at, s.absolute_expires_at,
-            cu.username AS customer_username, cu.status AS customer_status,
+            cu.preferred_locale, cu.username AS customer_username, cu.status AS customer_status,
             cu.must_change_password AS customer_must_change,
             (cu.password_reminder_dismissed_at IS NOT NULL) AS customer_reminder_dismissed,
             c.customer_code, c.short_name AS company_name, c.status AS company_status,
@@ -192,6 +193,7 @@ export async function findSession(
       type: 'customer',
       username: row.customer_username,
       displayName: row.customer_username,
+      preferredLocale: row.preferred_locale,
       companyId: row.company_id,
       companyCode: row.customer_code ?? undefined,
       companyName: row.company_name ?? undefined,

@@ -640,6 +640,42 @@ describeDb('authentication, RBAC and session isolation', () => {
     expect((await sales1.agent.get('/api/admin/audit-logs')).status).toBe(403);
   });
 
+  it('persists language per account across devices without granting preview or stale-tab writes', async () => {
+    const route = '/api/auth/locale';
+    const account = await loggedInAgent('AK000101A');
+    const id = account.response.body.user.id;
+    expect(account.response.body.user.preferredLocale).toBeNull();
+    const siblingId = randomUUID();
+    await pool.query(
+      `INSERT INTO customer_users (id, company_id, username, account_letter, password_hash, must_change_password)
+       VALUES ($1, $2, 'AK000101Z', 'Z', $3, false)`, [siblingId, companyAId, await hashPassword(PASSWORD)]
+    );
+    const sibling = await loggedInAgent('AK000101Z');
+    const admin = await loggedInAgent('admin.one@example.test');
+    const body = { expectedAccountId: id, locale: 'fr' };
+    expect((await request(app).put(route).send(body)).status).toBe(401);
+    expect((await account.agent.put(route).send(body)).status).toBe(403);
+    expect((await put(admin.agent, route, body, admin.csrfToken)).status).toBe(403);
+    expect((await put(sibling.agent, route, body, sibling.csrfToken)).status).toBe(409);
+    for (const locale of ['zh', 'de', '', null, {}, 5]) {
+      expect((await put(account.agent, route, { ...body, locale }, account.csrfToken)).status).toBe(400);
+    }
+    expect((await put(account.agent, route, { ...body, userId: siblingId }, account.csrfToken)).status).toBe(400);
+    for (const locale of ['zh-CN', 'en', 'es', 'fr', 'fr']) {
+      const response = await put(account.agent, route, { ...body, locale }, account.csrfToken);
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({ locale });
+      expect((await account.agent.get('/api/auth/session')).body.user.preferredLocale).toBe(locale);
+      expect((await sibling.agent.get('/api/auth/session')).body.user.preferredLocale).toBeNull();
+    }
+    const fresh = await loggedInAgent('AK000101A');
+    expect(fresh.response.body.user.preferredLocale).toBe('fr');
+    const audit = await pool.query("SELECT details FROM audit_logs WHERE actor_id=$1 AND action='LANGUAGE_CHANGED'", [id]);
+    expect(audit.rowCount).toBe(4);
+    await expect(pool.query("UPDATE customer_users SET preferred_locale = 'xx' WHERE id=$1", [id]))
+      .rejects.toMatchObject({ code: '23514' });
+  });
+
   it('allows first-login reminder dismissal without changing the password and persists it across logins', async () => {
     const first = await loggedInAgent('AK000103A', TEMP_PASSWORD);
     expect(first.response.status).toBe(200);

@@ -12,6 +12,7 @@ export interface AuthUser {
   companyName?: string;
   roles: string[];
   permissions: string[];
+  preferredLocale?: 'en' | 'zh-CN' | 'es' | 'fr' | null;
   mustChangePassword: boolean;
   passwordReminderDismissed: boolean;
 }

@@ -34,6 +34,7 @@ interface CustomerRow {
   must_change_password: boolean;
   password_reminder_dismissed_at: Date | null;
   status: string;
+  preferred_locale: AuthUser['preferredLocale'];
   company_status: string;
   customer_code: string;
   company_name: string;
@@ -74,6 +75,7 @@ function customerAuthUser(row: CustomerRow): AuthUser {
     username: row.username,
     displayName: row.username,
     companyId: row.company_id,
+    preferredLocale: row.preferred_locale,
     companyCode: row.customer_code,
     companyName: row.company_name,
     roles: ['customer'],
@@ -115,7 +117,7 @@ async function lockCredentials(
     await client.query('SELECT id FROM customer_companies WHERE id = $1 FOR SHARE', [companyId]);
     const result = await client.query<CustomerRow>(
       `SELECT cu.id, cu.company_id, cu.username, cu.password_hash,
-              cu.must_change_password, cu.password_reminder_dismissed_at, cu.status,
+              cu.preferred_locale, cu.must_change_password, cu.password_reminder_dismissed_at, cu.status,
               c.status AS company_status, c.customer_code, c.short_name AS company_name
        FROM customer_users cu JOIN customer_companies c ON c.id = cu.company_id
        WHERE cu.id = $1 AND cu.company_id = $2 FOR UPDATE OF cu`,
@@ -165,7 +167,7 @@ export async function login(
 
   const customer = await pool.query<CustomerRow>(
     `SELECT cu.id, cu.company_id, cu.username, cu.password_hash,
-            cu.must_change_password, cu.password_reminder_dismissed_at, cu.status,
+            cu.preferred_locale, cu.must_change_password, cu.password_reminder_dismissed_at, cu.status,
             c.status AS company_status, c.customer_code, c.short_name AS company_name
      FROM customer_users cu
      JOIN customer_companies c ON c.id = cu.company_id
@@ -355,6 +357,48 @@ export async function dismissPasswordReminder(pool: DbPool, auth: AuthContext): 
       action: 'PASSWORD_REMINDER_DISMISSED', targetType: auth.user.type === 'customer' ? 'customer_user' : 'internal_user', targetId: auth.user.id,
     });
     return { ...current.user, passwordReminderDismissed: true };
+  });
+}
+
+// Compare the account ID supplied by the open page to the live session. It
+// is a precondition for stale tabs and never selects the account being updated.
+export async function setCustomerLocale(pool: DbPool, auth: AuthContext, input: unknown) {
+  if (auth.user.type !== 'customer' || !auth.user.companyId) {
+    throw new HttpError(403, 'forbidden', 'Customer access required.');
+  }
+  if (!input || typeof input !== 'object' || Array.isArray(input) ||
+      Object.keys(input).some(key => key !== 'locale' && key !== 'expectedAccountId')) {
+    throw new HttpError(400, 'invalid_request', 'Invalid language preference.');
+  }
+  const { locale, expectedAccountId } = input as Record<string, unknown>;
+  if (expectedAccountId !== auth.user.id) {
+    throw new HttpError(409, 'session_changed', 'Please refresh this page.');
+  }
+  if (locale !== 'en' && locale !== 'zh-CN' && locale !== 'es' && locale !== 'fr') {
+    throw new HttpError(400, 'invalid_locale', 'Unsupported language.');
+  }
+  return withTransaction(pool, async client => {
+    const locked = await lockCredentials(client, 'customer', auth.user.id, auth.user.companyId);
+    const session = await client.query(
+      `SELECT id FROM auth_sessions WHERE id = $1 AND token_hash = $2
+         AND user_type = 'customer' AND customer_user_id = $3 AND company_id = $4
+         AND revoked_at IS NULL AND idle_expires_at > clock_timestamp()
+         AND absolute_expires_at > clock_timestamp() FOR UPDATE`,
+      [auth.sessionId, auth.sessionTokenHash, auth.user.id, auth.user.companyId]
+    );
+    if (!locked || session.rowCount !== 1) {
+      throw new HttpError(401, 'session_expired', 'Your session has expired.');
+    }
+    if (locked.user.preferredLocale !== locale) {
+      await client.query('UPDATE customer_users SET preferred_locale = $1, updated_at = now() WHERE id = $2',
+        [locale, auth.user.id]);
+      await writeAudit(client, {
+        actorType: 'customer', actorId: auth.user.id, actorLabel: locked.user.username,
+        action: 'LANGUAGE_CHANGED', targetType: 'customer_user', targetId: auth.user.id,
+        details: { from: locked.user.preferredLocale, to: locale },
+      });
+    }
+    return { locale };
   });
 }
 
