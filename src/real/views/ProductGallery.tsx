@@ -119,7 +119,7 @@ export const ProductGallery: React.FC<{
               </button>)}
             </div>
             {notice && <p role="status" className="text-xs text-slate-500">{t(notice)}</p>}
-            {selectedSku && <p className="text-xs text-slate-600">{selectedSku.skuCode} · {selectedSku.available} PCS available</p>}
+            {selectedSku && <p className="text-xs text-slate-600">{selectedSku.skuCode} · {customerMessage(locale, '{count} PCS available', {count: selectedSku.available})}</p>}
           </div>
           <button type="button" disabled={!canOrder} onClick={event => { event.currentTarget.focus({ preventScroll: true }); onOrder(); }} data-testid="catalog-gallery-order" className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#ff681e] px-4 text-sm font-bold text-white hover:bg-[#e95b15] disabled:cursor-not-allowed disabled:opacity-50">
             <ShoppingBag className="h-4 w-4" /> {canOrder ? t("Order now") : t("Restocking")}

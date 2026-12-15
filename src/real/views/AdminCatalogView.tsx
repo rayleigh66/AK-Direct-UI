@@ -1,41 +1,75 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, ImagePlus, List, LayoutGrid, Plus, Search, Star, Trash2 } from 'lucide-react';
-import { SelectAllOnFocusInput } from '../../components/ui/SelectAllOnFocusInput';
 import {
-  createProduct,
-  createSku,
-  getPendingOrderImpact,
-  listAdminBrands,
-  listAdminProducts,
-  listSeries,
-  listTags,
-  removeImage,
-  reorderImages,
-  setPrimaryImage,
-  setPublished,
-  updateProduct,
-  updateSku,
-  uploadProductImage,
-} from '../api';
-import type {
-  BrandDto,
-  OrderImpactDto,
-  OrderImpactKind,
-  ProductDto,
-  SeriesDto,
-  SkuDto,
-  TagDto,
-} from '../types';
+  ChevronDown,
+  ChevronUp,
+  Images,
+  LayoutGrid,
+  List,
+  Plus,
+  Search,
+  Upload,
+} from 'lucide-react';
+import { SelectAllOnFocusInput } from '../../components/ui/SelectAllOnFocusInput';
+import { getPendingOrderImpact, listAdminBrands, listSeries, listTags } from '../api';
+import {
+  createProductV1,
+  createSkuV1,
+  listAdminProductsV1,
+  publishProductV1,
+  unpublishProductV1,
+  updateProductV1,
+  updateSkuV1,
+  type SkuWriteInput,
+} from '../api/v1Admin';
+import type { BrandDto, OrderImpactDto, OrderImpactKind, SeriesDto, TagDto } from '../types';
+import type { AdminProductDto, AdminSkuDto } from '../typesV1Admin';
 import { usdFromCents } from '../cart';
 import { ErrorBlock, LoadingBlock } from '../RealWorkspace';
 import { Localized, useInternalLanguage } from '../internalLanguage';
+import {
+  ConfirmDialog,
+  InlineAlert,
+  PublishChecklist,
+  StatusBadge,
+  describeUiError,
+  missingSkuCodesFromError,
+  type PublishBlocker,
+} from '../components/v1';
+import { ProductPackagingPanel } from './v1Admin/ProductPackagingPanel';
+import { ProductHistoryPanel } from './v1Admin/ProductHistoryPanel';
+import { ProductImageManager } from './v1Admin/ProductImageManager';
 
 const inputClass =
-  'w-full h-10 px-3 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#ff681e]';
+  'w-full h-10 px-3 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#ff681e] disabled:bg-slate-50 disabled:text-slate-500';
 const usd = (cents: number) => (cents / 100).toFixed(2);
 
-export const AdminCatalogView: React.FC<{ canWrite: boolean }> = ({ canWrite }) => {
-  const [products, setProducts] = useState<ProductDto[]>([]);
+export interface AdminCatalogViewProps {
+  /** catalog.write: create/edit product & SKU content, packaging, translations. */
+  canWrite: boolean;
+  /** catalog.publish: publish / unpublish. Defaults to canWrite for legacy callers. */
+  canPublish?: boolean;
+  /** media.write: image upload/bind/primary/reorder/remove. Defaults to canWrite. */
+  canMediaWrite?: boolean;
+  /** pricing.base.write: edit SKU base price (and create SKUs). Defaults to canWrite. */
+  canPriceWrite?: boolean;
+  /** catalog.read: view change history. */
+  canReadHistory?: boolean;
+  /** Optional navigation callbacks wired by the workspace. */
+  onOpenImport?: () => void;
+  onOpenMedia?: () => void;
+}
+
+export const AdminCatalogView: React.FC<AdminCatalogViewProps> = ({
+  canWrite,
+  canPublish = canWrite,
+  canMediaWrite = canWrite,
+  canPriceWrite = canWrite,
+  canReadHistory = true,
+  onOpenImport,
+  onOpenMedia,
+}) => {
+  const { t, language } = useInternalLanguage();
+  const [products, setProducts] = useState<AdminProductDto[]>([]);
   const [brands, setBrands] = useState<BrandDto[]>([]);
   const [series, setSeries] = useState<SeriesDto[]>([]);
   const [tags, setTags] = useState<TagDto[]>([]);
@@ -63,7 +97,7 @@ export const AdminCatalogView: React.FC<{ canWrite: boolean }> = ({ canWrite }) 
 
   const refresh = async (): Promise<void> => {
     const [productItems, brandItems, seriesItems, tagItems] = await Promise.all([
-      listAdminProducts(),
+      listAdminProductsV1(),
       listAdminBrands(),
       listSeries(),
       listTags(),
@@ -78,7 +112,7 @@ export const AdminCatalogView: React.FC<{ canWrite: boolean }> = ({ canWrite }) 
     setLoading(true);
     setError('');
     refresh()
-      .catch((err: Error) => setError(err.message))
+      .catch((err: Error) => setError(describeUiError(err, language).message))
       .finally(() => setLoading(false));
   };
 
@@ -92,7 +126,19 @@ export const AdminCatalogView: React.FC<{ canWrite: boolean }> = ({ canWrite }) 
       await refresh();
       setNotice(success);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'The request failed.');
+      setError(describeUiError(err, language).message);
+    }
+  };
+
+  /** Refresh after a panel already performed its own API call + local error handling. */
+  const onSaved = async (success: string) => {
+    setError('');
+    setNotice('');
+    try {
+      await refresh();
+      setNotice(success);
+    } catch (err) {
+      setError(describeUiError(err, language).message);
     }
   };
 
@@ -113,19 +159,32 @@ export const AdminCatalogView: React.FC<{ canWrite: boolean }> = ({ canWrite }) 
     <div className="space-y-4">
       {error && <ErrorBlock message={error} onRetry={load} />}
       {notice && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
+        <div
+          role="status"
+          data-testid="product-notice"
+          className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800"
+        >
           {notice}
         </div>
+      )}
+      {!canWrite && (
+        <InlineAlert tone="info" testId="product-readonly-note">
+          {t(
+            'Read-only catalogue. Creating and editing products requires catalog.write; publishing requires catalog.publish; images require media.write; base prices require pricing.base.write.',
+            '产品目录为只读。新建与编辑产品需要 catalog.write；发布需要 catalog.publish；图片需要 media.write；基础价需要 pricing.base.write。'
+          )}
+        </InlineAlert>
       )}
 
       <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-2 h-10 px-3 rounded-xl border border-slate-300 text-sm flex-1 min-w-[220px]">
-            <Search className="w-4 h-4 text-slate-400" />
+            <Search className="w-4 h-4 text-slate-400" aria-hidden="true" />
             <input
               value={search}
               onChange={event => setSearch(event.target.value)}
               placeholder="Search product code, name or brand"
+              aria-label="Search product code, name or brand"
               className="flex-1 outline-none bg-transparent"
               data-testid="admin-product-search"
             />
@@ -138,7 +197,7 @@ export const AdminCatalogView: React.FC<{ canWrite: boolean }> = ({ canWrite }) 
               data-testid="admin-product-view-grid"
               className={`flex min-h-8 items-center gap-1 rounded-[8px] px-2.5 text-[11px] font-bold ${viewMode === 'grid' ? 'bg-slate-900 text-white' : 'text-slate-500'}`}
             >
-              <LayoutGrid className="h-3.5 w-3.5" /> Grid / 网格
+              <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" /> Grid / 网格
             </button>
             <button
               type="button"
@@ -147,9 +206,29 @@ export const AdminCatalogView: React.FC<{ canWrite: boolean }> = ({ canWrite }) 
               data-testid="admin-product-view-list"
               className={`flex min-h-8 items-center gap-1 rounded-[8px] px-2.5 text-[11px] font-bold ${viewMode === 'list' ? 'bg-slate-900 text-white' : 'text-slate-500'}`}
             >
-              <List className="h-3.5 w-3.5" /> List / 列表
+              <List className="h-3.5 w-3.5" aria-hidden="true" /> List / 列表
             </button>
           </div>
+          {onOpenImport && (
+            <button
+              type="button"
+              onClick={onOpenImport}
+              data-testid="product-open-import"
+              className="h-10 px-3 rounded-xl border border-slate-300 bg-white text-xs font-bold flex items-center gap-1.5"
+            >
+              <Upload className="w-4 h-4" aria-hidden="true" /> {t('Import products', '导入产品')}
+            </button>
+          )}
+          {onOpenMedia && (
+            <button
+              type="button"
+              onClick={onOpenMedia}
+              data-testid="product-open-media"
+              className="h-10 px-3 rounded-xl border border-slate-300 bg-white text-xs font-bold flex items-center gap-1.5"
+            >
+              <Images className="w-4 h-4" aria-hidden="true" /> {t('Image workbench', '图片工作台')}
+            </button>
+          )}
           {canWrite && (
             <button
               type="button"
@@ -157,7 +236,7 @@ export const AdminCatalogView: React.FC<{ canWrite: boolean }> = ({ canWrite }) 
               data-testid="product-new"
               className="h-10 px-4 rounded-xl bg-[#ff681e] text-white text-sm font-bold flex items-center gap-1.5"
             >
-              <Plus className="w-4 h-4" /> New product / 新建商品
+              <Plus className="w-4 h-4" aria-hidden="true" /> New product / 新建商品
             </button>
           )}
         </div>
@@ -167,7 +246,7 @@ export const AdminCatalogView: React.FC<{ canWrite: boolean }> = ({ canWrite }) 
             series={series}
             tags={tags}
             onSubmit={async input => {
-              await run(() => createProduct(input), 'Product created as a draft. / 商品已创建（默认下架）。');
+              await run(() => createProductV1(input), 'Product created as a draft. / 商品已创建（默认下架）。');
               setShowCreate(false);
             }}
           />
@@ -184,14 +263,28 @@ export const AdminCatalogView: React.FC<{ canWrite: boolean }> = ({ canWrite }) 
             series={series}
             tags={tags}
             canWrite={canWrite}
+            canPublish={canPublish}
+            canMediaWrite={canMediaWrite}
+            canPriceWrite={canPriceWrite}
+            canReadHistory={canReadHistory}
             expanded={expanded === product.id}
             onToggle={() => setExpanded(expanded === product.id ? null : product.id)}
             run={run}
+            onSaved={onSaved}
+            onOpenMedia={onOpenMedia}
           />
         ))}
         {!visible.length && (
           <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">
-            No products yet. Create the first draft product. / 暂无商品，请先新建。
+            {search.trim()
+              ? t(
+                  'No products match this search. Clear the search to see all products.',
+                  '没有匹配的商品，请清除搜索条件查看全部商品。'
+                )
+              : t(
+                  'No products yet. Create the first draft product or import a template.',
+                  '暂无商品，请先新建草稿或导入模板。'
+                )}
           </div>
         )}
       </div>
@@ -199,6 +292,10 @@ export const AdminCatalogView: React.FC<{ canWrite: boolean }> = ({ canWrite }) 
   </Localized>
   );
 };
+
+/* ------------------------------------------------------------------ */
+/* Create form                                                         */
+/* ------------------------------------------------------------------ */
 
 const CreateProductForm: React.FC<{
   brands: BrandDto[];
@@ -359,6 +456,10 @@ const CreateProductForm: React.FC<{
   );
 };
 
+/* ------------------------------------------------------------------ */
+/* Product card                                                        */
+/* ------------------------------------------------------------------ */
+
 interface DestructiveRequest {
   kind: OrderImpactKind;
   targetId: string;
@@ -369,22 +470,82 @@ interface DestructiveRequest {
 
 const ProductCard: React.FC<{
   layout: 'grid' | 'list';
-  product: ProductDto;
+  product: AdminProductDto;
   brands: BrandDto[];
   series: SeriesDto[];
   tags: TagDto[];
   canWrite: boolean;
+  canPublish: boolean;
+  canMediaWrite: boolean;
+  canPriceWrite: boolean;
+  canReadHistory: boolean;
   expanded: boolean;
   onToggle: () => void;
   run: (action: () => Promise<unknown>, success: string) => Promise<void>;
-}> = ({ layout, product, brands, series, tags, canWrite, expanded, onToggle, run }) => {
-  const { t } = useInternalLanguage();
+  onSaved: (success: string) => Promise<void>;
+  onOpenMedia?: () => void;
+}> = ({
+  layout,
+  product,
+  brands,
+  series,
+  tags,
+  canWrite,
+  canPublish,
+  canMediaWrite,
+  canPriceWrite,
+  canReadHistory,
+  expanded,
+  onToggle,
+  run,
+  onSaved,
+  onOpenMedia,
+}) => {
+  const { t, language } = useInternalLanguage();
   const primary = product.images.find(image => image.isPrimary) ?? product.images[0];
-  const activeSkus = product.skus.filter(sku => sku.sellableStatus === 'active').length;
+  const activeSkus = product.skus.filter(sku => sku.sellableStatus === 'active');
+  const activeSkuCount = activeSkus.length;
   const [impact, setImpact] = useState<
     (DestructiveRequest & { preview: OrderImpactDto }) | null
   >(null);
   const [impactError, setImpactError] = useState('');
+  const [publishing, setPublishing] = useState(false);
+  const [publishError, setPublishError] = useState<{
+    message: string;
+    blockers: PublishBlocker[];
+  } | null>(null);
+
+  const blockers: PublishBlocker[] = [];
+  if (!activeSkuCount) {
+    blockers.push({
+      code: 'publish_requires_sku',
+      label: t('Add at least one active SKU.', '至少需要一个启用中的 SKU。'),
+    });
+  }
+  if (!product.images.length) {
+    blockers.push({
+      code: 'publish_requires_image',
+      label: t('Add at least one product image.', '至少需要一张产品图片。'),
+    });
+  } else if (!product.images.some(image => image.isPrimary)) {
+    blockers.push({
+      code: 'publish_requires_primary_image',
+      label: t('Set a primary image.', '请设置主图。'),
+    });
+  }
+  const missingImageSkus = activeSkus.filter(
+    sku => !sku.imageId || !product.images.some(image => image.id === sku.imageId)
+  );
+  if (missingImageSkus.length) {
+    blockers.push({
+      code: 'publish_requires_sku_image',
+      label: t(
+        'Every active SKU needs a bound image.',
+        '每个启用中的 SKU 都需要绑定一张图片。'
+      ),
+      target: missingImageSkus.map(sku => sku.skuCode).join(', '),
+    });
+  }
 
   const requestDestructive = async (request: DestructiveRequest) => {
     setImpactError('');
@@ -396,17 +557,67 @@ const ProductCard: React.FC<{
       }
       setImpact({ ...request, preview });
     } catch (err) {
-      setImpactError(err instanceof Error ? err.message : 'The order-impact preview failed.');
+      setImpactError(describeUiError(err, language).message);
     }
   };
 
   const confirmImpact = async () => {
     if (!impact) return;
-    await run(
-      () => impact.action(impact.preview.impactToken),
-      impact.success
-    );
+    await run(() => impact.action(impact.preview.impactToken), impact.success);
     setImpact(null);
+  };
+
+  const publish = async () => {
+    if (!canPublish || publishing || product.published) return;
+    setPublishing(true);
+    setPublishError(null);
+    setImpactError('');
+    try {
+      await publishProductV1(product.id);
+      await onSaved(t('Product published.', '商品已发布。'));
+    } catch (err) {
+      const ui = describeUiError(err, language);
+      const missing = missingSkuCodesFromError(err);
+      const reasons = Array.isArray(ui.details.reasons)
+        ? (ui.details.reasons as Array<Record<string, unknown>>)
+        : [];
+      const serverBlockers: PublishBlocker[] = reasons.map(reason => ({
+        code: String(reason.code ?? ''),
+        label: String(reason.message ?? ui.message),
+        target: Array.isArray(reason.skuCodes) ? reason.skuCodes.map(String).join(', ') : undefined,
+      }));
+      if (!serverBlockers.length) {
+        if (ui.code.startsWith('publish_requires') || ui.code.startsWith('publish_condition')) {
+          serverBlockers.push({
+            code: ui.code,
+            label: ui.message,
+            target: missing.length ? missing.join(', ') : undefined,
+          });
+        }
+      }
+      setPublishError({ message: ui.message, blockers: serverBlockers });
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const onPublishClick = () => {
+    if (!product.published) {
+      void publish();
+      return;
+    }
+    void requestDestructive({
+      kind: 'product_unpublish',
+      targetId: product.id,
+      description:
+        'Unpublishing this product cancels every pending-confirmation order that contains it.',
+      success: 'Product unpublished and affected pending orders cancelled.',
+      action: token =>
+        unpublishProductV1(product.id, {
+          confirmAffectedOrders: true,
+          impactToken: token,
+        }),
+    });
   };
 
   return (
@@ -421,6 +632,7 @@ const ProductCard: React.FC<{
       <button
         type="button"
         onClick={onToggle}
+        aria-expanded={expanded}
         className={`w-full gap-3 p-3 text-left sm:p-4 ${
           layout === 'grid' ? 'flex flex-col items-stretch' : 'flex items-center'
         }`}
@@ -440,8 +652,8 @@ const ProductCard: React.FC<{
         <div className={`text-[11px] text-slate-500 ${layout === 'grid' ? 'flex w-full items-center justify-between text-left' : 'hidden text-right sm:block'}`}>
           <div>
             {t(
-              `${product.skus.length} SKU · ${activeSkus} active`,
-              `${product.skus.length} 个 SKU · ${activeSkus} 个启用`
+              `${product.skus.length} SKU · ${activeSkuCount} active`,
+              `${product.skus.length} 个 SKU · ${activeSkuCount} 个启用`
             )}
           </div>
           <div>{t(`${product.images.length} images`, `${product.images.length} 张图片`)}</div>
@@ -455,7 +667,7 @@ const ProductCard: React.FC<{
         >
           {product.published ? 'Published' : 'Draft'}
         </span>
-        {expanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+        {expanded ? <ChevronUp className="w-4 h-4 shrink-0" aria-hidden="true" /> : <ChevronDown className="w-4 h-4 shrink-0" aria-hidden="true" />}
       </button>
 
       {expanded && (
@@ -466,69 +678,143 @@ const ProductCard: React.FC<{
             series={series}
             tags={tags}
             canWrite={canWrite}
-            run={run}
+            onSaved={onSaved}
           />
-          <ImageManager product={product} canWrite={canWrite} run={run} />
+
+          <ProductImageManager
+            product={product}
+            canMediaWrite={canMediaWrite}
+            onSaved={onSaved}
+            onOpenWorkbench={onOpenMedia}
+          />
+
           <SkuManager
             product={product}
             canWrite={canWrite}
-            run={run}
+            canMediaWrite={canMediaWrite}
+            canPriceWrite={canPriceWrite}
+            onSaved={onSaved}
             requestDestructive={requestDestructive}
           />
-          {impactError && (
-            <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-[11px] text-rose-800">
-              {impactError}
+
+          <ProductPackagingPanel
+            product={product}
+            canWrite={canWrite}
+            onSaved={onSaved}
+          />
+
+          <section
+            className="rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 space-y-3"
+            data-testid="publish-section"
+            aria-labelledby={`publish-title-${product.id}`}
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 id={`publish-title-${product.id}`} className="text-xs font-extrabold text-slate-800">
+                {t('Publish', '发布')}
+              </h3>
+              <StatusBadge kind="publish" value={product.published ? 'published' : 'draft'} language={language} />
+              {!canPublish && (
+                <span className="rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                  {t('Read-only · catalog.publish required', '只读 · 需要 catalog.publish')}
+                </span>
+              )}
             </div>
-          )}
-          {canWrite && (
-            <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
+            <PublishChecklist
+              blockers={blockers}
+              serverBlockers={publishError?.blockers ?? []}
+              ready={blockers.length === 0}
+              language={language}
+              title={t('Publish readiness', '发布检查')}
+              testId="publish-checklist"
+            />
+            {publishError && (
+              <div role="alert" data-testid="publish-error">
+                <InlineAlert tone="danger" title={t('Publish was rejected', '发布未通过')}>
+                  {publishError.message}
+                </InlineAlert>
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
               <button
                 type="button"
                 data-testid={product.published ? 'product-unpublish' : 'product-publish'}
-                onClick={() => {
-                  if (!product.published) {
-                    void run(() => setPublished(product.id, true), 'Product published.');
-                    return;
-                  }
-                  void requestDestructive({
-                    kind: 'product_unpublish',
-                    targetId: product.id,
-                    description:
-                      'Unpublishing this product cancels every pending-confirmation order that contains it.',
-                    success: 'Product unpublished and affected pending orders cancelled.',
-                    action: token =>
-                      setPublished(product.id, false, {
-                        confirmAffectedOrders: true,
-                        impactToken: token,
-                      }),
-                  });
-                }}
-                className={`h-10 px-4 rounded-xl text-sm font-bold ${
+                onClick={onPublishClick}
+                disabled={
+                  !canPublish ||
+                  publishing ||
+                  (!product.published && blockers.length > 0)
+                }
+                aria-busy={publishing || undefined}
+                title={
+                  !canPublish
+                    ? t('Publishing requires catalog.publish.', '发布需要 catalog.publish 权限。')
+                    : !product.published && blockers.length > 0
+                      ? t(
+                          'Fix the publish blockers listed above first.',
+                          '请先补齐上方列出的发布条件。'
+                        )
+                      : undefined
+                }
+                className={`h-10 px-4 rounded-xl text-sm font-bold disabled:opacity-50 ${
                   product.published
                     ? 'bg-white border border-slate-300'
-                    : 'bg-[#ff681e] text-white'
+                    : 'bg-[#ff681e] text-[#151515]'
                 }`}
               >
-                {product.published ? 'Unpublish / 下架' : 'Publish / 上架'}
+                {publishing
+                  ? t('Publishing…', '发布中…')
+                  : product.published
+                    ? 'Unpublish / 下架'
+                    : 'Publish / 上架'}
               </button>
               <span className="text-[11px] text-slate-500 self-center">
-                Publishing requires at least one active SKU and one image.
+                {canPublish
+                  ? t(
+                      'Publishing re-checks SKUs, main image and every active SKU colour image on the server.',
+                      '发布时服务端会再次校验 SKU、主图与每个启用颜色的图片。'
+                    )
+                  : t(
+                      'Ask an administrator to grant catalog.publish to publish or unpublish.',
+                      '如需发布或下架，请联系管理员授予 catalog.publish 权限。'
+                    )}
               </span>
             </div>
-          )}
-          {impact && (
-            <div
-              className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-0 sm:p-6"
-              role="dialog"
-              aria-modal="true"
-              data-testid="impact-dialog"
-            >
-              <div className="bg-white w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl p-5 space-y-3">
-                <h3 className="text-base font-extrabold text-rose-700">
-                  Pending orders will be cancelled
-                </h3>
-                <p className="text-xs text-slate-600">{impact.description}</p>
-                <div className="max-h-48 overflow-y-auto space-y-1">
+            {impactError && (
+              <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-[11px] text-rose-800">
+                {impactError}
+              </div>
+            )}
+          </section>
+
+          <ProductHistoryPanel
+            product={product}
+            refreshKey={product.updatedAt}
+            canRead={canReadHistory}
+          />
+
+          <ConfirmDialog
+            open={!!impact}
+            title={t('Pending orders will be cancelled', '待确认订单将被取消')}
+            description={impact?.description}
+            tone="danger"
+            confirmLabel={
+              impact
+                ? t(
+                    `Confirm and cancel ${impact.preview.affectedOrders.length} order(s)`,
+                    `确认取消 ${impact.preview.affectedOrders.length} 个订单`
+                  )
+                : ''
+            }
+            cancelLabel={t('Keep current state', '保持当前状态')}
+            onCancel={() => setImpact(null)}
+            onConfirm={async () => {
+              await confirmImpact();
+            }}
+            testId="impact-dialog"
+          >
+            {impact && (
+              <>
+                <div className="max-h-48 space-y-1 overflow-y-auto">
                   {impact.preview.affectedOrders.map(order => (
                     <div
                       key={order.id}
@@ -546,29 +832,9 @@ const ProductCard: React.FC<{
                   Customers and their assigned salesperson receive a pending notification record;
                   no email is sent in this phase.
                 </p>
-                <div className="flex flex-wrap gap-2 justify-end">
-                  <button
-                    type="button"
-                    onClick={() => setImpact(null)}
-                    className="min-h-[42px] px-4 rounded-xl border border-slate-300 text-xs font-semibold"
-                    data-testid="impact-cancel"
-                  >
-                    Keep current state
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void confirmImpact()}
-                    className="min-h-[42px] px-4 rounded-xl bg-rose-600 text-white text-xs font-bold"
-                    data-testid="impact-confirm"
-                  >
-                    {t(
-                      `Confirm and cancel ${impact.preview.affectedOrders.length} order(s)`,
-                      `确认取消 ${impact.preview.affectedOrders.length} 个订单`
-                    )}                  </button>
-                </div>
-              </div>
-            </div>
-          )}
+              </>
+            )}
+          </ConfirmDialog>
         </div>
       )}
     </section>
@@ -576,14 +842,63 @@ const ProductCard: React.FC<{
   );
 };
 
+/* ------------------------------------------------------------------ */
+/* Product editor (basics + multilingual)                              */
+/* ------------------------------------------------------------------ */
+
+const MANAGED_LOCALES = ['zh-CN', 'es', 'fr'] as const;
+type ManagedLocale = (typeof MANAGED_LOCALES)[number];
+const LOCALE_LABEL: Record<ManagedLocale, string> = {
+  'zh-CN': '中文 (zh-CN)',
+  es: 'Español (es)',
+  fr: 'Français (fr)',
+};
+
+interface TranslationForm {
+  title: string;
+  description: string;
+  style: string;
+  material: string;
+  capacityOrSize: string;
+  category: string;
+}
+
+const EMPTY_TRANSLATION: TranslationForm = {
+  title: '',
+  description: '',
+  style: '',
+  material: '',
+  capacityOrSize: '',
+  category: '',
+};
+
+function translationsFromProduct(product: AdminProductDto): Record<ManagedLocale, TranslationForm> {
+  const result = {} as Record<ManagedLocale, TranslationForm>;
+  for (const locale of MANAGED_LOCALES) {
+    const entry = product.translations?.[locale];
+    result[locale] = entry
+      ? {
+          title: entry.title ?? '',
+          description: entry.description ?? '',
+          style: entry.style ?? '',
+          material: entry.material ?? '',
+          capacityOrSize: entry.capacityOrSize ?? '',
+          category: entry.category ?? '',
+        }
+      : { ...EMPTY_TRANSLATION };
+  }
+  return result;
+}
+
 const ProductEditor: React.FC<{
-  product: ProductDto;
+  product: AdminProductDto;
   brands: BrandDto[];
   series: SeriesDto[];
   tags: TagDto[];
   canWrite: boolean;
-  run: (action: () => Promise<unknown>, success: string) => Promise<void>;
-}> = ({ product, brands, series, tags, canWrite, run }) => {
+  onSaved: (success: string) => Promise<void>;
+}> = ({ product, brands, series, tags, canWrite, onSaved }) => {
+  const { t, language } = useInternalLanguage();
   const [form, setForm] = useState({
     productCode: product.productCode,
     brandId: product.brandId,
@@ -592,11 +907,18 @@ const ProductEditor: React.FC<{
     description: product.description,
     descriptionEn: product.descriptionEn,
     category: product.category,
+    style: product.style ?? '',
     material: product.material,
     capacityOrSize: product.capacityOrSize,
     seriesId: product.seriesId ?? '',
     tagIds: product.tagIds,
   });
+  const [translations, setTranslations] = useState<Record<ManagedLocale, TranslationForm>>(() =>
+    translationsFromProduct(product)
+  );
+  const [formError, setFormError] = useState('');
+  const [busy, setBusy] = useState(false);
+
   useEffect(() => {
     setForm({
       productCode: product.productCode,
@@ -606,23 +928,74 @@ const ProductEditor: React.FC<{
       description: product.description,
       descriptionEn: product.descriptionEn,
       category: product.category,
+      style: product.style ?? '',
       material: product.material,
       capacityOrSize: product.capacityOrSize,
       seriesId: product.seriesId ?? '',
       tagIds: product.tagIds,
     });
+    setTranslations(translationsFromProduct(product));
+    setFormError('');
   }, [product]);
+
+  const setTranslation = (locale: ManagedLocale, key: keyof TranslationForm, value: string) => {
+    setTranslations(current => ({
+      ...current,
+      [locale]: { ...current[locale], [key]: value },
+    }));
+  };
+
+  const submit = async () => {
+    if (!canWrite || busy) return;
+    setFormError('');
+    const payloadTranslations: Record<string, Record<string, string> | null> = {};
+    for (const locale of MANAGED_LOCALES) {
+      const entry = translations[locale];
+      const values = {
+        title: entry.title.trim(),
+        description: entry.description,
+        style: entry.style,
+        material: entry.material,
+        capacityOrSize: entry.capacityOrSize,
+        category: entry.category,
+      };
+      const any = Object.values(values).some(value => value.trim() !== '');
+      const existed = !!product.translations?.[locale];
+      if (any && !values.title) {
+        setFormError(
+          t(
+            `Enter a title for ${LOCALE_LABEL[locale]} before saving its translation.`,
+            `保存 ${LOCALE_LABEL[locale]} 资料前请填写标题。`
+          )
+        );
+        return;
+      }
+      if (any) payloadTranslations[locale] = values;
+      else if (existed) payloadTranslations[locale] = null;
+    }
+    setBusy(true);
+    try {
+      await updateProductV1(product.id, {
+        ...form,
+        seriesId: form.seriesId || null,
+        translations: payloadTranslations,
+      });
+      await onSaved(t('Product saved.', '商品已保存。'));
+    } catch (err) {
+      setFormError(describeUiError(err, language).message);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <Localized>
     <form
       className="grid sm:grid-cols-2 gap-3"
+      data-testid="product-editor"
       onSubmit={event => {
         event.preventDefault();
-        void run(
-          () => updateProduct(product.id, { ...form, seriesId: form.seriesId || null }),
-          'Product saved. / 商品已保存。'
-        );
+        void submit();
       }}
     >
       <label className="text-xs font-semibold text-slate-700">
@@ -677,6 +1050,16 @@ const ProductEditor: React.FC<{
         />
       </label>
       <label className="text-xs font-semibold text-slate-700">
+        {t('Style', '风格')}
+        <input
+          value={form.style}
+          onChange={event => setForm({ ...form, style: event.target.value })}
+          className={`${inputClass} mt-1`}
+          disabled={!canWrite}
+          data-testid="product-style"
+        />
+      </label>
+      <label className="text-xs font-semibold text-slate-700">
         Series
         <select
           value={form.seriesId}
@@ -715,7 +1098,16 @@ const ProductEditor: React.FC<{
         <textarea
           value={form.descriptionEn}
           onChange={event => setForm({ ...form, descriptionEn: event.target.value })}
-          className="w-full min-h-[70px] p-3 rounded-xl border border-slate-300 text-sm mt-1"
+          className="w-full min-h-[70px] p-3 rounded-xl border border-slate-300 text-sm mt-1 disabled:bg-slate-50"
+          disabled={!canWrite}
+        />
+      </label>
+      <label className="text-xs font-semibold text-slate-700 sm:col-span-2">
+        {t('Chinese description', '中文描述')}
+        <textarea
+          value={form.description}
+          onChange={event => setForm({ ...form, description: event.target.value })}
+          className="w-full min-h-[70px] p-3 rounded-xl border border-slate-300 text-sm mt-1 disabled:bg-slate-50"
           disabled={!canWrite}
         />
       </label>
@@ -742,124 +1134,143 @@ const ProductEditor: React.FC<{
           </label>
         ))}
       </div>
+
+      <details
+        open
+        className="sm:col-span-2 rounded-xl border border-slate-200 bg-[#fcfcfb] p-3"
+        data-testid="product-translations"
+      >
+        <summary className="cursor-pointer text-xs font-bold text-slate-700">
+          {t('Multilingual content (zh-CN / es / fr)', '多语言资料（中文 / 西语 / 法语）')}
+          <span className="ml-2 font-normal text-slate-500">
+            {t(
+              'Empty locales fall back to English for customers. A locale with any value needs a title; clearing all values removes that translation.',
+              '留空的语种在客户侧回退英文；任一字段有值时必须填写标题；全部清空即删除该语种资料。'
+            )}
+          </span>
+        </summary>
+        <div className="mt-3 grid gap-3 lg:grid-cols-3">
+          {MANAGED_LOCALES.map(locale => {
+            const entry = translations[locale];
+            const maintained = Object.values(entry).some(value => value.trim() !== '');
+            return (
+              <fieldset
+                key={locale}
+                className="min-w-0 rounded-xl border border-slate-200 bg-white p-3"
+                data-testid={`product-translation-${locale}`}
+              >
+                <legend className="px-1 text-[11px] font-extrabold text-slate-700">
+                  {LOCALE_LABEL[locale]}{' '}
+                  <span className="font-normal text-slate-500">
+                    {maintained ? t('(maintained)', '（已维护）') : t('(empty)', '（未维护）')}
+                  </span>
+                </legend>
+                <div className="space-y-2">
+                  <label className="block text-[10px] font-bold text-slate-600">
+                    {t('Title', '标题')} *
+                    <input
+                      value={entry.title}
+                      onChange={event => setTranslation(locale, 'title', event.target.value)}
+                      disabled={!canWrite}
+                      className={`${inputClass} mt-1`}
+                      data-testid={`product-translation-${locale}-title`}
+                    />
+                  </label>
+                  <label className="block text-[10px] font-bold text-slate-600">
+                    {t('Description', '描述')}
+                    <textarea
+                      value={entry.description}
+                      onChange={event => setTranslation(locale, 'description', event.target.value)}
+                      disabled={!canWrite}
+                      rows={2}
+                      className="fo-input mt-1 min-h-[56px] resize-y text-[11px]"
+                    />
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="block text-[10px] font-bold text-slate-600">
+                      {t('Style', '风格')}
+                      <input
+                        value={entry.style}
+                        onChange={event => setTranslation(locale, 'style', event.target.value)}
+                        disabled={!canWrite}
+                        className={`${inputClass} mt-1`}
+                      />
+                    </label>
+                    <label className="block text-[10px] font-bold text-slate-600">
+                      {t('Material', '材质')}
+                      <input
+                        value={entry.material}
+                        onChange={event => setTranslation(locale, 'material', event.target.value)}
+                        disabled={!canWrite}
+                        className={`${inputClass} mt-1`}
+                      />
+                    </label>
+                    <label className="block text-[10px] font-bold text-slate-600">
+                      {t('Size / capacity', '规格 / 容量')}
+                      <input
+                        value={entry.capacityOrSize}
+                        onChange={event => setTranslation(locale, 'capacityOrSize', event.target.value)}
+                        disabled={!canWrite}
+                        className={`${inputClass} mt-1`}
+                      />
+                    </label>
+                    <label className="block text-[10px] font-bold text-slate-600">
+                      {t('Category', '分类')}
+                      <input
+                        value={entry.category}
+                        onChange={event => setTranslation(locale, 'category', event.target.value)}
+                        disabled={!canWrite}
+                        className={`${inputClass} mt-1`}
+                      />
+                    </label>
+                  </div>
+                </div>
+              </fieldset>
+            );
+          })}
+        </div>
+      </details>
+
+      {formError && (
+        <div
+          role="alert"
+          data-testid="product-editor-error"
+          className="sm:col-span-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800"
+        >
+          {formError}
+        </div>
+      )}
       {canWrite && (
         <button
           type="submit"
-          className="sm:col-span-2 h-10 rounded-xl bg-slate-900 text-white text-sm font-bold"
+          disabled={busy}
+          data-testid="product-save"
+          className="sm:col-span-2 h-10 rounded-xl bg-slate-900 text-white text-sm font-bold disabled:opacity-50"
         >
-          Save product / 保存商品
+          {busy ? t('Saving…', '保存中…') : 'Save product / 保存商品'}
         </button>
       )}
     </form>
-  </Localized>
+    </Localized>
   );
 };
 
-const ImageManager: React.FC<{
-  product: ProductDto;
-  canWrite: boolean;
-  run: (action: () => Promise<unknown>, success: string) => Promise<void>;
-}> = ({ product, canWrite, run }) => {
-  const [busy, setBusy] = useState(false);
-  return (
-    <Localized>
-    <div className="space-y-2">
-      <div className="flex items-center justify-between">
-        <div className="text-xs font-bold text-slate-700">
-          Images / 图片 <span className="text-slate-400 font-normal">({product.images.length})</span>
-        </div>
-        {canWrite && (
-          <label className="h-9 px-3 rounded-xl border border-slate-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer">
-            <ImagePlus className="w-4 h-4" />
-            {busy ? 'Uploading…' : 'Upload / 上传'}
-            <input
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              className="hidden"
-              data-testid="image-upload"
-              onChange={async event => {
-                const file = event.target.files?.[0];
-                event.target.value = '';
-                if (!file) return;
-                setBusy(true);
-                try {
-                  await run(() => uploadProductImage(product.id, file), 'Image uploaded.');
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            />
-          </label>
-        )}
-      </div>
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-        {product.images.map((image, index) => (
-          <div
-            key={image.id}
-            className="relative rounded-xl overflow-hidden border border-slate-200 bg-[#f3f3f1]"
-          >
-            <img src={image.url} alt="" className="w-full aspect-square object-cover" />
-            <div className="absolute top-1 left-1 flex gap-1">
-              {image.isPrimary && (
-                <span className="px-1.5 py-0.5 rounded bg-[#ff681e] text-white text-[9px] font-bold">
-                  PRIMARY
-                </span>
-              )}
-            </div>
-            {canWrite && (
-              <div className="absolute bottom-1 right-1 flex gap-1">
-                <button
-                  type="button"
-                  title="Set primary"
-                  onClick={() => run(() => setPrimaryImage(product.id, image.id), 'Primary image set.')}
-                  className="w-7 h-7 rounded bg-white/90 grid place-items-center"
-                >
-                  <Star className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  title="Move up"
-                  disabled={index === 0}
-                  onClick={() => {
-                    const ids = product.images.map(item => item.id);
-                    [ids[index - 1], ids[index]] = [ids[index], ids[index - 1]];
-                    void run(() => reorderImages(product.id, ids), 'Image order saved.');
-                  }}
-                  className="w-7 h-7 rounded bg-white/90 grid place-items-center disabled:opacity-40"
-                >
-                  <ChevronUp className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  title="Remove"
-                  onClick={() => run(() => removeImage(product.id, image.id), 'Image removed.')}
-                  className="w-7 h-7 rounded bg-white/90 grid place-items-center text-rose-600"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
-          </div>
-        ))}
-        {!product.images.length && (
-          <div className="col-span-full text-[11px] text-slate-500">
-            No images yet. Publishing requires at least one image.
-          </div>
-        )}
-      </div>
-    </div>
-  </Localized>
-  );
-};
+/* ------------------------------------------------------------------ */
+/* SKU manager                                                         */
+/* ------------------------------------------------------------------ */
 
 const SkuManager: React.FC<{
-  product: ProductDto;
+  product: AdminProductDto;
   canWrite: boolean;
-  run: (action: () => Promise<unknown>, success: string) => Promise<void>;
+  canMediaWrite: boolean;
+  canPriceWrite: boolean;
+  onSaved: (success: string) => Promise<void>;
   requestDestructive: (request: DestructiveRequest) => Promise<void>;
-}> = ({ product, canWrite, run, requestDestructive }) => {
-  const { t } = useInternalLanguage();
+}> = ({ product, canWrite, canMediaWrite, canPriceWrite, onSaved, requestDestructive }) => {
+  const { t, language } = useInternalLanguage();
   const [adding, setAdding] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({
     skuCode: '',
     colorName: '',
@@ -869,10 +1280,42 @@ const SkuManager: React.FC<{
     imageId: '',
   });
 
+  const canCreate = canWrite && canPriceWrite;
+
+  const create = async () => {
+    if (!canCreate || busy) return;
+    setFormError('');
+    setBusy(true);
+    try {
+      await createSkuV1(product.id, {
+        skuCode: form.skuCode,
+        colorName: form.colorName,
+        colorNameEn: form.colorNameEn,
+        colorHex: form.colorHex,
+        basePriceCents: Math.round(Number(form.price) * 100),
+        imageId: canMediaWrite && form.imageId ? form.imageId : undefined,
+      });
+      await onSaved(t('SKU created.', 'SKU 已创建。'));
+      setAdding(false);
+      setForm({
+        skuCode: '',
+        colorName: '',
+        colorNameEn: '',
+        colorHex: '#1c1c1e',
+        price: '38.00',
+        imageId: '',
+      });
+    } catch (err) {
+      setFormError(describeUiError(err, language).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <Localized>
-    <div className="space-y-2">
-      <div className="flex items-center justify-between">
+    <div className="space-y-2" data-testid="sku-manager">
+      <div className="flex flex-wrap items-center gap-2">
         <div className="text-xs font-bold text-slate-700">
           SKUs / 规格 <span className="text-slate-400 font-normal">({product.skus.length})</span>
         </div>
@@ -880,20 +1323,40 @@ const SkuManager: React.FC<{
           <button
             type="button"
             onClick={() => setAdding(value => !value)}
+            disabled={!canPriceWrite}
+            title={
+              canPriceWrite
+                ? undefined
+                : t(
+                    'Creating a SKU requires pricing.base.write (a base price is mandatory).',
+                    '创建 SKU 需要 pricing.base.write 权限（基础价为必填）。'
+                  )
+            }
             data-testid="sku-new"
-            className="h-9 px-3 rounded-xl border border-slate-300 text-xs font-semibold flex items-center gap-1.5"
+            className="h-9 px-3 rounded-xl border border-slate-300 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
           >
-            <Plus className="w-4 h-4" /> New SKU / 新增
+            <Plus className="w-4 h-4" aria-hidden="true" /> New SKU / 新增
           </button>
+        )}
+        {!canPriceWrite && canWrite && (
+          <span className="text-[10px] font-semibold text-amber-800" data-testid="sku-price-permission-note">
+            {t(
+              'Creating or repricing SKUs requires pricing.base.write.',
+              '新建 SKU 或改价需要 pricing.base.write 权限。'
+            )}
+          </span>
         )}
       </div>
 
       {product.skus.map(sku => (
         <SkuRow
           key={sku.id}
+          product={product}
           sku={sku}
           canWrite={canWrite}
-          run={run}
+          canMediaWrite={canMediaWrite}
+          canPriceWrite={canPriceWrite}
+          onSaved={onSaved}
           requestDestructive={requestDestructive}
         />
       ))}
@@ -903,28 +1366,7 @@ const SkuManager: React.FC<{
           className="grid sm:grid-cols-2 gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200"
           onSubmit={event => {
             event.preventDefault();
-            void run(
-              () =>
-                createSku(product.id, {
-                  skuCode: form.skuCode,
-                  colorName: form.colorName,
-                  colorNameEn: form.colorNameEn,
-                  colorHex: form.colorHex,
-                  basePriceCents: Math.round(Number(form.price) * 100),
-                  imageId: form.imageId || null,
-                }),
-              'SKU created.'
-            ).then(() => {
-              setAdding(false);
-              setForm({
-                skuCode: '',
-                colorName: '',
-                colorNameEn: '',
-                colorHex: '#1c1c1e',
-                price: '38.00',
-                imageId: '',
-              });
-            });
+            void create();
           }}
         >
           <label className="text-xs font-semibold text-slate-700">
@@ -968,6 +1410,7 @@ const SkuManager: React.FC<{
               className={`${inputClass} mt-1`}
               data-testid="sku-price"
               required
+              disabled={!canPriceWrite}
             />
           </label>
           <label className="text-xs font-semibold text-slate-700">
@@ -984,38 +1427,128 @@ const SkuManager: React.FC<{
               value={form.imageId}
               onChange={event => setForm({ ...form, imageId: event.target.value })}
               className={`${inputClass} mt-1`}
+              disabled={!canMediaWrite}
+              title={
+                canMediaWrite
+                  ? undefined
+                  : t('Binding an image requires media.write.', '绑定图片需要 media.write 权限。')
+              }
             >
               <option value="">Use product image</option>
               {product.images.map((image, index) => (
                 <option key={image.id} value={image.id}>
-                  {t(`Image ${index + 1}`, `图片 ${index + 1}`)}
+                  {image.originalFilename || t(`Image ${index + 1}`, `图片 ${index + 1}`)}
                 </option>
               ))}
             </select>
           </label>
+          {formError && (
+            <div role="alert" className="sm:col-span-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+              {formError}
+            </div>
+          )}
           <button
             type="submit"
+            disabled={busy || !canCreate}
             data-testid="sku-create-submit"
-            className="sm:col-span-2 h-10 rounded-xl bg-slate-900 text-white text-sm font-bold"
+            className="sm:col-span-2 h-10 rounded-xl bg-slate-900 text-white text-sm font-bold disabled:opacity-50"
           >
-            Create SKU / 创建规格
+            {busy ? t('Creating…', '创建中…') : 'Create SKU / 创建规格'}
           </button>
         </form>
       )}
     </div>
-  </Localized>
+    </Localized>
   );
 };
 
 const SkuRow: React.FC<{
-  sku: SkuDto;
+  product: AdminProductDto;
+  sku: AdminSkuDto;
   canWrite: boolean;
-  run: (action: () => Promise<unknown>, success: string) => Promise<void>;
+  canMediaWrite: boolean;
+  canPriceWrite: boolean;
+  onSaved: (success: string) => Promise<void>;
   requestDestructive: (request: DestructiveRequest) => Promise<void>;
-}> = ({ sku, canWrite, run, requestDestructive }) => {
-  const { t } = useInternalLanguage();
+}> = ({ product, sku, canWrite, canMediaWrite, canPriceWrite, onSaved, requestDestructive }) => {
+  const { t, language } = useInternalLanguage();
   const [editing, setEditing] = useState(false);
   const [price, setPrice] = useState(usd(sku.basePriceCents));
+  const [colorName, setColorName] = useState(sku.colorName);
+  const [colorNameEn, setColorNameEn] = useState(sku.colorNameEn);
+  const [colorEs, setColorEs] = useState(sku.translations?.es?.colorName ?? '');
+  const [colorFr, setColorFr] = useState(sku.translations?.fr?.colorName ?? '');
+  const [imageId, setImageId] = useState(sku.imageId ?? '');
+  const [editError, setEditError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setPrice(usd(sku.basePriceCents));
+    setColorName(sku.colorName);
+    setColorNameEn(sku.colorNameEn);
+    setColorEs(sku.translations?.es?.colorName ?? '');
+    setColorFr(sku.translations?.fr?.colorName ?? '');
+    setImageId(sku.imageId ?? '');
+  }, [sku]);
+
+  const canEdit = canWrite || canPriceWrite || canMediaWrite;
+  const boundImage = sku.imageId
+    ? product.images.find(image => image.id === sku.imageId)
+    : undefined;
+
+  const startEdit = () => {
+    setEditError('');
+    setPrice(usd(sku.basePriceCents));
+    setColorName(sku.colorName);
+    setColorNameEn(sku.colorNameEn);
+    setColorEs(sku.translations?.es?.colorName ?? '');
+    setColorFr(sku.translations?.fr?.colorName ?? '');
+    setImageId(sku.imageId ?? '');
+    setEditing(true);
+  };
+
+  const save = async () => {
+    if (busy) return;
+    setEditError('');
+    const input: SkuWriteInput = {};
+    if (canWrite) {
+      if (colorName.trim() !== sku.colorName) input.colorName = colorName.trim();
+      if (colorNameEn.trim() !== sku.colorNameEn) input.colorNameEn = colorNameEn.trim();
+      const origEs = sku.translations?.es?.colorName ?? '';
+      const origFr = sku.translations?.fr?.colorName ?? '';
+      const es = colorEs.trim();
+      const fr = colorFr.trim();
+      const translations: Record<string, { colorName: string } | null> = {};
+      if (es !== origEs) translations.es = es ? { colorName: es } : null;
+      if (fr !== origFr) translations.fr = fr ? { colorName: fr } : null;
+      if (Object.keys(translations).length) input.translations = translations;
+    }
+    if (canPriceWrite) {
+      const nextCents = Math.round(Number(price) * 100);
+      if (!Number.isFinite(nextCents) || nextCents <= 0) {
+        setEditError(t('Enter a positive USD base price.', '请输入大于 0 的 USD 基础价。'));
+        return;
+      }
+      if (nextCents !== sku.basePriceCents) input.basePriceCents = nextCents;
+    }
+    if (canMediaWrite && (imageId || '') !== (sku.imageId ?? '')) {
+      input.imageId = imageId || null;
+    }
+    if (!Object.keys(input).length) {
+      setEditError(t('No changes to save.', '没有需要保存的修改。'));
+      return;
+    }
+    setBusy(true);
+    try {
+      await updateSkuV1(sku.id, input);
+      await onSaved(t('SKU saved.', 'SKU 已保存。'));
+      setEditing(false);
+    } catch (err) {
+      setEditError(describeUiError(err, language).message);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <Localized>
@@ -1024,10 +1557,17 @@ const SkuRow: React.FC<{
         <span
           className="w-5 h-5 rounded-full border border-slate-300"
           style={{ backgroundColor: sku.colorHex }}
+          aria-hidden="true"
         />
         <span className="font-mono text-[10px] text-slate-400">{sku.skuCode}</span>
         <span className="font-semibold">{sku.colorNameEn}</span>
+        <span className="text-[10px] text-slate-500">{sku.colorName}</span>
         <span className="ml-auto font-bold">${usd(sku.basePriceCents)}</span>
+        {typeof sku.floorPriceCents === 'number' && (
+          <span className="rounded-full border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] font-bold text-slate-600">
+            {t('Floor', '底价')} ${usd(sku.floorPriceCents)}
+          </span>
+        )}
         <span
           className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
             sku.sellableStatus === 'active'
@@ -1041,72 +1581,176 @@ const SkuRow: React.FC<{
               ? t('discontinued', '停用')
               : sku.sellableStatus}
         </span>
-        {canWrite && (
+        {boundImage ? (
+          <span
+            className="rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold text-emerald-800"
+            data-testid={`sku-image-state-${sku.skuCode}`}
+          >
+            {t('Image bound', '已绑定图片')}
+          </span>
+        ) : (
+          <span
+            className="rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[9px] font-bold text-amber-900"
+            data-testid={`sku-image-state-${sku.skuCode}`}
+          >
+            {t('No image bound', '未绑定图片')}
+          </span>
+        )}
+        {canEdit && (
           <button
             type="button"
-            onClick={() => setEditing(value => !value)}
+            onClick={() => (editing ? setEditing(false) : startEdit())}
+            aria-expanded={editing}
+            data-testid={`sku-edit-${sku.skuCode}`}
             className="px-2 py-1 rounded-lg border border-slate-300 text-[10px] font-semibold"
           >
-            Edit
+            {editing ? t('Close', '收起') : t('Edit', '编辑')}
           </button>
         )}
       </div>
-      {editing && canWrite && (
+      {editing && canEdit && (
         <form
-          className="flex flex-wrap items-end gap-2"
+          className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5"
           onSubmit={event => {
             event.preventDefault();
-            void run(
-              () =>
-                updateSku(sku.id, {
-                  basePriceCents: Math.round(Number(price) * 100),
-                }),
-              'SKU saved.'
-            ).then(() => setEditing(false));
+            void save();
           }}
         >
-          <label className="text-[11px] font-semibold text-slate-600">
-            Price USD
-            <SelectAllOnFocusInput
-              type="number"
-              min="0.01"
-              step="0.01"
-              value={price}
-              onChange={event => setPrice(event.target.value)}
-              className={`${inputClass} mt-1 w-28`}
-            />
-          </label>
-          <button type="submit" className="h-10 px-3 rounded-xl bg-slate-900 text-white font-bold">
-            Save
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (sku.sellableStatus !== 'active') {
-                void run(
-                  () => updateSku(sku.id, { sellableStatus: 'active' }),
-                  'SKU status updated.'
-                );
-                return;
-              }
-              void requestDestructive({
-                kind: 'sku_discontinue',
-                targetId: sku.id,
-                description:
-                  'Discontinuing this SKU cancels every pending-confirmation order that contains it.',
-                success: 'SKU discontinued and affected pending orders cancelled.',
-                action: token =>
-                  updateSku(sku.id, {
-                    sellableStatus: 'discontinued',
-                    confirmAffectedOrders: true,
-                    impactToken: token,
-                  }),
-              });
-            }}
-            className="h-10 px-3 rounded-xl border border-slate-300 font-semibold"
-          >
-            {sku.sellableStatus === 'active' ? 'Discontinue' : 'Reactivate'}
-          </button>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="text-[11px] font-semibold text-slate-600">
+              {t('English colour name', '颜色英文名')}
+              <input
+                value={colorNameEn}
+                onChange={event => setColorNameEn(event.target.value)}
+                disabled={!canWrite}
+                className={`${inputClass} mt-1`}
+                data-testid={`sku-edit-color-en-${sku.skuCode}`}
+              />
+            </label>
+            <label className="text-[11px] font-semibold text-slate-600">
+              {t('Chinese colour name', '颜色中文名')}
+              <input
+                value={colorName}
+                onChange={event => setColorName(event.target.value)}
+                disabled={!canWrite}
+                className={`${inputClass} mt-1`}
+                data-testid={`sku-edit-color-zh-${sku.skuCode}`}
+              />
+            </label>
+            <label className="text-[11px] font-semibold text-slate-600">
+              {t('Spanish colour name', '颜色西语名')}
+              <input
+                value={colorEs}
+                onChange={event => setColorEs(event.target.value)}
+                disabled={!canWrite}
+                placeholder={t('Falls back to English', '留空回退英文')}
+                className={`${inputClass} mt-1`}
+              />
+            </label>
+            <label className="text-[11px] font-semibold text-slate-600">
+              {t('French colour name', '颜色法语名')}
+              <input
+                value={colorFr}
+                onChange={event => setColorFr(event.target.value)}
+                disabled={!canWrite}
+                placeholder={t('Falls back to English', '留空回退英文')}
+                className={`${inputClass} mt-1`}
+              />
+            </label>
+            <label className="text-[11px] font-semibold text-slate-600">
+              Price USD
+              <SelectAllOnFocusInput
+                type="number"
+                min="0.01"
+                step="0.01"
+                value={price}
+                onChange={event => setPrice(event.target.value)}
+                className={`${inputClass} mt-1`}
+                disabled={!canPriceWrite}
+                data-testid={`sku-edit-price-${sku.skuCode}`}
+              />
+            </label>
+            <label className="text-[11px] font-semibold text-slate-600">
+              {t('Bound image', '绑定图片')}
+              <select
+                value={imageId}
+                onChange={event => setImageId(event.target.value)}
+                disabled={!canMediaWrite}
+                className={`${inputClass} mt-1`}
+                data-testid={`sku-edit-image-${sku.skuCode}`}
+              >
+                <option value="">{t('No image bound', '未绑定图片')}</option>
+                {product.images.map((image, index) => (
+                  <option key={image.id} value={image.id}>
+                    {image.originalFilename || t(`Image ${index + 1}`, `图片 ${index + 1}`)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {!canPriceWrite && (
+            <p className="text-[10px] font-semibold text-amber-800">
+              {t(
+                'Base price is read-only: changing it requires pricing.base.write.',
+                '基础价只读：修改需要 pricing.base.write 权限。'
+              )}
+            </p>
+          )}
+          {editError && (
+            <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1.5 text-[11px] text-rose-800">
+              {editError}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="submit"
+              disabled={busy}
+              data-testid={`sku-save-${sku.skuCode}`}
+              className="min-h-[38px] px-3 rounded-xl bg-slate-900 text-white font-bold disabled:opacity-50"
+            >
+              {busy ? t('Saving…', '保存中…') : 'Save'}
+            </button>
+            {canWrite && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  if (sku.sellableStatus !== 'active') {
+                    void (async () => {
+                      setBusy(true);
+                      setEditError('');
+                      try {
+                        await updateSkuV1(sku.id, { sellableStatus: 'active' });
+                        await onSaved(t('SKU status updated.', 'SKU 状态已更新。'));
+                        setEditing(false);
+                      } catch (err) {
+                        setEditError(describeUiError(err, language).message);
+                      } finally {
+                        setBusy(false);
+                      }
+                    })();
+                    return;
+                  }
+                  void requestDestructive({
+                    kind: 'sku_discontinue',
+                    targetId: sku.id,
+                    description:
+                      'Discontinuing this SKU cancels every pending-confirmation order that contains it.',
+                    success: 'SKU discontinued and affected pending orders cancelled.',
+                    action: token =>
+                      updateSkuV1(sku.id, {
+                        sellableStatus: 'discontinued',
+                        confirmAffectedOrders: true,
+                        impactToken: token,
+                      }),
+                  });
+                }}
+                className="min-h-[38px] px-3 rounded-xl border border-slate-300 font-semibold disabled:opacity-50"
+              >
+                {sku.sellableStatus === 'active' ? 'Discontinue' : 'Reactivate'}
+              </button>
+            )}
+          </div>
         </form>
       )}
     </div>

@@ -196,6 +196,12 @@ export interface InternalOrderDto extends Omit<CustomerOrderDto, 'history' | 'cu
   pendingPriceApproval: boolean;
   pendingExtensionRequest: boolean;
   pendingReleaseRequest: boolean;
+  /** P11 logical delete/archive state (internal DTO only; customer DTO omits). */
+  softDeletedAt: string | null;
+  softDeleteReason: string | null;
+  archivedAt: string | null;
+  archiveReason: string | null;
+  softDeleteRequestId: string | null;
   history: InternalOrderHistoryDto[];
 }
 
@@ -235,6 +241,11 @@ export interface OrderRow {
   company_name: string;
   submitted_by_username: string;
   current_assigned_sales_user_id: string | null;
+  soft_deleted_at?: Date | null;
+  soft_delete_reason?: string | null;
+  soft_delete_request_id?: string | null;
+  archived_at?: Date | null;
+  archive_reason?: string | null;
 }
 
 interface OrderLineRow {
@@ -824,6 +835,11 @@ export async function buildInternalOrder(
     pendingPriceApproval: plan?.priceApprovalStatus === 'PENDING',
     pendingExtensionRequest: await pendingRequest(db, 'order_extension_requests', row.id),
     pendingReleaseRequest: await pendingRequest(db, 'order_release_requests', row.id),
+    softDeletedAt: iso(row.soft_deleted_at ?? null),
+    softDeleteReason: row.soft_delete_reason ?? null,
+    archivedAt: iso(row.archived_at ?? null),
+    archiveReason: row.archive_reason ?? null,
+    softDeleteRequestId: row.soft_delete_request_id ?? null,
     history: internalHistory(history),
   };
 }

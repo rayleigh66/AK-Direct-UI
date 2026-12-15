@@ -1,0 +1,494 @@
+// @vitest-environment jsdom
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { AuthUserDto } from '../src/auth/api';
+import {
+  CustomerLanguageProvider,
+  CustomerLanguageSelect,
+  PREVIEW_LOCALE_STORAGE_KEY,
+  PreviewLanguageProvider,
+  useCustomerLanguage,
+} from '../src/i18n/customerLanguage';
+import { customerText, customerMessage, type CustomerLocale } from '../src/i18n/customerMessages';
+import { customerIssueText } from '../src/i18n/customerErrors';
+import type { CartDto, CustomerProductDto } from '../src/real/types';
+
+const cartMock = vi.hoisted(() => ({ useRealCart: vi.fn() }));
+const submitOrderMock = vi.hoisted(() => ({ submitOrder: vi.fn() }));
+
+vi.mock('../src/real/RealWorkspace', () => ({
+  ErrorBlock: ({ message }: { message: string }) => <div role="alert">{message}</div>,
+  LoadingBlock: ({ label }: { label?: string }) => <div>{label ?? ''}</div>,
+}));
+
+vi.mock('../src/real/cart', () => ({
+  useRealCart: cartMock.useRealCart,
+  usdFromCents: (cents: number) => `$${(cents / 100).toFixed(2)}`,
+}));
+
+vi.mock('../src/real/api', () => ({
+  submitOrder: submitOrderMock.submitOrder,
+  getCataloguePreview: vi.fn(),
+  listCustomerBrands: vi.fn(),
+  listCustomerProducts: vi.fn(),
+  listCustomerSeries: vi.fn(),
+  listCustomerTags: vi.fn(),
+}));
+
+import { CartView } from '../src/real/views/CartView';
+import { ProductGallery } from '../src/real/views/ProductGallery';
+import { CustomerCatalogView } from '../src/real/views/CustomerCatalogView';
+import { EnglishDateField } from '../src/components/ui/EnglishDateField';
+import * as api from '../src/real/api';
+
+const customerUser: AuthUserDto = {
+  id: 'customer-1',
+  type: 'customer',
+  username: 'AK10001',
+  displayName: 'AK10001',
+  companyId: 'company-1',
+  companyCode: 'C123456',
+  companyName: 'Acme Trading',
+  roles: ['customer'],
+  permissions: [],
+  preferredLocale: 'zh-CN',
+  mustChangePassword: false,
+};
+
+const stamp = '2026-12-15T10:00:00.000Z';
+const legacyPriceNote =
+  'Reference quote based on the current base wholesale price. Customer-tier and promotion pricing, confirmation and stock reservation are handled by sales in Phase 4B-05.';
+
+function visibleCartItem(overrides: Record<string, unknown> = {}) {
+  return {
+    detailsRestricted: false as const,
+    skuId: 'sku-1',
+    productId: 'product-1',
+    productCode: 'AK-100',
+    productTitle: '城市通勤背包',
+    productTitleEn: 'City Commuter Pack',
+    brandId: 'brand-aoking',
+    skuCode: 'AK-100-BLK',
+    colorName: '曜石黑',
+    colorNameEn: 'Obsidian Black',
+    colorHex: '#222222',
+    imageUrl: null,
+    quantity: 12,
+    unitPriceCents: 4200,
+    lineTotalCents: 50400,
+    available: 23,
+    isAvailable: true,
+    issues: [] as string[],
+    updatedAt: stamp,
+    ...overrides,
+  };
+}
+
+function cartFixture(items: Array<Record<string, unknown>> = [visibleCartItem()]): CartDto {
+  const totalQuantity = items.reduce((sum, item) => sum + Number(item.quantity ?? 0), 0);
+  return {
+    revision: 1,
+    updatedAt: null,
+    items: items as unknown as CartDto['items'],
+    itemCount: items.length,
+    totalQuantity,
+    referenceTotalCents: items.reduce(
+      (sum, item) => sum + Number(item.lineTotalCents ?? 0),
+      0
+    ),
+    hasUnavailableItems: false,
+    pricingMode: 'base_reference',
+    isReferenceQuote: true,
+    priceNote: legacyPriceNote,
+  };
+}
+
+function mockCart(overrides: Partial<{ cart: CartDto | null; loading: boolean; error: string }> = {}) {
+  cartMock.useRealCart.mockReturnValue({
+    cart: cartFixture(),
+    loading: false,
+    error: '',
+    refresh: vi.fn().mockResolvedValue(undefined),
+    setItem: vi.fn(),
+    removeItem: vi.fn(),
+    clear: vi.fn(),
+    ...overrides,
+  });
+}
+
+function productFixture(): CustomerProductDto {
+  return {
+    id: 'product-1',
+    brandId: 'brand-aoking',
+    brandCode: 'AOKING',
+    brandName: 'AOKING',
+    productCode: 'AK-100',
+    title: '城市通勤背包',
+    titleEn: 'City Commuter Pack',
+    description: '轻量防泼水通勤背包',
+    descriptionEn: 'Lightweight water-resistant commuter pack',
+    category: 'Business Backpacks',
+    material: 'Recycled nylon',
+    capacityOrSize: '22L',
+    seriesId: null,
+    tagIds: [],
+    published: true,
+    publishedAt: stamp,
+    skus: [
+      {
+        id: 'sku-1',
+        productId: 'product-1',
+        skuCode: 'AK-100-BLK',
+        colorName: '曜石黑',
+        colorNameEn: 'Obsidian Black',
+        colorHex: '#222222',
+        basePriceCents: 4200,
+        sellableStatus: 'active',
+        imageId: 'image-1',
+        imageUrl: '/api/media/image-1',
+        available: 23,
+      },
+      {
+        id: 'sku-2',
+        productId: 'product-1',
+        skuCode: 'AK-100-NVY',
+        colorName: '深海蓝',
+        colorNameEn: 'Deep Navy',
+        colorHex: '#1f2a44',
+        basePriceCents: 4200,
+        sellableStatus: 'active',
+        imageId: null,
+        imageUrl: null,
+        available: 18,
+      },
+    ],
+    images: [
+      {
+        id: 'image-1',
+        productId: 'product-1',
+        url: '/api/media/image-1',
+        mimeType: 'image/png',
+        byteSize: 1024,
+        sortOrder: 0,
+        isPrimary: true,
+        createdAt: stamp,
+      },
+    ],
+    createdAt: stamp,
+    updatedAt: stamp,
+  };
+}
+
+function renderCustomer(ui: React.ReactElement, locale: CustomerLocale) {
+  return render(
+    <CustomerLanguageProvider locale={locale} choose={() => undefined} active>
+      {ui}
+    </CustomerLanguageProvider>
+  );
+}
+
+function stubBrowserApis() {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  });
+  window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
+  Element.prototype.scrollIntoView = vi.fn();
+}
+
+beforeEach(() => {
+  stubBrowserApis();
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+  mockCart();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+});
+
+describe('CartView four-language data and errors', () => {
+  it('shows Chinese product/colour data, localized issues and availability in zh-CN', () => {
+    mockCart({
+      cart: cartFixture([
+        visibleCartItem({
+          issues: ['This SKU is discontinued.'],
+          isAvailable: false,
+        }),
+      ]),
+    });
+    renderCustomer(
+      <CartView user={customerUser} onBrowse={vi.fn()} onViewOrders={vi.fn()} />,
+      'zh-CN'
+    );
+    const item = screen.getByTestId('cart-item');
+    const text = item.textContent ?? '';
+    expect(text).toContain('城市通勤背包');
+    expect(text).toContain('曜石黑');
+    expect(text).toContain('该规格已停售。');
+    expect(text).toContain('可售 23 件');
+    expect(text).not.toContain('This SKU is discontinued.');
+    expect(text).not.toMatch(/\d+ PCS available/);
+    expect(text).not.toContain('Obsidian Black');
+    // The line-count badge keeps the trade unit PCS (QA/legacy assertions).
+    expect(screen.getByTestId('cart-pieces').textContent).toContain('12 PCS');
+    // Legacy note with the internal phase name is replaced by business copy.
+    expect(document.body.textContent ?? '').toContain(
+      customerText('zh-CN', 'Reference quote only, pending sales confirmation.')
+    );
+    expect(document.body.textContent ?? '').not.toContain('4B-05');
+  });
+
+  it('falls back to English product data while localizing availability and copy in fr', () => {
+    mockCart({
+      cart: cartFixture([
+        visibleCartItem({
+          issues: ['Only 5 PCS are currently available for this line.'],
+          isAvailable: false,
+        }),
+      ]),
+    });
+    renderCustomer(
+      <CartView user={customerUser} onBrowse={vi.fn()} onViewOrders={vi.fn()} />,
+      'fr'
+    );
+    const item = screen.getByTestId('cart-item');
+    const text = item.textContent ?? '';
+    expect(text).toContain('City Commuter Pack');
+    expect(text).toContain('Obsidian Black');
+    expect(text).toContain('23 pièces disponibles');
+    expect(text).not.toMatch(/\d+ PCS available/);
+    expect(text).toContain(customerIssueText('fr', 'Only 5 PCS are currently available for this line.'));
+    expect(text).not.toContain('Only 5 PCS are currently available');
+    expect(screen.getByTestId('cart-pieces').textContent).toContain('12 PCS');
+    expect(document.body.textContent ?? '').toContain(
+      'Devis indicatif uniquement, en attente de confirmation commerciale.'
+    );
+    expect(document.body.textContent ?? '').not.toContain('4B-05');
+  });
+
+  it('localizes restricted cart lines and their issues', () => {
+    mockCart({
+      cart: cartFixture([
+        {
+          detailsRestricted: true as const,
+          skuId: 'sku-9',
+          quantity: 10,
+          isAvailable: false,
+          issues: ['Your company is no longer authorized for this brand.'],
+          updatedAt: stamp,
+        },
+      ]),
+    });
+    renderCustomer(
+      <CartView user={customerUser} onBrowse={vi.fn()} onViewOrders={vi.fn()} />,
+      'zh-CN'
+    );
+    const item = screen.getByTestId('cart-item');
+    const text = item.textContent ?? '';
+    expect(text).toContain(customerText('zh-CN', 'Unavailable item'));
+    expect(text).toContain('10 PCS');
+    expect(text).toContain('您的企业已不再获授权销售该品牌。');
+    expect(text).not.toContain('Your company is no longer authorized');
+  });
+
+  it('localizes a failed cart load via the error-code/message mapper', () => {
+    mockCart({
+      cart: null,
+      error: 'The customer company or account is no longer active.',
+    });
+    renderCustomer(
+      <CartView user={customerUser} onBrowse={vi.fn()} onViewOrders={vi.fn()} />,
+      'es'
+    );
+    expect(screen.getByRole('alert').textContent).toBe('Su empresa o cuenta ya no está activa.');
+    expect(screen.getByRole('alert').textContent).not.toContain('no longer active');
+  });
+
+  it('exposes the selected delivery method via aria-pressed and keeps the choice on locale switch', () => {
+    renderCustomer(
+      <CartView user={customerUser} onBrowse={vi.fn()} onViewOrders={vi.fn()} />,
+      'fr'
+    );
+    const air = document.querySelector('[data-testid="delivery-method"][data-method="Air"]')!;
+    const sea = document.querySelector('[data-testid="delivery-method"][data-method="Sea"]')!;
+    expect(sea.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(air);
+    expect(air.getAttribute('aria-pressed')).toBe('true');
+    expect(sea.getAttribute('aria-pressed')).toBe('false');
+  });
+});
+
+describe('ProductGallery localization', () => {
+  it('localizes the selected colour stock and the no-colour-image notice in fr', () => {
+    renderCustomer(
+      <ProductGallery product={productFixture()} onBack={vi.fn()} onOrder={vi.fn()} />,
+      'fr'
+    );
+    const colours = screen.getAllByTestId('catalog-gallery-colour');
+    fireEvent.click(colours[0]);
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('AK-100-BLK');
+    expect(text).toContain('23 pièces disponibles');
+    expect(text).not.toMatch(/\d+ PCS available/);
+
+    fireEvent.click(colours[1]);
+    expect(screen.getByRole('status').textContent).toBe(
+      customerText('fr', 'No colour-specific image is available. Showing the product image.')
+    );
+    expect(document.body.textContent ?? '').toContain('18 pièces disponibles');
+  });
+});
+
+describe('CustomerCatalogView localization and empty states', () => {
+  beforeEach(() => {
+    vi.mocked(api.listCustomerProducts).mockResolvedValue([productFixture()]);
+    vi.mocked(api.listCustomerBrands).mockResolvedValue([]);
+    vi.mocked(api.listCustomerSeries).mockResolvedValue([]);
+    vi.mocked(api.listCustomerTags).mockResolvedValue([]);
+  });
+
+  it('shows Chinese product data, localized "In cart" count and localized availability in zh-CN', async () => {
+    mockCart({ cart: cartFixture([visibleCartItem({ quantity: 12 })]) });
+    renderCustomer(<CustomerCatalogView />, 'zh-CN');
+    const card = await screen.findByTestId('catalog-product-card');
+    expect(card.textContent).toContain('城市通勤背包');
+    // Product cards aggregate all active SKUs (23 + 18); SKU rows show per-SKU stock.
+    expect(card.textContent).toContain(customerMessage('zh-CN', '{count} available', { count: 41 }));
+
+    fireEvent.click(card);
+    const orderButton = await screen.findByTestId('catalog-gallery-order');
+    fireEvent.click(orderButton);
+    const drawer = await screen.findByTestId('catalog-detail');
+    const drawerText = drawer.textContent ?? '';
+    expect(drawerText).toContain(customerMessage('zh-CN', 'In cart: {count}', { count: 12 }));
+    expect(drawerText).not.toContain('In cart:');
+    expect(drawerText).toContain('可售 23 件');
+    expect(drawerText).not.toMatch(/\d+ PCS available/);
+
+    // Stock/MOQ validation is localized directly (no regex re-translation of server copy).
+    const qtyInputs = screen.getAllByTestId('catalog-add-qty');
+    const addButtons = screen.getAllByTestId('catalog-add-submit');
+    fireEvent.change(qtyInputs[0], { target: { value: '24' } });
+    fireEvent.click(addButtons[0]);
+    expect(await screen.findByRole('alert')).toHaveProperty(
+      'textContent',
+      customerMessage('zh-CN', 'Only {count} PCS are available for {sku}.', {
+        count: 23,
+        sku: 'AK-100-BLK',
+      })
+    );
+    fireEvent.change(qtyInputs[0], { target: { value: '9' } });
+    fireEvent.click(addButtons[0]);
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toBe(
+        customerText('zh-CN', 'Minimum 10 whole PCS per SKU.')
+      )
+    );
+    expect(api.submitOrder).not.toHaveBeenCalled();
+  });
+
+  it('shows a localized no-results state with a working clear-filters action', async () => {
+    renderCustomer(<CustomerCatalogView />, 'fr');
+    const search = await screen.findByTestId('catalog-search');
+    fireEvent.change(search, { target: { value: 'no-such-product-xyz' } });
+    const empty = await screen.findByTestId('catalog-no-results');
+    expect(empty.textContent).toContain(customerText('fr', 'No products match your search or filters.'));
+    expect(empty.textContent).toContain(customerText('fr', 'Clear filters'));
+    expect(screen.queryByTestId('catalog-grid')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: customerText('fr', 'Clear filters') }));
+    await waitFor(() => expect(screen.getByTestId('catalog-grid')).toBeTruthy());
+    expect((screen.getByTestId('catalog-search') as HTMLInputElement).value).toBe('');
+  });
+
+  it('exposes accessible names on the search box and filter selects', async () => {
+    renderCustomer(<CustomerCatalogView />, 'zh-CN');
+    const search = await screen.findByTestId('catalog-search');
+    expect(search.getAttribute('aria-label')).toBe('搜索款号或名称');
+    expect(screen.getByTestId('catalog-brand-filter').getAttribute('aria-label')).toBe('品牌');
+    expect(screen.getByTestId('catalog-series-filter').getAttribute('aria-label')).toBe('系列');
+    expect(screen.getByTestId('catalog-tag-filter').getAttribute('aria-label')).toBe('功能');
+  });
+});
+
+describe('EnglishDateField four-language controls', () => {
+  it('localizes the calendar Cancel action and keeps the ISO value contract', async () => {
+    const onChange = vi.fn();
+    render(
+      <CustomerLanguageProvider locale="fr" choose={() => undefined} active>
+        <EnglishDateField
+          locale="fr"
+          value="2026-12-20"
+          onChange={onChange}
+          ariaLabel={customerText('fr', 'Expected ship date')}
+          testId="delivery-date"
+        />
+      </CustomerLanguageProvider>
+    );
+    fireEvent.click(screen.getByTestId('delivery-date'));
+    const cancel = await screen.findByTestId('delivery-date-cancel');
+    expect(cancel.textContent).toBe('Annuler');
+    expect(cancel.textContent).not.toBe('Cancel');
+    fireEvent.click(cancel);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByTestId('delivery-date').getAttribute('data-value')).toBe('2026-12-20');
+  });
+});
+
+describe('PreviewLanguageProvider (F4: independent session-scoped preview language)', () => {
+  function Probe() {
+    const { locale } = useCustomerLanguage();
+    return (
+      <div>
+        <span data-testid="probe-locale">{locale}</span>
+        <CustomerLanguageSelect />
+      </div>
+    );
+  }
+
+  it('remembers the preview language in sessionStorage only and never writes customer/login preferences', () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    const { unmount } = render(
+      <PreviewLanguageProvider>
+        <Probe />
+      </PreviewLanguageProvider>
+    );
+    expect(screen.getByTestId('probe-locale').textContent).toBe('en');
+
+    fireEvent.change(screen.getByTestId('customer-language'), { target: { value: 'zh-CN' } });
+    expect(screen.getByTestId('probe-locale').textContent).toBe('zh-CN');
+    expect(window.sessionStorage.getItem(PREVIEW_LOCALE_STORAGE_KEY)).toBe('zh-CN');
+    expect(window.localStorage.getItem('aoking.login.locale')).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    unmount();
+
+    // A fresh preview mount (e.g. returning to the preview tab) keeps the preview language.
+    render(
+      <PreviewLanguageProvider>
+        <Probe />
+      </PreviewLanguageProvider>
+    );
+    expect(screen.getByTestId('probe-locale').textContent).toBe('zh-CN');
+    expect((screen.getByTestId('customer-language') as HTMLSelectElement).value).toBe('zh-CN');
+
+    // Preview language never leaks into the customer login/device preference key.
+    expect(window.localStorage.getItem('aoking.login.locale')).toBeNull();
+    expect(window.sessionStorage.getItem('aoking.login.locale')).toBeNull();
+    vi.unstubAllGlobals();
+  });
+});

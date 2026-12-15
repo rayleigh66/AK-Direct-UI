@@ -1,5 +1,6 @@
 import { useCustomerLanguage } from '../../i18n/customerLanguage';
-import { customerUsd, customerDate, customerMessage, customerCountryName } from '../../i18n/customerMessages';
+import { customerUsd, customerDate, customerMessage, customerCountryName, customerContent, customerPriceNote } from '../../i18n/customerMessages';
+import { customerErrorMessage, customerIssueText } from '../../i18n/customerErrors';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -83,8 +84,8 @@ export const CartView: React.FC<{
   );
 
   if (loading && !cart) return <LoadingBlock label={t("Loading your company cart…")} />;
-  if (error && !cart) return <ErrorBlock message={error} onRetry={refresh} />;
-  if (!cart) return <ErrorBlock message={error || 'The cart is unavailable.'} onRetry={refresh} />;
+  if (error && !cart) return <ErrorBlock message={customerErrorMessage(error, locale, 'The cart could not be loaded.')} onRetry={refresh} />;
+  if (!cart) return <ErrorBlock message={customerErrorMessage(error || 'The cart is unavailable.', locale, 'The cart could not be loaded.')} onRetry={refresh} />;
 
   if (success) {
     const pieces = success.lines.reduce((sum, line) => sum + line.quantity, 0);
@@ -126,7 +127,7 @@ export const CartView: React.FC<{
           </div>
         </dl>
         <div className="rounded-xl bg-[#fff7f2] border border-[#ffeadb] p-3 text-[11px] text-[#8a4d2c]">
-          {t(success.priceNote)}
+          {customerPriceNote(locale, success.priceNote)}
         </div>
         <div className="flex flex-wrap gap-2">
           <button
@@ -172,7 +173,7 @@ export const CartView: React.FC<{
     } catch (err) {
       setLineErrors(prev => ({
         ...prev,
-        [skuId]: err instanceof Error ? err.message : 'The quantity could not be saved.',
+        [skuId]: customerErrorMessage(err, locale, 'The quantity could not be saved.'),
       }));
     } finally {
       setBusySku(null);
@@ -186,7 +187,7 @@ export const CartView: React.FC<{
     } catch (err) {
       setLineErrors(prev => ({
         ...prev,
-        [skuId]: err instanceof Error ? err.message : 'The line could not be removed.',
+        [skuId]: customerErrorMessage(err, locale, 'The line could not be removed.'),
       }));
     } finally {
       setBusySku(null);
@@ -244,13 +245,7 @@ export const CartView: React.FC<{
       setSuccess(result.order);
       await refresh();
     } catch (err) {
-      setFormError(
-        err instanceof AuthApiError
-          ? err.message
-          : err instanceof Error
-            ? err.message
-            : 'The order could not be submitted.'
-      );
+      setFormError(customerErrorMessage(err, locale, 'The order could not be submitted.'));
       setConfirmOpen(false);
       if (err instanceof AuthApiError && err.details.cart) {
         idempotency.current = null;
@@ -265,7 +260,7 @@ export const CartView: React.FC<{
 
   return (
     <div className="space-y-4">
-      {error && <ErrorBlock message={error} onRetry={refresh} />}
+      {error && <ErrorBlock message={customerErrorMessage(error, locale, 'The cart could not be loaded.')} onRetry={refresh} />}
       {formError && (
         <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
           {t(formError)}
@@ -305,7 +300,7 @@ export const CartView: React.FC<{
                 try {
                   await clear();
                 } catch (err) {
-                  setFormError(err instanceof Error ? err.message : 'The cart could not be cleared.');
+                  setFormError(customerErrorMessage(err, locale, 'The cart could not be cleared.'));
                 }
               }}
               className="min-h-[38px] px-3 rounded-xl bg-rose-600 text-white font-bold"
@@ -354,7 +349,7 @@ export const CartView: React.FC<{
                   </button>
                 </div>
                 <div className="rounded-lg bg-rose-50 p-2 text-[11px] text-rose-700" data-testid="cart-item-issue">
-                  {item.issues.join(' ')}
+                  {item.issues.map(issue => customerIssueText(locale, issue)).join(' ')}
                 </div>
               </div>
             ) : (
@@ -378,9 +373,9 @@ export const CartView: React.FC<{
                     <div className="font-mono text-[10px] text-slate-400">
                       {item.productCode} · {item.skuCode}
                     </div>
-                    <div className="font-bold truncate">{item.productTitleEn}</div>
+                    <div className="font-bold truncate">{customerContent(locale, item.productTitleEn, item.productTitle)}</div>
                     <div className="text-slate-500">
-                      {item.colorNameEn} · {customerUsd(locale, item.unitPriceCents)}{t("/ pc")}
+                      {customerContent(locale, item.colorNameEn, item.colorName)} · {customerUsd(locale, item.unitPriceCents)}{t("/ pc")}
                     </div>
                   </div>
                   <div className="flex items-center gap-1">
@@ -432,7 +427,7 @@ export const CartView: React.FC<{
                   </div>
                   <div className="text-right w-24">
                     <div className="font-bold">{customerUsd(locale, item.lineTotalCents)}</div>
-                    <div className="text-[10px] text-slate-400">{item.available} PCS available</div>
+                    <div className="text-[10px] text-slate-400">{customerMessage(locale, '{count} PCS available', {count: item.available})}</div>
                   </div>
                 </div>
                 {item.issues.length > 0 && (
@@ -441,7 +436,7 @@ export const CartView: React.FC<{
                     data-testid="cart-item-issue"
                   >
                     <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-                    <span>{item.issues.join(' ')}</span>
+                    <span>{item.issues.map(issue => customerIssueText(locale, issue)).join(' ')}</span>
                   </div>
                 )}
                 {lineErrors[item.skuId] && (
@@ -455,7 +450,7 @@ export const CartView: React.FC<{
                 {customerUsd(locale, cart.referenceTotalCents)}
               </span>
             </div>
-            <p className="text-[10px] text-slate-500">{t(cart.priceNote)}</p>
+            <p className="text-[10px] text-slate-500">{customerPriceNote(locale, cart.priceNote)}</p>
           </div>
         )}
       </section>
@@ -476,6 +471,7 @@ export const CartView: React.FC<{
                     type="button"
                     data-testid="delivery-method"
                     data-method={method}
+                    aria-pressed={draft.shippingMethod === method}
                     onClick={() => setDraft(current => ({ ...current, shippingMethod: method }))}
                     className={`min-h-[44px] px-2 rounded-xl border text-xs font-semibold ${
                       draft.shippingMethod === method
@@ -548,7 +544,7 @@ export const CartView: React.FC<{
           )}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
             <div className="text-xs text-slate-500">
-              {totalPieces} PCS · reference quote only, pending sales confirmation.
+              {totalPieces} PCS · {t('Reference quote only, pending sales confirmation.')}
             </div>
             <button
               type="button"
@@ -577,8 +573,7 @@ export const CartView: React.FC<{
             <p className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
               <span>{t("Creates a pending order request. Sales verifies the final price.")}</span>
               <HelpTooltip label={t("Pending order and reservation details")} align="right">
-                This creates a PENDING_CONFIRMATION order. It does not confirm the order, reserve
-                stock, record payment or arrange shipment. Sales will verify the final price.
+                {t('This creates a pending order request. It does not confirm the order, reserve stock, record payment or arrange shipment. Sales will verify the final price.')}
               </HelpTooltip>
             </p>
             <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-[11px] text-slate-600">

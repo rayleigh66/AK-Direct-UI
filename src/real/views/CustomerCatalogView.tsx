@@ -1,5 +1,6 @@
 import { useCustomerLanguage } from '../../i18n/customerLanguage';
 import { customerContent, customerUsd, customerMessage } from '../../i18n/customerMessages';
+import { customerErrorMessage } from '../../i18n/customerErrors';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Check, Minus, Plus, Search, ShoppingBag } from 'lucide-react';
@@ -95,11 +96,11 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
     if (preview) return;
     const quantity = Number(skuQuantities[sku.id]);
     if (!Number.isInteger(quantity) || quantity < 10) {
-      setAddError('Minimum 10 whole PCS per SKU.');
+      setAddError(t('Minimum 10 whole PCS per SKU.'));
       return;
     }
     if (quantity > sku.available) {
-      setAddError(`Only ${sku.available} PCS are available for ${sku.skuCode}.`);
+      setAddError(customerMessage(locale, 'Only {count} PCS are available for {sku}.', {count: sku.available, sku: sku.skuCode}));
       return;
     }
     setAddingSku(sku.id);
@@ -109,7 +110,7 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
       await setItem(sku.id, quantity);
       setAddedSku(sku.id);
     } catch (err) {
-      setAddError(err instanceof Error ? err.message : 'The SKU could not be added to the cart.');
+      setAddError(customerErrorMessage(err, locale, 'The SKU could not be added to the cart.'));
     } finally {
       setAddingSku(null);
     }
@@ -241,11 +242,12 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
       <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-2 h-10 px-3 rounded-xl border border-slate-300 text-sm flex-1 min-w-[220px]">
-            <Search className="w-4 h-4 text-slate-400" />
+            <Search className="w-4 h-4 text-slate-400" aria-hidden="true" />
             <input
               value={search}
               onChange={event => setSearch(event.target.value)}
               placeholder={t("Search product code or name")}
+              aria-label={t("Search product code or name")}
               className="flex-1 outline-none bg-transparent"
               data-testid="catalog-search"
             />
@@ -253,6 +255,7 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
           <select
             value={brandId}
             onChange={event => setBrandId(event.target.value)}
+            aria-label={t("Brand")}
             data-testid="catalog-brand-filter"
             className="h-10 px-3 rounded-xl border border-slate-300 text-sm bg-white"
           >
@@ -266,6 +269,7 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
           <select
             value={seriesId}
             onChange={event => setSeriesId(event.target.value)}
+            aria-label={t("Series")}
             data-testid="catalog-series-filter"
             className="h-10 px-3 rounded-xl border border-slate-300 text-sm bg-white"
           >
@@ -279,6 +283,7 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
           <select
             value={tagId}
             onChange={event => setTagId(event.target.value)}
+            aria-label={t("Features")}
             data-testid="catalog-tag-filter"
             className="h-10 px-3 rounded-xl border border-slate-300 text-sm bg-white"
           >
@@ -299,6 +304,18 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
         </p>
       </section>
 
+      {!visible.length ? (
+        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500 space-y-3" data-testid="catalog-no-results">
+          <p>{t('No products match your search or filters.')}</p>
+          <button
+            type="button"
+            onClick={() => { setSearch(''); setBrandId(''); setSeriesId(''); setTagId(''); }}
+            className="min-h-[42px] rounded-xl border border-slate-300 px-4 text-xs font-semibold"
+          >
+            {t('Clear filters')}
+          </button>
+        </div>
+      ) : (
       <div className="ak-catalog-grid" data-testid="catalog-grid">
         {visible.map(product => {
           const primary = product.images.find(image => image.isPrimary) ?? product.images[0];
@@ -351,6 +368,7 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
           );
         })}
       </div>
+      )}
       </>)}
 
       <SideDrawer
@@ -371,7 +389,7 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
                   role="alert"
                   className="rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-[11px] text-rose-800"
                 >
-                  {(() => { const match = /^Only (\d+) PCS are available for (.+)\.$/.exec(addError); return match ? customerMessage(locale, 'Only {count} PCS are available for {sku}.', {count: match[1], sku: match[2]}) : t(addError); })()}
+                  {addError}
                 </div>
               )}
               {selected.skus.filter(sku => sku.sellableStatus === 'active').map(sku => {
@@ -393,7 +411,7 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
                       <span className="font-mono text-[10px] text-slate-400">{sku.skuCode}</span>
                       {inCart && (
                         <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
-                          In cart: {inCart.quantity}
+                          {customerMessage(locale, 'In cart: {count}', {count: inCart.quantity})}
                         </span>
                       )}
                       <span className="ml-auto text-right">

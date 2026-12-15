@@ -10,6 +10,7 @@ import {
   REFERENCE_PRICE_NOTE,
   validateOrderQuantity,
 } from '../orders/validation.js';
+import { frozenSkuError } from '../inventory/freeze.js';
 
 export interface VisibleCartItemDto {
   detailsRestricted?: false;
@@ -29,6 +30,7 @@ export interface VisibleCartItemDto {
   lineTotalCents: number;
   available: number;
   isAvailable: boolean;
+  frozen: boolean;
   issues: string[];
   updatedAt: string;
 }
@@ -77,6 +79,7 @@ interface CartItemRow {
   brand_granted: boolean;
   available: string;
   display_image_id: string | null;
+  active_freeze_id: string | null;
 }
 
 export function requireCustomerCompany(auth: AuthContext): string {
@@ -123,7 +126,9 @@ const CART_ITEMS_SELECT = `
            (SELECT i.id FROM product_images i
             WHERE i.product_id = p.id AND i.is_primary AND i.removed_at IS NULL
             LIMIT 1)
-         ) AS display_image_id
+         ) AS display_image_id,
+         (SELECT f.id FROM inventory_sku_freezes f
+          WHERE f.sku_id = s.id AND f.status = 'ACTIVE' LIMIT 1) AS active_freeze_id
   FROM cart_items ci
   JOIN product_skus s ON s.id = ci.sku_id
   JOIN products p ON p.id = s.product_id
@@ -133,6 +138,9 @@ const CART_ITEMS_SELECT = `
 
 function itemIssues(row: CartItemRow): string[] {
   const issues: string[] = [];
+  if (row.active_freeze_id) {
+    issues.push('This SKU is temporarily frozen pending a stock-count review.');
+  }
   if (!row.published) issues.push('This product is no longer published.');
   if (row.sellable_status !== 'active') issues.push('This SKU is discontinued.');
   if (!row.brand_granted) issues.push('Your company is no longer authorized for this brand.');
@@ -184,6 +192,7 @@ async function loadCart(db: Pick<DbPool, 'query'> | PoolClient, companyId: strin
       lineTotalCents,
       available: Number(row.available),
       isAvailable: issues.length === 0,
+      frozen: row.active_freeze_id !== null,
       issues,
       updatedAt: new Date(row.updated_at).toISOString(),
     };
@@ -272,6 +281,7 @@ interface SkuForCartRow {
   published: boolean;
   brand_granted: boolean;
   available: string;
+  active_freeze_id: string | null;
 }
 
 async function requireSellableSku(
@@ -286,7 +296,9 @@ async function requireSellableSku(
             GREATEST(COALESCE(
               (SELECT SUM(b.on_hand - b.reserved - b.unsellable)
                FROM inventory_balances b WHERE b.sku_id = s.id), 0
-            ), 0)::text AS available
+            ), 0)::text AS available,
+            (SELECT f.id FROM inventory_sku_freezes f
+             WHERE f.sku_id = s.id AND f.status = 'ACTIVE' LIMIT 1) AS active_freeze_id
      FROM product_skus s
      JOIN products p ON p.id = s.product_id
      WHERE s.id = $1`,
@@ -306,6 +318,9 @@ async function requireSellableSku(
   }
   if (sku.sellable_status !== 'active') {
     throw new HttpError(409, 'sku_unavailable', 'This SKU is discontinued.');
+  }
+  if (sku.active_freeze_id) {
+    throw frozenSkuError(sku.sku_code, { freezeId: sku.active_freeze_id, context: 'cart' });
   }
   const available = Number(sku.available);
   if (quantity > available) {

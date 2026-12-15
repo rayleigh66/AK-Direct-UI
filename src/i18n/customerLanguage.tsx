@@ -19,8 +19,27 @@ export function useCustomerLanguage() {
   const locale = context?.locale ?? 'en';
   return { ...context, active: context !== null && context.active !== false, locale, choose: context?.choose ?? noop, t: (english: string) => customerText(locale, english) };
 }
+/** Session-scoped preview language preference; independent from customer accounts and the login page. */
+export const PREVIEW_LOCALE_STORAGE_KEY = 'aoking.preview.locale';
+
+function readPreviewLocale(): CustomerLocale {
+  try {
+    return normalizeCustomerLocale(window.sessionStorage.getItem(PREVIEW_LOCALE_STORAGE_KEY));
+  } catch {
+    return 'en';
+  }
+}
+
 export function PreviewLanguageProvider({ children }: {children: React.ReactNode}) {
-  const [locale, choose] = useState<CustomerLocale>('en');
+  const [locale, setLocale] = useState<CustomerLocale>(readPreviewLocale);
+  const choose = (next: CustomerLocale) => {
+    setLocale(next);
+    try {
+      window.sessionStorage.setItem(PREVIEW_LOCALE_STORAGE_KEY, next);
+    } catch {
+      /* preview preference is a convenience only; never write customer account preferences */
+    }
+  };
   return <CustomerLanguageProvider locale={locale} choose={choose}>{children}</CustomerLanguageProvider>;
 }
 export function CustomerLanguageSelect() {

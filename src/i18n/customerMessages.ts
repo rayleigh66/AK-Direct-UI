@@ -177,7 +177,7 @@ const messages: Record<string, Partial<Record<CustomerLocale, string>>> = {
   },
   "All features": {
     "zh-CN": "全部功能",
-    "es": "Todas las caractéristiques",
+    "es": "Todas las características",
     "fr": "Toutes les caractéristiques"
   },
   "Catalogue price and visibility details": {
@@ -885,11 +885,6 @@ const messages: Record<string, Partial<Record<CustomerLocale, string>>> = {
     "es": "El carrito no está disponible.",
     "fr": "Le panier est indisponible."
   },
-  "This creates a PENDING_CONFIRMATION order. It does not confirm the order, reserve stock, record payment or arrange shipment. Sales will verify the final price.": {
-    "zh-CN": "此操作创建待确认订单，不确认订单、不预留库存、不记录付款或安排发货。业务员将核实最终价格。",
-    "es": "Esto crea un pedido pendiente de confirmación. No confirma el pedido, reserva stock, registra pagos ni organiza el envío. El comercial verificará el precio final.",
-    "fr": "Cela crée une commande en attente de confirmation. La commande n’est pas confirmée, le stock n’est pas réservé, aucun paiement ni expédition n’est enregistré. Le commercial vérifiera le prix final."
-  },
   "Select date": {"zh-CN": "选择日期", "es": "Seleccionar fecha", "fr": "Choisir une date"},
   "Previous month": {"zh-CN": "上个月", "es": "Mes anterior", "fr": "Mois précédent"},
   "Next month": {"zh-CN": "下个月", "es": "Mes siguiente", "fr": "Mois suivant"},
@@ -933,7 +928,7 @@ const messages: Record<string, Partial<Record<CustomerLocale, string>>> = {
   "Your session has expired.": {"zh-CN": "登录会话已过期。", "es": "Su sesión ha caducado.", "fr": "Votre session a expiré."},
   "Please refresh this page.": {"zh-CN": "请刷新此页面。", "es": "Actualice esta página.", "fr": "Actualisez cette page."},
   "Unsupported language.": {"zh-CN": "不支持该语言。", "es": "Idioma no admitido.", "fr": "Langue non prise en charge."},
-  "Reference quote based on the current base wholesale price. Customer-tier and promotion pricing, confirmation and stock reservation are handled by sales in Phase 4B-05.": {"zh-CN": "根据当前基础批发价计算参考报价。客户等级、促销价格、订单确认及库存预留由业务员处理（4B-05）。", "es": "Cotización indicativa basada en el precio mayorista base actual. El comercial gestiona los precios por nivel y promociones, la confirmación y la reserva de stock en la fase 4B-05.", "fr": "Devis indicatif fondé sur le prix de gros de base actuel. Le commercial gère les tarifs par niveau, les promotions, la confirmation et la réservation de stock en phase 4B-05."},
+  "Reference quote based on the current base wholesale price. Customer-tier and promotion pricing, confirmation and stock reservation are handled by sales in Phase 4B-05.": {"zh-CN": "参考报价基于当前基础批发价；最终价格与库存预留由业务员确认。", "es": "Cotización indicativa basada en el precio mayorista base actual. El precio final y la reserva de stock los confirma el comercial.", "fr": "Devis indicatif fondé sur le prix de gros de base actuel. Le prix final et la réservation de stock sont confirmés par le commercial."},
   "Order request submitted. Your sales representative will verify quantities and stock before creating a reservation. Submitting does not lock stock.": {"zh-CN": "订单申请已提交。业务员会在预留前核实数量及库存；提交不锁定库存。", "es": "Solicitud de pedido enviada. Su comercial verificará cantidades y stock antes de reservar. El envío no bloquea existencias.", "fr": "Demande de commande envoyée. Votre commercial vérifiera les quantités et le stock avant réservation. L’envoi ne bloque pas le stock."},
   "Order confirmed. Stock is reserved until {date}.": {"zh-CN": "订单已确认。库存预留至 {date}。", "es": "Pedido confirmado. Stock reservado hasta {date}.", "fr": "Commande confirmée. Stock réservé jusqu’au {date}."},
   "The customer cancelled this pending request. Reason: {reason}": {"zh-CN": "客户已取消此待确认订单。原因：{reason}", "es": "El cliente canceló esta solicitud pendiente. Motivo: {reason}", "fr": "Le client a annulé cette demande en attente. Motif : {reason}"},
@@ -949,7 +944,130 @@ const messages: Record<string, Partial<Record<CustomerLocale, string>>> = {
   "The order could not be loaded.": {"zh-CN": "无法加载订单。", "es": "No se pudo cargar el pedido.", "fr": "La commande n’a pas pu être chargée."},
   "Internal users: use your internal email.": {"zh-CN": "内部人员请使用内部邮箱。", "es": "Usuarios internos: utilicen su correo interno.", "fr": "Utilisateurs internes : utilisez votre adresse e-mail interne."},
   "Checking session…": {"zh-CN": "正在检查会话…", "es": "Comprobando sesión…", "fr": "Vérification de la session…"},
-  "Plan decision failed.": {"zh-CN":"方案操作失败。","es":"No se pudo responder a la propuesta.","fr":"Impossible de répondre à la proposition."}
+  "Plan decision failed.": {"zh-CN":"方案操作失败。","es":"No se pudo responder a la propuesta.","fr":"Impossible de répondre à la proposition."},
+
+  // --- P02.2 four-language closure (task-15) ---
+  // Generic UI, catalog filters, validation-ready errors and safe fallbacks.
+  "Cancel": {"zh-CN": "取消", "es": "Cancelar", "fr": "Annuler"},
+  "updated": {"zh-CN": "更新于", "es": "actualizado", "fr": "mis à jour"},
+  "Status updated": {"zh-CN": "状态更新中", "es": "Estado actualizado", "fr": "Statut mis à jour"},
+  "Brand": {"zh-CN": "品牌", "es": "Marca", "fr": "Marque"},
+  "Series": {"zh-CN": "系列", "es": "Serie", "fr": "Série"},
+  "Features": {"zh-CN": "功能", "es": "Características", "fr": "Caractéristiques"},
+  "Clear filters": {"zh-CN": "清除筛选", "es": "Borrar filtros", "fr": "Effacer les filtres"},
+  "No products match your search or filters.": {"zh-CN": "没有符合当前搜索或筛选条件的商品。", "es": "Ningún producto coincide con su búsqueda o filtros.", "fr": "Aucun produit ne correspond à votre recherche ou à vos filtres."},
+  "The action could not be completed. Please try again.": {"zh-CN": "操作未完成，请重试。", "es": "No se pudo completar la acción. Inténtelo de nuevo.", "fr": "L’action n’a pas pu être terminée. Veuillez réessayer."},
+  "The request could not be processed. Please try again.": {"zh-CN": "请求未能处理，请重试。", "es": "No se pudo procesar la solicitud. Inténtelo de nuevo.", "fr": "La demande n’a pas pu être traitée. Veuillez réessayer."},
+  "Please check the information you entered and try again.": {"zh-CN": "请检查填写的信息后重试。", "es": "Revise la información introducida e inténtelo de nuevo.", "fr": "Veuillez vérifier les informations saisies et réessayer."},
+  "Network error. Please check your connection and try again.": {"zh-CN": "网络异常，请检查网络后重试。", "es": "Error de red. Compruebe su conexión e inténtelo de nuevo.", "fr": "Erreur réseau. Vérifiez votre connexion et réessayez."},
+  "Please sign in again.": {"zh-CN": "请重新登录。", "es": "Inicie sesión de nuevo.", "fr": "Veuillez vous reconnecter."},
+  "Your session has expired. Please sign in again.": {"zh-CN": "您的登录会话已过期，请重新登录。", "es": "Su sesión ha caducado. Inicie sesión de nuevo.", "fr": "Votre session a expiré. Veuillez vous reconnecter."},
+  "Your session is no longer valid.": {"zh-CN": "您的登录会话已失效，请重新登录。", "es": "Su sesión ya no es válida. Inicie sesión de nuevo.", "fr": "Votre session n’est plus valide. Veuillez vous reconnecter."},
+  "You do not have permission to perform this action.": {"zh-CN": "您当前无权执行此操作。", "es": "No tiene permiso para realizar esta acción.", "fr": "Vous n’êtes pas autorisé à effectuer cette action."},
+  "The current account no longer holds the permission required for this action.": {"zh-CN": "当前账户已不再拥有执行此操作的权限。", "es": "La cuenta actual ya no tiene el permiso necesario para esta acción.", "fr": "Le compte actuel ne dispose plus de l’autorisation nécessaire pour cette action."},
+  "This request conflicted with an earlier submission. Please refresh and try again.": {"zh-CN": "本次请求与之前的提交冲突，请刷新后重试。", "es": "Esta solicitud entró en conflicto con un envío anterior. Actualice e inténtelo de nuevo.", "fr": "Cette demande est en conflit avec un envoi précédent. Actualisez et réessayez."},
+  "A customer company session is required.": {"zh-CN": "请使用客户账户登录后继续。", "es": "Inicie sesión con una cuenta de cliente para continuar.", "fr": "Connectez-vous avec un compte client pour continuer."},
+  "Invalid language preference.": {"zh-CN": "语言偏好无效。", "es": "Preferencia de idioma no válida.", "fr": "Préférence de langue non valide."},
+
+  // Cart, catalog and item availability.
+  "In cart: {count}": {"zh-CN": "购物车内：{count}", "es": "En el carrito: {count}", "fr": "Dans le panier : {count}"},
+  "{count} PCS available": {"zh-CN": "可售 {count} 件", "es": "{count} unidades disponibles", "fr": "{count} pièces disponibles"},
+  "Reference quote only, pending sales confirmation.": {"zh-CN": "仅为参考报价，待业务员确认。", "es": "Solo cotización indicativa, pendiente de confirmación comercial.", "fr": "Devis indicatif uniquement, en attente de confirmation commerciale."},
+  "This creates a pending order request. It does not confirm the order, reserve stock, record payment or arrange shipment. Sales will verify the final price.": {"zh-CN": "提交后将生成待确认的订单申请，不会确认订单、锁定库存、记录付款或安排发货；最终价格由业务员核实。", "es": "Esto crea una solicitud de pedido pendiente. No confirma el pedido, no reserva existencias, no registra pagos ni organiza el envío. El comercial verificará el precio final.", "fr": "Cela crée une demande de commande en attente. Elle ne confirme pas la commande, ne réserve pas de stock, n’enregistre pas de paiement et n’organise pas l’expédition. Le commercial vérifiera le prix final."},
+  "Reference quote based on the current base wholesale price. Final pricing and stock reservation are confirmed by sales.": {"zh-CN": "参考报价基于当前基础批发价；最终价格与库存预留由业务员确认。", "es": "Cotización indicativa basada en el precio mayorista base actual. El precio final y la reserva de stock los confirma el comercial.", "fr": "Devis indicatif fondé sur le prix de gros de base actuel. Le prix final et la réservation de stock sont confirmés par le commercial."},
+  "The SKU could not be added to the cart.": {"zh-CN": "无法将该商品加入购物车，请重试。", "es": "No se pudo añadir el artículo al carrito. Inténtelo de nuevo.", "fr": "Impossible d’ajouter l’article au panier. Veuillez réessayer."},
+  "The cart could not be loaded.": {"zh-CN": "无法加载购物车，请重试。", "es": "No se pudo cargar el carrito. Inténtelo de nuevo.", "fr": "Le panier n’a pas pu être chargé. Veuillez réessayer."},
+  "The cart could not be updated.": {"zh-CN": "购物车更新失败，请重试。", "es": "No se pudo actualizar el carrito. Inténtelo de nuevo.", "fr": "Le panier n’a pas pu être mis à jour. Veuillez réessayer."},
+  "The order could not be submitted.": {"zh-CN": "订单提交失败，请重试。", "es": "No se pudo enviar el pedido. Inténtelo de nuevo.", "fr": "La commande n’a pas pu être envoyée. Veuillez réessayer."},
+  "This item is currently unavailable.": {"zh-CN": "该商品当前不可订购。", "es": "Este artículo no está disponible en este momento.", "fr": "Cet article n’est pas disponible pour le moment."},
+  "This item is not part of the order. Please refresh.": {"zh-CN": "订单中的部分商品已不存在，请刷新后重试。", "es": "Uno de los artículos ya no forma parte de este pedido. Actualice.", "fr": "Un des articles ne fait plus partie de cette commande. Actualisez."},
+  "Please check the quantities and try again.": {"zh-CN": "请检查数量后重试。", "es": "Revise las cantidades e inténtelo de nuevo.", "fr": "Veuillez vérifier les quantités et réessayer."},
+  "This product is no longer published.": {"zh-CN": "该商品已下架，暂不可订购。", "es": "Este producto ya no está publicado.", "fr": "Ce produit n’est plus publié."},
+  "This SKU is discontinued.": {"zh-CN": "该规格已停售。", "es": "Esta variante ya no está disponible.", "fr": "Cette déclinaison n’est plus proposée."},
+  "Your company is no longer authorized for this brand.": {"zh-CN": "您的企业已不再获授权销售该品牌。", "es": "Su empresa ya no está autorizada para esta marca.", "fr": "Votre entreprise n’est plus autorisée pour cette marque."},
+  "Only {count} PCS are currently available for this line.": {"zh-CN": "该行当前仅可售 {count} 件。", "es": "Solo hay {count} unidades disponibles para esta línea.", "fr": "Seulement {count} pièces sont disponibles pour cette ligne."},
+  "Only {count} PCS are currently available for {sku}.": {"zh-CN": "{sku} 当前仅可售 {count} 件。", "es": "Solo hay {count} unidades disponibles de {sku}.", "fr": "Seulement {count} pièces disponibles pour {sku}."},
+  "Some items do not have enough stock. Please review the quantities.": {"zh-CN": "部分商品库存不足，请核对数量。", "es": "Algunos artículos no tienen existencias suficientes. Revise las cantidades.", "fr": "Certains articles n’ont pas assez de stock. Vérifiez les quantités."},
+  "Some items do not meet the minimum order quantity.": {"zh-CN": "部分商品未达到最小起订量，请核对数量。", "es": "Algunos artículos no alcanzan la cantidad mínima de pedido. Revise las cantidades.", "fr": "Certains articles n’atteignent pas la quantité minimale de commande. Vérifiez les quantités."},
+
+  // Customer-visible order enums (plan / price approval / acceptance / reservation / timeline).
+  "Plan status: submitted": {"zh-CN": "方案已提交，待买方确认", "es": "Propuesta enviada, pendiente de confirmación del comprador", "fr": "Proposition soumise, en attente de confirmation de l’acheteur"},
+  "Plan status: accepted": {"zh-CN": "买方已接受方案", "es": "Propuesta aceptada por el comprador", "fr": "Proposition acceptée par l’acheteur"},
+  "Plan status: returned": {"zh-CN": "方案已退回业务员", "es": "Propuesta devuelta al comercial", "fr": "Proposition renvoyée au commercial"},
+  "Plan status: superseded": {"zh-CN": "方案已被新版本替代", "es": "Propuesta sustituida por una versión más reciente", "fr": "Proposition remplacée par une version plus récente"},
+  "Plan status: confirmed": {"zh-CN": "方案已确认", "es": "Propuesta confirmada", "fr": "Proposition confirmée"},
+  "Price approval: not required": {"zh-CN": "无需改价审批", "es": "No requiere aprobación de precio", "fr": "Aucune validation de prix requise"},
+  "Price approval: pending": {"zh-CN": "待业务管理员审批", "es": "Pendiente de aprobación comercial", "fr": "En attente de validation commerciale"},
+  "Price approval: approved": {"zh-CN": "改价已批准", "es": "Cambio de precio aprobado", "fr": "Modification de prix approuvée"},
+  "Price approval: declined": {"zh-CN": "改价已驳回", "es": "Cambio de precio rechazado", "fr": "Modification de prix refusée"},
+  "Price approval: superseded": {"zh-CN": "改价审批已失效", "es": "Aprobación de precio sustituida", "fr": "Validation de prix remplacée"},
+  "Buyer decision: accepted": {"zh-CN": "买方已接受", "es": "Aceptada por el comprador", "fr": "Acceptée par l’acheteur"},
+  "Buyer decision: declined": {"zh-CN": "买方已拒绝", "es": "Rechazada por el comprador", "fr": "Refusée par l’acheteur"},
+  "Reservation: active": {"zh-CN": "预占有效", "es": "Reserva activa", "fr": "Réservation active"},
+  "Reservation: expired": {"zh-CN": "预占已过期", "es": "Reserva caducada", "fr": "Réservation expirée"},
+  "Reservation: released": {"zh-CN": "预占已释放", "es": "Reserva liberada", "fr": "Réservation libérée"},
+  "Order timeline: submitted": {"zh-CN": "已提交订单申请", "es": "Solicitud de pedido enviada", "fr": "Demande de commande envoyée"},
+  "Order timeline: quantities updated": {"zh-CN": "数量已修改", "es": "Cantidades actualizadas", "fr": "Quantités mises à jour"},
+  "Order timeline: cancelled by customer": {"zh-CN": "客户已取消", "es": "Cancelado por el cliente", "fr": "Annulée par le client"},
+  "Order timeline: cancelled by AOKING Direct": {"zh-CN": "AOKING Direct 已取消", "es": "Cancelado por AOKING Direct", "fr": "Annulée par AOKING Direct"},
+  "Order timeline: plan submitted": {"zh-CN": "方案已提交", "es": "Propuesta enviada", "fr": "Proposition soumise"},
+  "Order timeline: plan accepted": {"zh-CN": "买方已接受方案", "es": "Propuesta aceptada por el comprador", "fr": "Proposition acceptée par l’acheteur"},
+  "Order timeline: plan returned": {"zh-CN": "方案已退回业务员", "es": "Propuesta devuelta al comercial", "fr": "Proposition renvoyée au commercial"},
+  "Order timeline: price approved": {"zh-CN": "改价已批准", "es": "Cambio de precio aprobado", "fr": "Modification de prix approuvée"},
+  "Order timeline: price declined": {"zh-CN": "改价已驳回", "es": "Cambio de precio rechazado", "fr": "Modification de prix refusée"},
+  "Order timeline: confirmed": {"zh-CN": "订单已确认并预占库存", "es": "Pedido confirmado y stock reservado", "fr": "Commande confirmée et stock réservé"},
+  "Order timeline: reservation expired": {"zh-CN": "预占已过期", "es": "Reserva caducada", "fr": "Réservation expirée"},
+  "Order timeline: reservation extended": {"zh-CN": "预占已延期", "es": "Reserva prorrogada", "fr": "Réservation prolongée"},
+  "Order timeline: reservation released": {"zh-CN": "预占已释放，订单已取消", "es": "Reserva liberada y pedido cancelado", "fr": "Réservation libérée et commande annulée"},
+
+  // Plan notices previously missing from the dictionary.
+  "The price change was declined. Sales must submit a new price state.": {"zh-CN": "改价已被驳回，业务员需重新提交价格方案。", "es": "El cambio de precio fue rechazado. El comercial debe enviar un nuevo estado de precios.", "fr": "La modification de prix a été refusée. Le commercial doit soumettre un nouvel état de prix."},
+  "The buyer returned this plan to sales.": {"zh-CN": "买方已将方案退回业务员。", "es": "El comprador devolvió la propuesta al comercial.", "fr": "L’acheteur a renvoyé la proposition au commercial."},
+  "A plan is active. Reject it or cancel the order to return to sales.": {"zh-CN": "当前方案生效中。请拒绝方案或取消订单以退回业务员。", "es": "Hay una propuesta activa. Rechácela o cancele el pedido para devolverlo al comercial.", "fr": "Une proposition est active. Refusez-la ou annulez la commande pour la renvoyer au commercial."},
+
+  // Password policy and account state (P08/P09 backend wording).
+  "Password must be at least 12 characters.": {"zh-CN": "密码至少需要 12 个字符。", "es": "La contraseña debe tener al menos 12 caracteres.", "fr": "Le mot de passe doit contenir au moins 12 caractères."},
+  "Password must be at least 15 characters.": {"zh-CN": "未启用两步验证时，密码至少需要 15 个字符。", "es": "Sin la verificación en dos pasos activada, la contraseña debe tener al menos 15 caracteres.", "fr": "Sans la validation en deux étapes activée, le mot de passe doit contenir au moins 15 caractères."},
+  "Password must be at most 128 characters.": {"zh-CN": "密码最多 128 个字符。", "es": "La contraseña debe tener como máximo 128 caracteres.", "fr": "Le mot de passe ne doit pas dépasser 128 caractères."},
+  "Password must contain at least one letter and one number.": {"zh-CN": "密码必须至少包含一个字母和一个数字。", "es": "La contraseña debe contener al menos una letra y un número.", "fr": "Le mot de passe doit contenir au moins une lettre et un chiffre."},
+  "Password must not contain the username.": {"zh-CN": "密码不能包含用户名。", "es": "La contraseña no puede contener el nombre de usuario.", "fr": "Le mot de passe ne doit pas contenir l’identifiant."},
+  "The customer company or account is no longer active.": {"zh-CN": "您的企业或账户已停用。", "es": "Su empresa o cuenta ya no está activa.", "fr": "Votre entreprise ou votre compte n’est plus actif."},
+  "The customer account or company is not active.": {"zh-CN": "该客户账户或企业未启用。", "es": "La cuenta de cliente o la empresa no está activa.", "fr": "Le compte client ou l’entreprise n’est pas actif."},
+  "The customer company is not active.": {"zh-CN": "您的企业已停用。", "es": "Su empresa no está activa.", "fr": "Votre entreprise n’est pas active."},
+  "The customer account is not active.": {"zh-CN": "您的账户已停用。", "es": "Su cuenta no está activa.", "fr": "Votre compte n’est pas actif."},
+
+  // Order / plan / acceptance / cart conflict messages.
+  "This account is not an active buyer confirmation account for the company.": {"zh-CN": "当前账户不是本企业有效的采购确认账户，无法确认方案。", "es": "Esta cuenta no es una cuenta activa de confirmación de compras de la empresa.", "fr": "Ce compte n’est pas un compte actif de confirmation d’achat pour l’entreprise."},
+  "This order is no longer pending confirmation.": {"zh-CN": "该订单已不是在待确认状态。", "es": "Este pedido ya no está pendiente de confirmación.", "fr": "Cette commande n’est plus en attente de confirmation."},
+  "The plan changed. Reload and review the latest version.": {"zh-CN": "方案已更新，请刷新并查看最新版本。", "es": "La propuesta ha cambiado. Actualice y revise la última versión.", "fr": "La proposition a changé. Actualisez et consultez la dernière version."},
+  "The current plan is not awaiting acceptance.": {"zh-CN": "当前方案不在待确认状态。", "es": "La propuesta actual no está pendiente de aceptación.", "fr": "La proposition actuelle n’est pas en attente d’acceptation."},
+  "The current plan is missing.": {"zh-CN": "当前方案不存在，请刷新后重试。", "es": "La propuesta actual no existe. Actualice e inténtelo de nuevo.", "fr": "La proposition actuelle est introuvable. Actualisez et réessayez."},
+  "The current plan has not been accepted by the buyer confirmer.": {"zh-CN": "当前方案尚未获得采购确认账户接受。", "es": "La propuesta actual aún no ha sido aceptada por la cuenta de confirmación de compras.", "fr": "La proposition actuelle n’a pas encore été acceptée par le compte de confirmation d’achat."},
+  "The plan acceptance is missing, stale or invalidated. The current authorized account must accept again.": {"zh-CN": "方案接受记录已失效，需由当前授权账户重新接受。", "es": "La aceptación de la propuesta falta, está obsoleta o fue invalidada. La cuenta autorizada actual debe aceptar de nuevo.", "fr": "L’acceptation de la proposition est absente, obsolète ou invalidée. Le compte autorisé actuel doit accepter à nouveau."},
+  "The acceptance does not belong to this company.": {"zh-CN": "该接受记录不属于本企业。", "es": "La aceptación no pertenece a esta empresa.", "fr": "L’acceptation n’appartient pas à cette entreprise."},
+  "The price change on this plan is still awaiting business approval.": {"zh-CN": "该方案的改价仍在等待业务管理员审批。", "es": "El cambio de precio de esta propuesta sigue pendiente de aprobación comercial.", "fr": "La modification de prix de cette proposition est toujours en attente de validation commerciale."},
+  "The price change on this plan was declined. Sales must submit a new plan.": {"zh-CN": "该方案的改价已被驳回，业务员需重新提交方案。", "es": "El cambio de precio de esta propuesta fue rechazado. El comercial debe enviar una nueva propuesta.", "fr": "La modification de prix de cette proposition a été refusée. Le commercial doit soumettre une nouvelle proposition."},
+  "This plan has already been accepted.": {"zh-CN": "该方案已被接受。", "es": "Esta propuesta ya ha sido aceptada.", "fr": "Cette proposition a déjà été acceptée."},
+  "A newer plan version exists. Reload before deciding.": {"zh-CN": "方案已有新版本，请刷新后查看最新方案。", "es": "Existe una versión más reciente de la propuesta. Actualice antes de decidir.", "fr": "Une version plus récente de la proposition existe. Actualisez avant de décider."},
+  "The order changed in another session. Reload and retry.": {"zh-CN": "订单已在其他会话中更新，请刷新后重试。", "es": "El pedido cambió en otra sesión. Actualice e inténtelo de nuevo.", "fr": "La commande a été modifiée dans une autre session. Actualisez et réessayez."},
+  "Only an order pending confirmation can be changed.": {"zh-CN": "仅待确认订单可以修改。", "es": "Solo se pueden modificar pedidos pendientes de confirmación.", "fr": "Seules les commandes en attente de confirmation peuvent être modifiées."},
+  "Only an order pending confirmation can be cancelled here.": {"zh-CN": "仅待确认订单可以在此取消。", "es": "Solo se pueden cancelar aquí pedidos pendientes de confirmación.", "fr": "Seules les commandes en attente de confirmation peuvent être annulées ici."},
+  "A sales plan is active for this order. Reject the plan or wait for the salesperson to replace it before changing quantities.": {"zh-CN": "该订单已有生效中的销售方案。请先拒绝方案或等待业务员更新方案后再修改数量。", "es": "Hay una propuesta comercial activa para este pedido. Rechace la propuesta o espere a que el comercial la sustituya antes de cambiar las cantidades.", "fr": "Une proposition commerciale est active pour cette commande. Refusez-la ou attendez que le commercial la remplace avant de modifier les quantités."},
+  "The supplied quantities are unchanged.": {"zh-CN": "提交的数量没有变化。", "es": "Las cantidades enviadas no han cambiado.", "fr": "Les quantités fournies sont inchangées."},
+  "The company cart changed in another session. Review the latest cart and submit again.": {"zh-CN": "购物车已在其他会话中更新，请查看最新购物车后重新提交。", "es": "El carrito cambió en otra sesión. Revise el carrito más reciente y vuelva a enviar.", "fr": "Le panier a été modifié dans une autre session. Consultez le panier le plus récent et renvoyez."},
+  "The company cart changed in another session. The latest cart has been returned.": {"zh-CN": "购物车已在其他会话中更新，已加载最新购物车。", "es": "El carrito cambió en otra sesión. Se ha cargado el carrito más reciente.", "fr": "Le panier a été modifié dans une autre session. Le panier le plus récent a été chargé."},
+  "The company cart is empty.": {"zh-CN": "企业购物车为空。", "es": "El carrito de la empresa está vacío.", "fr": "Le panier de l’entreprise est vide."},
+  "The daily order-number sequence is exhausted. Please try again tomorrow.": {"zh-CN": "今日订单号已用尽，请明天再试。", "es": "La secuencia diaria de números de pedido se ha agotado. Inténtelo de nuevo mañana.", "fr": "La séquence quotidienne des numéros de commande est épuisée. Veuillez réessayer demain."},
+  "That SKU is not in the company cart.": {"zh-CN": "该规格不在企业购物车中。", "es": "Esa variante no está en el carrito de la empresa.", "fr": "Cette déclinaison n’est pas dans le panier de l’entreprise."},
+  "SKU not found.": {"zh-CN": "未找到该规格。", "es": "No se encontró la variante.", "fr": "Déclinaison introuvable."},
+  "Order not found.": {"zh-CN": "未找到该订单。", "es": "No se encontró el pedido.", "fr": "Commande introuvable."},
+  "This reservation was already released.": {"zh-CN": "库存预留已释放，请刷新订单状态。", "es": "La reserva ya fue liberada. Actualice el pedido.", "fr": "La réservation a déjà été libérée. Actualisez la commande."},
+  "SKU {sku} is discontinued.": {"zh-CN": "规格 {sku} 已停售。", "es": "La variante {sku} ya no está disponible.", "fr": "La déclinaison {sku} n’est plus proposée."},
+  "SKU {sku} is no longer available.": {"zh-CN": "规格 {sku} 已不可订购。", "es": "La variante {sku} ya no está disponible.", "fr": "La déclinaison {sku} n’est plus disponible."},
+  "SKU {sku} requires at least 10 PCS.": {"zh-CN": "规格 {sku} 至少需要 10 件。", "es": "La variante {sku} requiere al menos 10 unidades.", "fr": "La déclinaison {sku} nécessite au moins 10 pièces."},
+  "SKU {sku} only has {available} PCS available; {quantity} PCS cannot be ordered.": {"zh-CN": "规格 {sku} 当前仅可售 {available} 件，无法订购 {quantity} 件。", "es": "La variante {sku} solo tiene {available} unidades disponibles; no se pueden pedir {quantity} unidades.", "fr": "La déclinaison {sku} ne dispose que de {available} pièces ; {quantity} pièces ne peuvent pas être commandées."},
+  "Your company is no longer authorized for the brand of {sku}.": {"zh-CN": "您的企业已不再获授权销售 {sku} 所属品牌。", "es": "Su empresa ya no está autorizada para la marca de {sku}.", "fr": "Votre entreprise n’est plus autorisée pour la marque de {sku}."},
+  "Product for {sku} is no longer published.": {"zh-CN": "{sku} 所属商品已下架。", "es": "El producto de {sku} ya no está publicado.", "fr": "Le produit de {sku} n’est plus publié."}
 };
 
 export function normalizeCustomerLocale(value: unknown): CustomerLocale {
@@ -980,14 +1098,23 @@ export function customerMessage(locale: CustomerLocale, english: string, values:
   return customerText(locale, english).replace(/\{(\w+)\}/g, (match, key: string) => Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : match);
 }
 
-/** Translate only explicitly recognized system messages; never translate user notes. */
+/**
+ * Translate only explicitly recognized system messages; never translate user notes.
+ * Known message keys, reservation/cancellation templates and order timeline labels
+ * are localized; unknown free text is returned verbatim (English safety fallback).
+ */
 export function customerSystemNote(locale: CustomerLocale, english: string): string {
+  if (!english) return '';
   if (locale === 'en') return english;
-  const reservation = /^Order confirmed\. Stock is reserved until (\d{4}-\d{2}-\d{2}T[\d:.]+Z)\.$/.exec(english);
+  const trimmed = english.trim();
+  const reservation = /^Order confirmed\. Stock is reserved until (\d{4}-\d{2}-\d{2}T[\d:.]+Z)\.$/.exec(trimmed);
   if (reservation) return customerMessage(locale, 'Order confirmed. Stock is reserved until {date}.', {date: customerDate(locale, reservation[1], true)});
-  const cancellation = /^The customer cancelled this pending request\. Reason: ([\s\S]*)$/.exec(english);
+  const cancellation = /^The customer cancelled this pending request\. Reason: ([\s\S]*)$/.exec(trimmed);
   if (cancellation) return customerMessage(locale, 'The customer cancelled this pending request. Reason: {reason}', {reason: cancellation[1]});
-  return customerText(locale, english);
+  const eventType = orderEventTypeForEnglishLabel(trimmed);
+  if (eventType) return customerEnumLabel(locale, 'orderEvent', eventType);
+  const translated = customerText(locale, trimmed);
+  return translated !== trimmed ? translated : english;
 }
 
 /** Preserve ISO code and English search aliases; localize only the display name. */
@@ -1004,4 +1131,155 @@ export function customerCalendarMonth(locale: CustomerLocale, year: number, mont
 export function customerCalendarWeekdays(locale: CustomerLocale): string[] {
   const format = new Intl.DateTimeFormat(locale === 'en' ? 'en-US' : locale, {weekday: 'short', timeZone: 'UTC'});
   return Array.from({length: 7}, (_, day) => locale === 'en' ? ['S','M','T','W','T','F','S'][day] : format.format(new Date(Date.UTC(2026, 0, 4 + day))));
+}
+
+// ---------------------------------------------------------------------------
+// P02.2 four-language closure helpers (task-15)
+// ---------------------------------------------------------------------------
+
+/** Read-only helpers used by i18n completeness / missing-key guards. */
+export function listCustomerMessageKeys(): string[] {
+  return Object.keys(messages);
+}
+
+export function hasCustomerMessage(key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(messages, key);
+}
+
+export function customerMessageEntry(key: string, locale: Exclude<CustomerLocale, 'en'>): string | undefined {
+  return messages[key]?.[locale];
+}
+
+export type CustomerEnumKind = 'planStatus' | 'priceApproval' | 'acceptance' | 'reservation' | 'orderEvent';
+
+const CUSTOMER_ENUM_KEYS: Record<CustomerEnumKind, Record<string, string>> = {
+  planStatus: {
+    SUBMITTED: 'Plan status: submitted',
+    ACCEPTED: 'Plan status: accepted',
+    REJECTED: 'Plan status: returned',
+    SUPERSEDED: 'Plan status: superseded',
+    CONFIRMED: 'Plan status: confirmed',
+  },
+  priceApproval: {
+    NOT_REQUIRED: 'Price approval: not required',
+    PENDING: 'Price approval: pending',
+    APPROVED: 'Price approval: approved',
+    REJECTED: 'Price approval: declined',
+    SUPERSEDED: 'Price approval: superseded',
+  },
+  acceptance: {
+    ACCEPTED: 'Buyer decision: accepted',
+    REJECTED: 'Buyer decision: declined',
+  },
+  reservation: {
+    ACTIVE: 'Reservation: active',
+    EXPIRED: 'Reservation: expired',
+    RELEASED: 'Reservation: released',
+  },
+  orderEvent: {
+    SUBMITTED: 'Order timeline: submitted',
+    LINES_MODIFIED: 'Order timeline: quantities updated',
+    CANCELLED: 'Order timeline: cancelled by customer',
+    ADMIN_CANCELLED: 'Order timeline: cancelled by AOKING Direct',
+    PLAN_SUBMITTED: 'Order timeline: plan submitted',
+    PLAN_ACCEPTED: 'Order timeline: plan accepted',
+    PLAN_REJECTED: 'Order timeline: plan returned',
+    PRICE_APPROVED: 'Order timeline: price approved',
+    PRICE_REJECTED: 'Order timeline: price declined',
+    CONFIRMED: 'Order timeline: confirmed',
+    RESERVATION_EXPIRED: 'Order timeline: reservation expired',
+    RESERVATION_EXTENDED: 'Order timeline: reservation extended',
+    RESERVATION_RELEASED: 'Order timeline: reservation released',
+  },
+};
+
+/**
+ * Localize a customer-visible order enum. Unknown values never fall back to the
+ * raw code: customers see a neutral localized "Status updated" label.
+ */
+export function customerEnumLabel(
+  locale: CustomerLocale,
+  kind: CustomerEnumKind,
+  value: string | null | undefined
+): string {
+  const key = value ? CUSTOMER_ENUM_KEYS[kind][value] : undefined;
+  return customerText(locale, key ?? 'Status updated');
+}
+
+/** English labels composed by the API's customer history projection (read-only mirror). */
+const CUSTOMER_ORDER_EVENT_ENGLISH_LABELS: Record<string, string> = {
+  SUBMITTED: 'Order submitted',
+  LINES_MODIFIED: 'Quantities updated',
+  CANCELLED: 'Order cancelled by customer',
+  ADMIN_CANCELLED: 'Order cancelled by AOKING Direct',
+  PLAN_SUBMITTED: 'Plan submitted for review',
+  PLAN_ACCEPTED: 'Plan accepted by the buyer confirmer',
+  PLAN_REJECTED: 'Plan returned to sales',
+  PRICE_APPROVED: 'Price change approved',
+  PRICE_REJECTED: 'Price change declined',
+  CONFIRMED: 'Order confirmed and stock reserved',
+  RESERVATION_EXPIRED: 'Reservation expired',
+  RESERVATION_EXTENDED: 'Reservation deadline extended',
+  RESERVATION_RELEASED: 'Reservation released and order cancelled',
+};
+
+function orderEventTypeForEnglishLabel(label: string): string | undefined {
+  return Object.keys(CUSTOMER_ORDER_EVENT_ENGLISH_LABELS).find(
+    key => CUSTOMER_ORDER_EVENT_ENGLISH_LABELS[key] === label
+  );
+}
+
+/** Localized label for a customer order timeline event; unknown types are not shown raw. */
+export function customerHistoryEventLabel(locale: CustomerLocale, eventType: string | null | undefined): string {
+  return customerEnumLabel(locale, 'orderEvent', eventType);
+}
+
+function stripEventReasonLabel(reason: string, eventType?: string | null): string {
+  const trimmed = reason.trim();
+  const candidates = eventType && CUSTOMER_ORDER_EVENT_ENGLISH_LABELS[eventType]
+    ? [CUSTOMER_ORDER_EVENT_ENGLISH_LABELS[eventType], ...Object.values(CUSTOMER_ORDER_EVENT_ENGLISH_LABELS)]
+    : Object.values(CUSTOMER_ORDER_EVENT_ENGLISH_LABELS);
+  for (const label of candidates) {
+    if (trimmed === label) return '';
+    if (trimmed.startsWith(`${label} — `)) return trimmed.slice(label.length + 3).trim();
+    if (trimmed.startsWith(`${label} - `)) return trimmed.slice(label.length + 3).trim();
+    if (trimmed.startsWith(`${label}: `)) return trimmed.slice(label.length + 2).trim();
+  }
+  return trimmed;
+}
+
+/**
+ * Extra detail for a customer history event. The API composes
+ * `"<English label> — <reason>"`; strip the English label and translate known
+ * system reasons while preserving user-entered text verbatim.
+ */
+export function customerHistoryEventDetail(
+  locale: CustomerLocale,
+  eventType: string | null | undefined,
+  reason: string | null | undefined
+): string {
+  const raw = (reason ?? '').trim();
+  if (!raw) return '';
+  const detail = stripEventReasonLabel(raw, eventType);
+  if (!detail) return '';
+  return customerSystemNote(locale, detail);
+}
+
+/** Legacy API note that mentions the internal development phase; mapped to safe business copy. */
+export const LEGACY_REFERENCE_PRICE_NOTE =
+  'Reference quote based on the current base wholesale price. Customer-tier and promotion pricing, confirmation and stock reservation are handled by sales in Phase 4B-05.';
+export const BUSINESS_REFERENCE_PRICE_NOTE =
+  'Reference quote based on the current base wholesale price. Final pricing and stock reservation are confirmed by sales.';
+
+/**
+ * Customer-facing price note. Legacy server notes that leak the internal phase
+ * name are replaced by business copy in every locale (including English).
+ */
+export function customerPriceNote(locale: CustomerLocale, note: string | null | undefined): string {
+  const raw = (note ?? '').trim();
+  if (!raw) return '';
+  if (raw === LEGACY_REFERENCE_PRICE_NOTE || /^Reference quote based on the current base wholesale price\./i.test(raw)) {
+    return customerText(locale, BUSINESS_REFERENCE_PRICE_NOTE);
+  }
+  return customerSystemNote(locale, raw);
 }

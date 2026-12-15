@@ -1,8 +1,19 @@
 import { useCustomerLanguage } from '../../i18n/customerLanguage';
-import { customerUsd, customerDate, customerMessage, customerSystemNote } from '../../i18n/customerMessages';
+import {
+  customerUsd,
+  customerDate,
+  customerMessage,
+  customerSystemNote,
+  customerContent,
+  customerEnumLabel,
+  customerHistoryEventLabel,
+  customerHistoryEventDetail,
+  customerPriceNote,
+  hasCustomerMessage,
+} from '../../i18n/customerMessages';
+import { customerErrorMessage } from '../../i18n/customerErrors';
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ClipboardList, RefreshCw, ShieldAlert } from 'lucide-react';
-import { AuthApiError } from '../../auth/api';
 import {
   cancelCustomerOrder,
   confirmSalesOrder,
@@ -35,12 +46,28 @@ import { OrderStatusBadge } from '../../components/ui/OrderStatusBadge';
 import type { OrderStatus } from '../../types';
 import { shippingMethodLabel } from '../../utils/orderStatus';
 import { QuantityField } from '../../components/ui/QuantityField';
-import { SideDrawer } from '../../components/ui/SideDrawer';
 import { HelpTooltip } from '../../components/ui/HelpTooltip';
+import {
+  ORDER_DRAWER_SECTION_KEYS,
+  OrderDrawer,
+  readOrderUrl,
+  writeOrderUrl,
+  type OrderDrawerSection,
+  type OrderSectionKey,
+} from '../components/v1/OrderDrawer';
 import { formatEnglishDate, formatEnglishDateTime } from '../../utils/dateDisplay';
 import { useInternalLanguage } from '../internalLanguage';
 
-type OrderView = CustomerOrderDto | InternalOrderDto;
+export type OrderView = CustomerOrderDto | InternalOrderDto;
+
+/**
+ * A drawer section panel. Static nodes render as-is; functions receive the
+ * currently loaded order so later modules can fetch their own section data by
+ * order id (e.g. `finance: order => <FinanceOrderPanel orderId={order.id} />`).
+ * Render props are only invoked while an order detail is loaded; before that
+ * the section shows the standard placeholder/loading state.
+ */
+export type OrderSectionContent = React.ReactNode | ((order: OrderView) => React.ReactNode);
 
 function isInternal(order: OrderView): order is InternalOrderDto {
   return 'company' in order;
@@ -50,17 +77,28 @@ function pieces(order: OrderView): number {
   return order.lines.reduce((sum, line) => sum + line.quantity, 0);
 }
 
-export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = ({ scope }) => {
+export const OrdersView: React.FC<{
+  scope: 'customer' | 'sales' | 'admin';
+  /**
+   * Panel slots supplied by later modules (finance / fulfillment / documents /
+   * after-sales / logs). Missing panels render an honest placeholder; the
+   * overview keeps all current order data and actions.
+   */
+  extraSections?: Partial<Record<OrderSectionKey, OrderSectionContent>>;
+  /** Notified when the operator switches drawer sections (for deep links). */
+  onSectionChange?: (key: OrderSectionKey) => void;
+}> = ({ scope, extraSections, onSectionChange }) => {
   const { t, locale } = useCustomerLanguage();
   const [orders, setOrders] = useState<OrderView[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<unknown>(null);
   const [notice, setNotice] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<OrderView | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [lineDrafts, setLineDrafts] = useState<Record<string, string>>({});
-  const [actionError, setActionError] = useState('');
+  // Keep the raw error object/string so customer error codes/messages can be mapped.
+  const [actionError, setActionError] = useState<unknown>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -87,6 +125,8 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
   const [verifiedNotShipped, setVerifiedNotShipped] = useState(false);
   const detailRequest = useRef(0);
   const customerRequest = useRef(0);
+  const deepLinkHandled = useRef(false);
+  const [activeSection, setActiveSection] = useState<string>('overview');
   const { language } = useInternalLanguage();
 
   // Action feedback lives at the top of the scrollable drawer body. Move the
@@ -101,10 +141,27 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
   const displayDateTime = (value: string | null | undefined) => scope === 'customer' ? customerDate(locale, value, true) : formatEnglishDateTime(value);
   const displayUsd = (cents: number) => scope === 'customer' ? customerUsd(locale, cents) : usdFromCents(cents);
   const text = (en: string, zh: string) => (scope === 'customer' ? t(en) : language === 'zh' ? zh : en);
-  const localizedError = (value: string) =>
-    scope === 'customer' ? t(value) : language === 'en' || /[\u3400-\u9fff]/.test(value)
-      ? value
+  // Customer product/colour names prefer maintained zh-CN content; other
+  // locales fall back to English per R09-S02 (never invent translations).
+  const productLabel = (line: { productTitleEn: string; productTitle: string }) =>
+    scope === 'customer' ? customerContent(locale, line.productTitleEn, line.productTitle) : line.productTitleEn;
+  const colorLabel = (line: { colorNameEn: string; colorName: string }) =>
+    scope === 'customer' ? customerContent(locale, line.colorNameEn, line.colorName) : line.colorNameEn;
+  const perPiece = () => (scope === 'customer' ? t('/ pc') : '/ pc');
+  // Customer errors: map stable codes/known messages; never echo raw server text.
+  // Internal staff keep the server message (English) or a Chinese summary.
+  const localizedError = (value: unknown) => {
+    if (scope === 'customer') return customerErrorMessage(value, locale);
+    const message =
+      value instanceof Error ? value.message : typeof value === 'string' ? value : '';
+    return language === 'en' || /[\u3400-\u9fff]/.test(message)
+      ? message
       : '操作失败，请重试或联系管理员。';
+  };
+  // Customer-visible drawer section label: localized only when the dictionary
+  // has the key; future panels appear only once a panel is supplied.
+  const customerSectionLabel = (en: string, fallbackEn: string) =>
+    hasCustomerMessage(en) ? t(en) : hasCustomerMessage(fallbackEn) ? t(fallbackEn) : en;
 
   const loadList = async (): Promise<void> => {
     setError('');
@@ -117,15 +174,62 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
     setOrders(items);
   };
 
+  const sectionFromUrl = (value: string | null): string => {
+    return value && (ORDER_DRAWER_SECTION_KEYS as readonly string[]).includes(value)
+      ? value
+      : 'overview';
+  };
+
   const load = () => {
     setLoading(true);
     setError('');
     loadList()
-      .catch((err: Error) => setError(err.message))
+      .then(() => {
+        if (deepLinkHandled.current) return;
+        deepLinkHandled.current = true;
+        const { orderId, section } = readOrderUrl();
+        if (!orderId) return;
+        // Deep link / refresh restore: open the drawer and requested section
+        // directly from `?order=<id>&section=<key>` without pushing history.
+        setActiveSection(sectionFromUrl(section));
+        void loadDetail(orderId, { fromUrl: true });
+      })
+      .catch((err: Error) => setError(err))
       .finally(() => setLoading(false));
   };
 
+  useEffect(() => {
+    deepLinkHandled.current = false;
+    setActiveSection('overview');
+    setAdminDrawerOpen(false);
+    setSelectedId(null);
+    setDetail(null);
+    setAdminDrawerKind('order');
+  }, [scope]);
+
   useEffect(load, [scope]);
+
+  // Browser back/forward: opening an order pushed a history entry, so Back
+  // closes the drawer and clears the detail; Forward re-opens it.
+  useEffect(() => {
+    const onPopState = () => {
+      const { orderId, section } = readOrderUrl();
+      if (orderId) {
+        setActiveSection(sectionFromUrl(section));
+        void loadDetail(orderId, { fromUrl: true });
+        return;
+      }
+      setAdminDrawerOpen(false);
+      setSelectedId(null);
+      setDetail(null);
+      setAdminDrawerKind('order');
+      setActiveSection('overview');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+    // loadDetail is stable for the lifetime of a scope render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scope]);
 
   useEffect(() => {
     if (scope !== 'admin') return;
@@ -143,15 +247,17 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
 
   const loadDetail = async (
     id: string,
-    options: { preserveFeedback?: boolean; preserveDrafts?: boolean } = {}
+    options: { preserveFeedback?: boolean; preserveDrafts?: boolean; fromUrl?: boolean } = {}
   ): Promise<void> => {
     const token = ++detailRequest.current;
-    if (scope !== 'customer') {
-      // Internal order details open in the shared right-side drawer for both
-      // administrators and salespeople. Customer orders keep the inline detail.
-      setAdminDrawerKind('order');
-      setAdminDrawerOpen(true);
-      setCustomerError('');
+    // One unified order drawer for staff and customers (P08/U01).
+    setAdminDrawerKind('order');
+    setAdminDrawerOpen(true);
+    setCustomerError('');
+    if (!options.fromUrl) {
+      // Keep the URL in sync when the drawer was opened from code (e.g. the
+      // customer-details "back to order" action) rather than a list click.
+      writeOrderUrl(id, activeSection, 'replace');
     }
     setSelectedId(id);
     setDetailLoading(true);
@@ -207,7 +313,7 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
       }
     } catch (err) {
       if (token !== detailRequest.current) return;
-      setActionError(err instanceof Error ? err.message : 'The order could not be loaded.');
+      setActionError(err);
       setDetail(null);
     } finally {
       if (token === detailRequest.current) setDetailLoading(false);
@@ -215,7 +321,25 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
   };
 
   const openOrder = (order: OrderView) => {
-    void loadDetail(order.id);
+    setActiveSection('overview');
+    writeOrderUrl(order.id, null, 'push');
+    void loadDetail(order.id, { fromUrl: true });
+  };
+
+  const changeSection = (key: string) => {
+    setActiveSection(key);
+    const { orderId } = readOrderUrl();
+    if (orderId) writeOrderUrl(orderId, key, 'replace');
+    if (
+      key === 'overview' ||
+      key === 'finance' ||
+      key === 'fulfillment' ||
+      key === 'documents' ||
+      key === 'afterSales' ||
+      key === 'logs'
+    ) {
+      onSectionChange?.(key as OrderSectionKey);
+    }
   };
 
   const openCustomer = (order: InternalOrderDto) => {
@@ -251,11 +375,9 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
     setCustomerOrder(null);
     setCustomerCompany(null);
     setCustomerError('');
-  };
-
-  const closeInlineDetail = () => {
-    setSelectedId(null);
-    setDetail(null);
+    setActiveSection('overview');
+    const { orderId } = readOrderUrl();
+    if (orderId) writeOrderUrl(null, null, 'replace');
   };
 
   const salesperson = (id?: string | null) => {
@@ -300,9 +422,7 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
       );
       await loadList();
     } catch (err) {
-      setActionError(
-        err instanceof AuthApiError ? err.message : err instanceof Error ? err.message : 'Update failed.'
-      );
+      setActionError(err);
       await refreshAll(detail.id, true).catch(() => {});
     } finally {
       setBusy(false);
@@ -325,9 +445,7 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
       setNotice(scope === 'customer' ? 'Order cancelled.' : text('Order cancelled.', '订单已取消。'));
       await loadList();
     } catch (err) {
-      setActionError(
-        err instanceof AuthApiError ? err.message : err instanceof Error ? err.message : 'Cancellation failed.'
-      );
+      setActionError(err);
       await refreshAll(detail.id, true).catch(() => {});
     } finally {
       setBusy(false);
@@ -374,7 +492,7 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
       );
       await loadList();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Plan save failed.');
+      setActionError(err);
       await refreshAll(detail.id, true).catch(() => {});
     } finally {
       setBusy(false);
@@ -404,7 +522,7 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
       );
       await loadList();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Plan decision failed.');
+      setActionError(err);
       await refreshAll(detail.id, true).catch(() => {});
     } finally {
       setBusy(false);
@@ -438,7 +556,7 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
       setNotice(text('Order confirmed and stock reserved.', '订单已确认并预占库存。'));
       await loadList();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Confirmation failed.');
+      setActionError(err);
       await refreshAll(detail.id, true).catch(() => {});
     } finally {
       setBusy(false);
@@ -477,7 +595,7 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
       setNotice(text('Extension request submitted for approval.', '延期申请已提交审批。'));
       await loadList();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Extension request failed.');
+      setActionError(err);
       await refreshAll(detail.id, true).catch(() => {});
     } finally {
       setBusy(false);
@@ -526,7 +644,7 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
       setNotice(text('Release request submitted for approval.', '释放申请已提交审批。'));
       await loadList();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Release request failed.');
+      setActionError(err);
       await refreshAll(detail.id, true).catch(() => {});
     } finally {
       setBusy(false);
@@ -566,7 +684,7 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
   if (loading) {
     return (
       <LoadingBlock
-        label={scope === 'customer' ? 'Loading orders…' : text('Loading orders…', '正在加载订单…')}
+        label={scope === 'customer' ? t('Loading orders…') : text('Loading orders…', '正在加载订单…')}
       />
     );
   }
@@ -686,14 +804,14 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
           <ClipboardList className="w-5 h-5 text-[#ff681e]" />
           <h2 className="text-base font-extrabold">
             {scope === 'customer'
-              ? 'My company orders'
+              ? t('My company orders')
               : scope === 'sales'
                 ? text('Pending orders', '待确认订单')
                 : text('Order supervision', '订单监督')}
           </h2>
           <span className="text-[11px] text-slate-500">
             {scope === 'customer'
-              ? 'All accounts of your company can see these orders.'
+              ? t('All accounts of your company can see these orders.')
               : scope === 'sales'
                 ? text('Only customers assigned to you.', '仅显示分配给你的客户订单。')
                 : text(
@@ -716,7 +834,7 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
           {scope === 'customer' ? t(notice) : notice}
         </div>
       )}
-      {actionError && (
+      {actionError !== null && actionError !== '' && (
         <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
           {localizedError(actionError)}
         </div>
@@ -790,8 +908,8 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                   {text('Reference', '参考')} {displayUsd(order.referenceTotalCents)}
                 </span>
                 <span>
-                  {order.shippingMethod} · {order.destinationCountryAlpha3} ·{' '}
-                  {displayDate(order.expectedShipDate)}
+                  {scope === 'customer' ? t(order.shippingMethod) : order.shippingMethod} ·{' '}
+                  {order.destinationCountryAlpha3} · {displayDate(order.expectedShipDate)}
                 </span>
                 {isInternal(order) && (
                   <span>{text('Buyer', '下单人')} {order.submittedByUsername}</span>
@@ -820,15 +938,6 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                   {text('Revision', '版本')} {detail.revision} ·{' '}
                   {text('updated', '更新于')} {displayDate(detail.updatedAt)}
                 </span>
-                {scope === 'customer' && (
-                  <button
-                    type="button"
-                    onClick={closeInlineDetail}
-                    className="ml-auto min-h-[36px] px-3 rounded-xl border border-slate-300 text-xs font-semibold"
-                  >
-                    {text('Close', '关闭')}
-                  </button>
-                )}
               </div>
 
               {isInternal(detail) && (
@@ -887,7 +996,7 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                         {line.productCode} · {line.skuCode}
                       </div>
                       <div className="font-semibold truncate">
-                        {line.productTitleEn} · {line.colorNameEn}
+                        {productLabel(line)} · {colorLabel(line)}
                       </div>
                     </div>
                     {scope === 'customer' &&
@@ -912,7 +1021,7 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                     <span className="w-24 text-right">
                       <div className="font-bold">{displayUsd(line.lineReferenceCents)}</div>
                       <div className="text-[10px] text-slate-400">
-                        {displayUsd(line.referenceUnitPriceCents)} / pc
+                        {displayUsd(line.referenceUnitPriceCents)} {perPiece()}
                       </div>
                     </span>
                   </div>
@@ -926,7 +1035,7 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                 <p className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500">
                   <span>{text('Reference prices only.', '仅为参考报价。')}</span>
                   <HelpTooltip label={text('Reference pricing details', '参考价格说明')} align="right">
-                    {scope === 'customer' ? t(detail.priceNote) : detail.priceNote}
+                    {scope === 'customer' ? customerPriceNote(locale, detail.priceNote) : detail.priceNote}
                   </HelpTooltip>
                 </p>
               </div>
@@ -940,11 +1049,22 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                     <span className="font-bold">
                       {text('Sales plan', '销售方案')} v{detail.currentPlan.version}
                     </span>
-                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold">
-                      {detail.currentPlan.status}
+                    <span
+                      className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold"
+                      data-plan-status={detail.currentPlan.status}
+                    >
+                      {scope === 'customer'
+                        ? customerEnumLabel(locale, 'planStatus', detail.currentPlan.status)
+                        : detail.currentPlan.status}
                     </span>
-                    <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
-                      {text('Price approval', '价格审批')}: {detail.currentPlan.priceApprovalStatus}
+                    <span
+                      className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800"
+                      data-price-approval={detail.currentPlan.priceApprovalStatus}
+                    >
+                      {text('Price approval', '价格审批')}:{' '}
+                      {scope === 'customer'
+                        ? customerEnumLabel(locale, 'priceApproval', detail.currentPlan.priceApprovalStatus)
+                        : detail.currentPlan.priceApprovalStatus}
                     </span>
                     <span className="ml-auto font-extrabold text-[#ff681e]">
                       {displayUsd(detail.currentPlan.totalCents)}
@@ -960,20 +1080,23 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                           {line.productCode} · {line.skuCode}
                         </span>
                         <span className="min-w-0 flex-1 truncate font-semibold">
-                          {line.productTitleEn}
+                          {productLabel(line)}
                         </span>
                         <span>{line.quantity} PCS</span>
                         <span className="w-20 text-right">
-                          {displayUsd(line.unitPriceCents)} / pc
+                          {displayUsd(line.unitPriceCents)} {perPiece()}
                         </span>
                         <span className="w-24 text-right font-bold">
                           {displayUsd(line.lineTotalCents)}
                         </span>
-                        {line.priceChanged && (
-                          <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
-                            {text('price changed', '已改价')}
-                          </span>
-                        )}
+                        {line.priceChanged &&
+                          (scope !== 'customer' ||
+                            locale === 'en' ||
+                            hasCustomerMessage('price changed')) && (
+                            <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
+                              {text('price changed', '已改价')}
+                            </span>
+                          )}
                       </div>
                     ))}
                   </div>
@@ -994,9 +1117,15 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                     </div>
                   )}
                   {detail.acceptance && (
-                    <div className="rounded-lg bg-emerald-50 p-2 text-emerald-800">
-                      {text('Buyer acceptance', '采购认可')}: {detail.acceptance.outcome} ·{' '}
-                      {displayDate(detail.acceptance.decidedAt)}
+                    <div
+                      className="rounded-lg bg-emerald-50 p-2 text-emerald-800"
+                      data-acceptance-outcome={detail.acceptance.outcome}
+                    >
+                      {text('Buyer acceptance', '采购认可')}:{' '}
+                      {scope === 'customer'
+                        ? customerEnumLabel(locale, 'acceptance', detail.acceptance.outcome)
+                        : detail.acceptance.outcome}{' '}
+                      · {displayDate(detail.acceptance.decidedAt)}
                     </div>
                   )}
                   {detail.currentPlan.status === 'REJECTED' &&
@@ -1068,13 +1197,20 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                         {text('Reservation', '预占')}:{' '}
                         <span
                           data-testid="reservation-status"
+                          data-reservation-status={detail.confirmation.reservation.effectiveStatus}
                           className={
                             detail.confirmation.reservation.effectiveStatus === 'EXPIRED'
                               ? 'font-bold text-rose-700'
                               : 'font-bold'
                           }
                         >
-                          {detail.confirmation.reservation.effectiveStatus}
+                          {scope === 'customer'
+                            ? customerEnumLabel(
+                                locale,
+                                'reservation',
+                                detail.confirmation.reservation.effectiveStatus
+                              )
+                            : detail.confirmation.reservation.effectiveStatus}
                         </span>
                       </div>
                       <div>
@@ -1399,7 +1535,10 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                   <div className="text-slate-600">{scope === 'customer' ? customerSystemNote(locale, detail.customerVisibleNote) : detail.customerVisibleNote}</div>
                   {detail.cancelReason && (
                     <div className="text-rose-700 mt-1">
-                      {text('Cancellation', '取消原因')}: {detail.cancelReason}
+                      {text('Cancellation', '取消原因')}:{' '}
+                      {scope === 'customer'
+                        ? customerSystemNote(locale, detail.cancelReason)
+                        : detail.cancelReason}
                     </div>
                   )}
                 </div>
@@ -1408,31 +1547,45 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
               <div>
                 <div className="text-xs font-bold text-slate-700 mb-1">{text('History', '历史')}</div>
                 <div className="space-y-1">
-                  {detail.history.map((event, index) => (
-                    <div
-                      key={`${event.eventType}-${index}`}
-                      className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-600 flex flex-wrap gap-2"
-                    >
-                      <span className="font-semibold">
-                        {scope === 'customer'
-                          ? event.eventType
-                          : event.eventType === 'SUBMITTED'
-                            ? text('Submitted', '已提交')
-                            : event.eventType === 'LINES_MODIFIED'
-                              ? text('Quantities modified', '数量已修改')
-                              : event.eventType === 'CANCELLED'
-                                ? text('Cancelled', '已取消')
-                                : event.eventType === 'ADMIN_CANCELLED'
-                                  ? text('Cancelled by administrator', '管理员取消')
-                                  : event.eventType}
-                      </span>
-                      <span>{event.reason}</span>
-                      {'actorLabel' in event && (
-                        <span className="text-slate-400">{text('by', '由')} {event.actorLabel}</span>
-                      )}
-                      <span className="ml-auto text-slate-400">{displayDate(event.createdAt)}</span>
-                    </div>
-                  ))}
+                  {detail.history.map((event, index) => {
+                    // Customer timeline: localized event label + detail with the
+                    // server's English label stripped; user-entered reasons stay
+                    // verbatim. Internal staff keep the raw audit reason.
+                    const customerDetail =
+                      scope === 'customer'
+                        ? customerHistoryEventDetail(locale, event.eventType, event.reason)
+                        : '';
+                    return (
+                      <div
+                        key={`${event.eventType}-${index}`}
+                        className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-600 flex flex-wrap gap-2"
+                        data-event-type={event.eventType}
+                      >
+                        <span className="font-semibold">
+                          {scope === 'customer'
+                            ? customerHistoryEventLabel(locale, event.eventType)
+                            : event.eventType === 'SUBMITTED'
+                              ? text('Submitted', '已提交')
+                              : event.eventType === 'LINES_MODIFIED'
+                                ? text('Quantities modified', '数量已修改')
+                                : event.eventType === 'CANCELLED'
+                                  ? text('Cancelled', '已取消')
+                                  : event.eventType === 'ADMIN_CANCELLED'
+                                    ? text('Cancelled by administrator', '管理员取消')
+                                    : event.eventType}
+                        </span>
+                        {scope === 'customer' ? (
+                          customerDetail ? <span className="break-words">{customerDetail}</span> : null
+                        ) : (
+                          <span>{event.reason}</span>
+                        )}
+                        {'actorLabel' in event && scope !== 'customer' && (
+                          <span className="text-slate-400">{text('by', '由')} {event.actorLabel}</span>
+                        )}
+                        <span className="ml-auto text-slate-400">{displayDate(event.createdAt)}</span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -1531,79 +1684,198 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
           </div>
         ) : null;
 
-        if (scope !== 'customer') {
+        const isCustomerScope = scope === 'customer';
+        // Resolve a section panel for the currently loaded order. Static nodes
+        // pass through; render props receive the loaded order and are only
+        // invoked once `detail` exists (never with a half-loaded order). While
+        // the order is still loading, a customer panel shows the standard
+        // loading block and an internal panel keeps its honest placeholder.
+        const resolveSection = (value: OrderSectionContent | undefined): React.ReactNode => {
+          if (typeof value === 'function') {
+            if (!detail) {
+              return isCustomerScope ? (
+                <LoadingBlock label={t('Loading order detail…')} />
+              ) : undefined;
+            }
+            return value(detail);
+          }
+          return value;
+        };
+        const internalSections: Array<[OrderSectionKey, string, string]> = [
+          ['finance', 'Finance', '财务'],
+          ['fulfillment', 'Fulfillment', '履约'],
+          ['documents', 'Documents', '单据'],
+          ['afterSales', 'After-sales', '售后'],
+          ['logs', 'Logs', '日志'],
+        ];
+        const customerFallbackLabels: Record<string, string> = {
+          finance: 'Payment recorded',
+          fulfillment: 'Delivery',
+          documents: 'Order details',
+          afterSales: 'Order details',
+          logs: 'History',
+        };
+        const drawerSections: OrderDrawerSection[] = isCustomerScope
+          ? [
+              { key: 'overview', label: customerSectionLabel('Order details', 'Order details') },
+              ...internalSections
+                .filter(([key]) => {
+                  const value = extraSections?.[key];
+                  return value !== undefined && value !== null;
+                })
+                .map(([key, en]) => ({
+                  key,
+                  label: customerSectionLabel(en, customerFallbackLabels[key] ?? 'Order details'),
+                  content: resolveSection(extraSections?.[key]),
+                })),
+            ]
+          : [
+              { key: 'overview', label: text('Overview', '概览') },
+              ...internalSections.map(([key, en, zh]) => ({
+                key,
+                label: text(en, zh),
+                content: resolveSection(extraSections?.[key]),
+              })),
+            ];
+        const drawerTestId =
+          adminDrawerKind === 'customer' ? 'customer-detail-drawer' : 'order-detail-drawer';
+        const drawerCloseTestId = `${adminDrawerKind}-drawer-close`;
+
+        if (adminDrawerKind === 'customer') {
           return (
-            <SideDrawer
+            <OrderDrawer
               open={adminDrawerOpen}
               onClose={closeAdminDrawer}
               onClosed={clearAdminDrawer}
-              title={
-                adminDrawerKind === 'customer'
-                  ? text('Customer details', '客户资料')
-                  : text('Order details', '订单详情')
-              }
-              subtitle={
-                adminDrawerKind === 'customer'
-                  ? customerOrder
-                    ? `${customerOrder.company.customerCode} · ${customerOrder.company.shortName}`
-                    : undefined
-                  : detail?.orderNo
-              }
-              testId={
-                adminDrawerKind === 'customer' ? 'customer-detail-drawer' : 'order-detail-drawer'
-              }
-              closeTestId={`${adminDrawerKind}-drawer-close`}
+              testId={drawerTestId}
+              closeTestId={drawerCloseTestId}
               closeLabel={text('Close', '关闭')}
+              title={text('Customer details', '客户资料')}
+              subtitle={
+                customerOrder
+                  ? `${customerOrder.company.customerCode} · ${customerOrder.company.shortName}`
+                  : undefined
+              }
             >
-              {adminDrawerKind === 'order' ? (
-                <>
-                  {notice && (
-                    <div
-                      role="status"
-                      data-testid="order-drawer-notice"
-                      className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800"
-                    >
-                      {notice}
-                    </div>
-                  )}
-                  {actionError && detail && (
-                    <div
-                      role="alert"
-                      data-testid="order-drawer-error"
-                      className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800"
-                    >
-                      {localizedError(actionError)}
-                    </div>
-                  )}
-                  {detailLoading ? (
-                    <LoadingBlock label={text('Loading order detail…', '正在加载订单详情…')} />
-                  ) : orderContent ? (
-                    orderContent
-                  ) : (
-                    <ErrorBlock
-                      message={localizedError(
-                        actionError || text('The order could not be loaded.', '订单加载失败。')
-                      )}
-                      onRetry={() => selectedId && void loadDetail(selectedId)}
-                    />
-                  )}
-                </>
-              ) : (
-                renderCustomerDetail()
-              )}
-            </SideDrawer>
+              {renderCustomerDetail()}
+            </OrderDrawer>
           );
         }
 
-        if (!detail && !detailLoading) return null;
         return (
-          <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
-            {detailLoading || !orderContent ? (
-              <LoadingBlock label={text('Loading order detail…', '正在加载订单详情…')} />
-            ) : (
-              orderContent
+          <OrderDrawer
+            open={adminDrawerOpen}
+            onClose={closeAdminDrawer}
+            onClosed={clearAdminDrawer}
+            testId={drawerTestId}
+            closeTestId={drawerCloseTestId}
+            closeLabel={text('Close', '关闭')}
+            title={detail?.orderNo ?? text('Order details', '订单详情')}
+            subtitle={
+              <>
+                {text('Order details', '订单详情')}
+                {detail && isInternal(detail)
+                  ? ` · ${detail.company.customerCode} · ${detail.company.shortName}`
+                  : ''}
+              </>
+            }
+            status={
+              detail ? (
+                <OrderStatusBadge
+                  status={detail.status as OrderStatus}
+                  language={isCustomerScope ? 'en' : language}
+                  customerLocale={isCustomerScope ? locale : undefined}
+                />
+              ) : undefined
+            }
+            badges={
+              detail ? (
+                <>
+                  <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                    {text('Revision', '版本')} {detail.revision}
+                  </span>
+                  <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                    {text('Submitted', '提交')} {displayDate(detail.submittedAt)}
+                  </span>
+                  {detail.currentPlan && (
+                    <span className="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-800">
+                      {scope === 'customer' ? t('Sales plan') : text('Plan', '方案')} v
+                      {detail.currentPlan.version}
+                    </span>
+                  )}
+                  {detail.confirmation && (
+                    <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                      {scope === 'customer' ? t('Confirmed') : text('Confirmed', '已确认')}
+                    </span>
+                  )}
+                </>
+              ) : undefined
+            }
+            meta={
+              detail ? (
+                <>
+                  {isInternal(detail) ? (
+                    <>
+                      {text('Submitted by', '提交人')} {detail.submittedByUsername}
+                      {scope === 'sales' && detail.currentAssignedSalesUserId
+                        ? ` · ${text('Assigned', '负责')} ${salesperson(detail.currentAssignedSalesUserId)}`
+                        : ''}
+                    </>
+                  ) : (
+                    <>
+                      {t('Expected ship')} {displayDate(detail.expectedShipDate)}
+                    </>
+                  )}
+                </>
+              ) : undefined
+            }
+            sections={drawerSections}
+            activeSection={activeSection}
+            onSectionChange={changeSection}
+            placeholderLabel={section =>
+              text(
+                `${section.label} is not connected yet. It will be provided by a later module.`,
+                `${section.label}分节尚未接入，将由后续模块提供面板。`
+              )
+            }
+          >
+            {notice && (
+              <div
+                role="status"
+                data-testid="order-drawer-notice"
+                className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800"
+              >
+                {scope === 'customer' ? t(notice) : notice}
+              </div>
             )}
-          </section>
+            {actionError !== null && actionError !== '' && detail && (
+              <div
+                role="alert"
+                data-testid="order-drawer-error"
+                className="mb-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800"
+              >
+                {localizedError(actionError)}
+              </div>
+            )}
+            {detailLoading ? (
+              <LoadingBlock
+                label={
+                  scope === 'customer'
+                    ? t('Loading order detail…')
+                    : text('Loading order detail…', '正在加载订单详情…')
+                }
+              />
+            ) : orderContent ? (
+              orderContent
+            ) : (
+              <ErrorBlock
+                message={localizedError(
+                  actionError || text('The order could not be loaded.', '订单加载失败。')
+                )}
+                onRetry={() => selectedId && void loadDetail(selectedId)}
+              />
+            )}
+          </OrderDrawer>
         );
       })()}
     </div>

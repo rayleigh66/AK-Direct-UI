@@ -1,4 +1,5 @@
 import { brandAccess } from '../catalog/visibility.js';
+import { frozenSkuError } from '../inventory/freeze.js';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { DbPool } from '../db/pool.js';
@@ -180,9 +181,12 @@ async function assertPlanEligibility(
     sellable_status: string;
     published: boolean;
     brand_granted: boolean;
+    active_freeze_id: string | null;
   }>(
     `SELECT s.id, s.sku_code, s.sellable_status, p.published,
-            ${brandAccess('$2')} AS brand_granted
+            ${brandAccess('$2')} AS brand_granted,
+            (SELECT f.id FROM inventory_sku_freezes f
+             WHERE f.sku_id = s.id AND f.status = 'ACTIVE' LIMIT 1) AS active_freeze_id
      FROM product_skus s
      JOIN products p ON p.id = s.product_id
      WHERE s.id = ANY($1::uuid[])
@@ -198,6 +202,9 @@ async function assertPlanEligibility(
     }
     if (state.sellable_status !== 'active') {
       throw new HttpError(422, 'sku_unavailable', `SKU ${state.sku_code} is discontinued.`);
+    }
+    if (state.active_freeze_id) {
+      throw frozenSkuError(state.sku_code, { freezeId: state.active_freeze_id, context: 'plan' });
     }
     if (!state.brand_granted) {
       throw new HttpError(
@@ -795,6 +802,12 @@ export async function decidePlanAcceptance(
           'The price change on this plan was declined. Sales must submit a new plan.'
         );
       }
+    }
+
+    // R09-Q09: a SKU frozen by a stock-count discrepancy blocks acceptance
+    // (rejection remains available so the buyer can return the plan).
+    if (outcome === 'ACCEPTED') {
+      await assertPlanEligibility(client, companyId, lines.map(line => line.sku_id));
     }
 
     const accepted = await client.query(

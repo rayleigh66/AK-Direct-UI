@@ -5,6 +5,7 @@ import { withTransaction } from '../db/transaction.js';
 import { writeAudit } from '../audit/audit.js';
 import { HttpError } from '../http/errors.js';
 import type { AuthContext } from '../auth/types.js';
+import { assertPermission, CATALOG_PERMISSIONS } from '../catalog/permissions.js';
 import { assertWarehouseHasNoActiveReservations } from '../orders/impact.js';
 
 const WAREHOUSE_CODE = /^[A-Z0-9][A-Z0-9-]{1,31}$/;
@@ -179,6 +180,9 @@ export interface InventoryRowDto {
   available: number;
   version: number;
   updatedAt: string;
+  frozen: boolean;
+  activeFreezeId: string | null;
+  openDiscrepancyId: string | null;
 }
 
 interface InventoryRow {
@@ -196,6 +200,8 @@ interface InventoryRow {
   unsellable: number;
   version: string;
   updated_at: Date;
+  active_freeze_id: string | null;
+  open_discrepancy_id: string | null;
 }
 
 function inventoryDto(row: InventoryRow): InventoryRowDto {
@@ -215,18 +221,44 @@ function inventoryDto(row: InventoryRow): InventoryRowDto {
     available: Math.max(0, row.on_hand - row.reserved - row.unsellable),
     version: Number(row.version),
     updatedAt: new Date(row.updated_at).toISOString(),
+    frozen: row.active_freeze_id !== null,
+    activeFreezeId: row.active_freeze_id,
+    openDiscrepancyId: row.open_discrepancy_id,
   };
 }
 
 const INVENTORY_SELECT = `
   SELECT b.sku_id, s.sku_code, s.product_id, p.product_code, p.title AS product_title,
          s.color_hex, b.warehouse_id, w.code AS warehouse_code, w.name AS warehouse_name,
-         b.on_hand, b.reserved, b.unsellable, b.version, b.updated_at
+         b.on_hand, b.reserved, b.unsellable, b.version, b.updated_at,
+         af.id AS active_freeze_id, od.id AS open_discrepancy_id
   FROM inventory_balances b
   JOIN product_skus s ON s.id = b.sku_id
   JOIN products p ON p.id = s.product_id
   JOIN warehouses w ON w.id = b.warehouse_id
+  LEFT JOIN LATERAL (
+    SELECT f.id FROM inventory_sku_freezes f
+    WHERE f.sku_id = b.sku_id AND f.status = 'ACTIVE' LIMIT 1
+  ) af ON true
+  LEFT JOIN LATERAL (
+    SELECT d.id FROM inventory_discrepancies d
+    WHERE d.sku_id = b.sku_id AND d.warehouse_id = b.warehouse_id AND d.status = 'OPEN'
+    ORDER BY d.created_at DESC LIMIT 1
+  ) od ON true
 `;
+
+/** Reads one inventory row DTO (including freeze/discrepancy state) in the caller's transaction. */
+export async function getInventoryRow(
+  db: Pick<DbPool, 'query'>,
+  skuId: string,
+  warehouseId: string
+): Promise<InventoryRowDto | null> {
+  const rows = await db.query<InventoryRow>(
+    INVENTORY_SELECT + ' WHERE b.sku_id = $1 AND b.warehouse_id = $2',
+    [skuId, warehouseId]
+  );
+  return rows.rows[0] ? inventoryDto(rows.rows[0]) : null;
+}
 
 export async function listInventory(
   pool: DbPool,
@@ -286,6 +318,7 @@ export async function registerInventory(
   auth: AuthContext,
   input: RegisterInventoryInput
 ): Promise<InventoryRowDto> {
+  assertPermission(auth, CATALOG_PERMISSIONS.inventoryAdjust, 'Registering stock requires inventory.adjust.');
   const onHand = quantity(input.onHand, 'onHand');
   const unsellable = quantity(input.unsellable ?? 0, 'unsellable');
   const reason = text(input.reason, 'reason', 500);
@@ -349,6 +382,7 @@ export async function adjustInventory(
   warehouseId: string,
   input: AdjustInventoryInput
 ): Promise<InventoryRowDto> {
+  assertPermission(auth, CATALOG_PERMISSIONS.inventoryAdjust, 'Adjusting stock requires inventory.adjust.');
   if (!Number.isInteger(input.expectedVersion) || input.expectedVersion < 1) {
     throw new HttpError(400, 'invalid_version', 'expectedVersion is required.');
   }
@@ -598,6 +632,7 @@ export async function previewImport(
   auth: AuthContext,
   input: PreviewImportInput
 ): Promise<ImportPreviewDto> {
+  assertPermission(auth, CATALOG_PERMISSIONS.inventoryAdjust, 'Importing stock requires inventory.adjust.');
   const idempotencyKey = text(input.idempotencyKey, 'idempotencyKey', 128);
   const sourceName = input.sourceName?.trim() || null;
   const digest = importPayloadDigest(sourceName, normalizedImportRows(input));
@@ -804,6 +839,7 @@ export async function commitImport(
   auth: AuthContext,
   batchId: string
 ): Promise<CommitImportResult> {
+  assertPermission(auth, CATALOG_PERMISSIONS.inventoryAdjust, 'Importing stock requires inventory.adjust.');
   return withTransaction(pool, async client => {
     const batch = await client.query<{
       id: string;
