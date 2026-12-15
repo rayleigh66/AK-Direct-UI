@@ -35,6 +35,23 @@ import {
   createSalesFinanceRouter,
 } from './finance/routes.js';
 import { createAdminPricingRouter } from './pricing/routes.js';
+import {
+  createAdminAfterSalesRouter,
+  createAdminCorrectionsRouter,
+  createAdminFulfillmentRouter,
+  createCustomerFulfillmentRouter,
+  createSalesFulfillmentRouter,
+} from './fulfillment/routes.js';
+import {
+  createAdminAnalyticsRouter,
+  createAdminSalesTargetsRouter,
+  createCrmRouter,
+  createCustomerNotesRouter,
+  createFollowupCompleteRouter,
+  createSalesAnalyticsRouter,
+  createSalesSalesTargetsRouter,
+} from './analytics/routes.js';
+import { createOpsAdminRouter } from './ops/routes.js';
 import { HttpError } from './http/errors.js';
 
 export interface AuthDependencies {
@@ -111,6 +128,23 @@ export function createApp({ checkReadiness, auth, mediaRoot }: AppDependencies) 
     app.use('/api/admin/finance', createAdminFinanceRouter(auth.pool, auth.config, { mediaRoot: imageRoot }));
     app.use('/api/sales/finance', createSalesFinanceRouter(auth.pool, auth.config, { mediaRoot: imageRoot }));
     app.use('/api/admin/pricing', createAdminPricingRouter(auth.pool, auth.config));
+    // P24–P29 fulfilment / after-sales / inventory corrections.
+    app.use('/api/admin/fulfillment', createAdminFulfillmentRouter(auth.pool, auth.config, { mediaRoot: imageRoot }));
+    app.use('/api/admin/after-sales', createAdminAfterSalesRouter(auth.pool, auth.config));
+    app.use('/api/admin/inventory/corrections', createAdminCorrectionsRouter(auth.pool, auth.config, { mediaRoot: imageRoot }));
+    app.use('/api/sales', createSalesFulfillmentRouter(auth.pool, auth.config, { mediaRoot: imageRoot }));
+    app.use('/api/customer', createCustomerFulfillmentRouter(auth.pool, auth.config, { mediaRoot: imageRoot }));
+    // P30/P31/P35/P36 analytics, CRM follow-ups/notes and ops metadata.
+    app.use('/api/admin/analytics', createAdminAnalyticsRouter(auth.pool, auth.config));
+    app.use('/api/sales/analytics', createSalesAnalyticsRouter(auth.pool, auth.config));
+    app.use('/api/admin/sales-targets', createAdminSalesTargetsRouter(auth.pool, auth.config));
+    app.use('/api/sales/sales-targets', createSalesSalesTargetsRouter(auth.pool, auth.config));
+    app.use('/api/admin/customers', createCrmRouter(auth.pool, auth.config, 'admin'));
+    app.use('/api/sales/customers', createCrmRouter(auth.pool, auth.config, 'sales'));
+    app.use('/api/admin', createFollowupCompleteRouter(auth.pool, auth.config));
+    app.use('/api/sales', createFollowupCompleteRouter(auth.pool, auth.config));
+    app.use('/api/customer/notes', createCustomerNotesRouter(auth.pool, auth.config));
+    app.use('/api/admin/ops', createOpsAdminRouter(auth.pool, auth.config));
     app.use('/api/sales/orders', createSalesOrderRouter(auth.pool, auth.config));
     app.use('/api/sales', createSalesInventoryRouter(auth.pool, auth.config));
     app.use('/api/sales', createSalesRouter(auth.pool, auth.config));

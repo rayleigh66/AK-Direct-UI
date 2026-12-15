@@ -39,6 +39,7 @@ import { TierPreviewView } from './views/TierPreviewView';
 import { ImageWorkbenchView } from './views/v1Admin/ImageWorkbenchView';
 import { FinanceWorkbenchView, FINANCE_VIEW_PERMISSIONS } from './views/v1Finance/FinanceWorkbenchView';
 import { FinanceOrderPanel } from './views/v1Finance/FinanceOrderPanel';
+import { PricingWorkbenchView } from './views/v1Pricing';
 import {
   AfterSalesOrderPanel,
   AfterSalesView,
@@ -84,6 +85,7 @@ type TabKey =
   | 'import'
   | 'setup'
   | 'tiers'
+  | 'pricing'
   | 'customers'
   | 'customer-requests'
   | 'team'
@@ -111,6 +113,7 @@ const TAB_LABELS: Record<TabKey, { en: string; zh: string; icon: React.ReactNode
   import: { en: 'Import', zh: '导入', icon: <Upload className="w-4 h-4" /> },
   setup: { en: 'Setup', zh: '基础设置', icon: <Settings2 className="w-4 h-4" /> },
   tiers: { en: 'Customer tiers', zh: '客户等级与折扣', icon: <Sparkles className="w-4 h-4" /> },
+  pricing: { en: 'Pricing & promotions', zh: '定价与促销', icon: <Wallet className="w-4 h-4" /> },
   customers: { en: 'Customers', zh: '客户管理', icon: <Users className="w-4 h-4" /> },
   'customer-requests': { en: 'Customer requests', zh: '客户申请与归属', icon: <UserPlus className="w-4 h-4" /> },
   team: { en: 'Team & access', zh: '团队与权限', icon: <Users className="w-4 h-4" /> },
@@ -163,7 +166,7 @@ const INTERNAL_GROUPS: Array<{
   { label: { en: 'Operations', zh: '运营' }, keys: ['inventory', 'import', 'setup'] },
   { label: { en: 'Customers', zh: '客户' }, keys: ['customers', 'customer-requests', 'team'] },
   { label: { en: 'Orders', zh: '订单' }, keys: ['orders', 'approvals', 'order-deletion'] },
-  { label: { en: 'Pricing', zh: '客户等级' }, keys: ['tiers'] },
+  { label: { en: 'Pricing', zh: '定价' }, keys: ['tiers', 'pricing'] },
   { label: { en: 'Finance', zh: '财务' }, keys: ['finance'] },
   { label: { en: 'Fulfilment', zh: '履约' }, keys: ['fulfillment', 'after-sales'] },
   { label: { en: 'Security', zh: '安全' }, keys: ['security'] },
@@ -407,6 +410,18 @@ const WorkspaceShell: React.FC<{
     if (canAny('catalog.manage', 'pricing.tier.manage', 'pricing.base.write', 'pricing.floor.write', 'promotions.manage')) {
       result.push('tiers');
     }
+    if (
+      canAny(
+        'catalog.read',
+        'pricing.base.write',
+        'pricing.floor.write',
+        'pricing.tier.manage',
+        'promotions.manage',
+        'pricing.exception.approve'
+      )
+    ) {
+      result.push('pricing');
+    }
     if (canAny('companies.manage', 'customers.read_all')) result.push('customers');
     if (canAny('customers.request', 'customers.approve', 'customers.assign', 'customers.suspend', 'customers.profile.write')) {
       result.push('customer-requests');
@@ -632,6 +647,16 @@ const WorkspaceShell: React.FC<{
       {activeTab === 'import' && <ImportView />}
       {activeTab === 'setup' && <SetupView />}
       {activeTab === 'tiers' && <TierPreviewView />}
+      {activeTab === 'pricing' && (
+        <PricingWorkbenchView
+          canBaseWrite={can('pricing.base.write')}
+          canFloorWrite={can('pricing.floor.write')}
+          canTierManage={can('pricing.tier.manage')}
+          canPromotionsManage={can('promotions.manage')}
+          canExceptionApprove={can('pricing.exception.approve')}
+          canRead={canAny('catalog.read', 'catalog.manage')}
+        />
+      )}
       {activeTab === 'customers' && (
         <AdminCustomersView
           canManageCompanies={can('companies.manage')}

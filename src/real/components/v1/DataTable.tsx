@@ -116,7 +116,7 @@ export function DataTable<T>({
             </div>
           )}
           {!loading && rows.map(row => (
-            <div key={rowKey(row)} data-testid={rowTestId?.(row)}>
+            <div key={rowKey(row)} data-testid={rowTestId ? `${rowTestId(row)}-mobile` : undefined}>
               {renderMobileCard!(row)}
             </div>
           ))}
