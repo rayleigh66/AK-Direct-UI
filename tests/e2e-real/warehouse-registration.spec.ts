@@ -1,7 +1,8 @@
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { openInternalTab, waitForInternalWorkspace } from './internalNav';
+import { openInternalTab } from './internalNav';
+import { signInInternal } from './internalAuth';
 
 async function capture(page: Page, name: string) {
   const directory = process.env.WAREHOUSE_SCREENSHOT_DIR;
@@ -23,10 +24,7 @@ test('warehouse directory: explicit registration by drag, mobile selection and k
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/');
-  await page.locator('input[autocomplete="username"]').fill(email!);
-  await page.locator('input[autocomplete="current-password"]').fill(password!);
-  await page.getByRole('button', { name: /Sign in/ }).click();
-  await waitForInternalWorkspace(page);
+  await signInInternal(page, email!, password!);
   await page.getByTestId('internal-language-toggle').getByRole('button', { name: '中文' }).click();
   const { csrfToken } = await (await page.request.get('/api/auth/csrf')).json();
   const write = async (url: string, data: Record<string, unknown>) => {

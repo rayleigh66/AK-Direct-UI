@@ -1,16 +1,25 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bell,
   Boxes,
   ClipboardList,
+  Image as ImageIcon,
+  LayoutDashboard,
+  ListTodo,
   LogOut,
   Package,
   RefreshCw,
   Settings2,
+  Shield,
   ShieldCheck,
   ShoppingCart,
   Sparkles,
+  Trash2,
+  Truck,
   Upload,
+  UserPlus,
   Users,
+  Wallet,
 } from 'lucide-react';
 import { CustomerLanguageSelect, useCustomerLanguage } from '../i18n/customerLanguage';
 import { customerMessage } from '../i18n/customerMessages';
@@ -27,6 +36,32 @@ import { CartView } from './views/CartView';
 import { OrdersView } from './views/OrdersView';
 import { ApprovalsView } from './views/ApprovalsView';
 import { TierPreviewView } from './views/TierPreviewView';
+import { ImageWorkbenchView } from './views/v1Admin/ImageWorkbenchView';
+import { FinanceWorkbenchView, FINANCE_VIEW_PERMISSIONS } from './views/v1Finance/FinanceWorkbenchView';
+import { FinanceOrderPanel } from './views/v1Finance/FinanceOrderPanel';
+import {
+  AfterSalesOrderPanel,
+  AfterSalesView,
+  DocumentsOrderPanel,
+  FulfillmentOrderPanel,
+  FulfillmentWorkbenchView,
+  OrderActivityPanel,
+  AFTER_SALES_VIEW_PERMISSIONS,
+  FULFILLMENT_VIEW_PERMISSIONS,
+} from './views/v1Fulfillment';
+import { ProductImportView } from './views/v1Admin/ProductImportView';
+import {
+  CustomerNotificationBell,
+  CustomerNotificationsView,
+  CustomerRequestsView,
+  NotificationsView,
+  OrderDeletionView,
+  SecurityCenterView,
+  TeamView,
+  WorkbenchView,
+} from './views/v1Ops';
+import { NotificationBell, StepUpProvider } from './components/v1Ops';
+import { parseV1DeepLink } from './components/v1Ops/deepLink';
 import { RealCartProvider, useRealCart } from './cart';
 import { RealSidebar, type RealSidebarGroup } from './RealSidebar';
 import { RealTopbar } from './RealTopbar';
@@ -43,11 +78,22 @@ type TabKey =
   | 'cart'
   | 'orders'
   | 'products'
+  | 'media'
+  | 'product-import'
   | 'inventory'
   | 'import'
   | 'setup'
   | 'tiers'
   | 'customers'
+  | 'customer-requests'
+  | 'team'
+  | 'workbench'
+  | 'notifications'
+  | 'order-deletion'
+  | 'finance'
+  | 'fulfillment'
+  | 'after-sales'
+  | 'security'
   | 'approvals'
   | 'preview'
   | 'account';
@@ -59,11 +105,22 @@ const TAB_LABELS: Record<TabKey, { en: string; zh: string; icon: React.ReactNode
   cart: { en: 'Cart', zh: '购物车', icon: <ShoppingCart className="w-4 h-4" /> },
   orders: { en: 'Orders', zh: '订单', icon: <ClipboardList className="w-4 h-4" /> },
   products: { en: 'Products', zh: '商品', icon: <Package className="w-4 h-4" /> },
+  media: { en: 'Image workbench', zh: '图片工作台', icon: <ImageIcon className="w-4 h-4" /> },
+  'product-import': { en: 'Product import', zh: '产品导入', icon: <Upload className="w-4 h-4" /> },
   inventory: { en: 'Inventory', zh: '库存', icon: <Boxes className="w-4 h-4" /> },
   import: { en: 'Import', zh: '导入', icon: <Upload className="w-4 h-4" /> },
   setup: { en: 'Setup', zh: '基础设置', icon: <Settings2 className="w-4 h-4" /> },
   tiers: { en: 'Customer tiers', zh: '客户等级与折扣', icon: <Sparkles className="w-4 h-4" /> },
   customers: { en: 'Customers', zh: '客户管理', icon: <Users className="w-4 h-4" /> },
+  'customer-requests': { en: 'Customer requests', zh: '客户申请与归属', icon: <UserPlus className="w-4 h-4" /> },
+  team: { en: 'Team & access', zh: '团队与权限', icon: <Users className="w-4 h-4" /> },
+  workbench: { en: 'Workbench', zh: '工作台', icon: <LayoutDashboard className="w-4 h-4" /> },
+  notifications: { en: 'Notifications', zh: '消息中心', icon: <Bell className="w-4 h-4" /> },
+  'order-deletion': { en: 'Delete / archive', zh: '删除与归档', icon: <Trash2 className="w-4 h-4" /> },
+  finance: { en: 'Finance', zh: '财务', icon: <Wallet className="w-4 h-4" /> },
+  fulfillment: { en: 'Fulfilment', zh: '履约', icon: <Truck className="w-4 h-4" /> },
+  'after-sales': { en: 'After-sales', zh: '售后', icon: <RefreshCw className="w-4 h-4" /> },
+  security: { en: 'Security & audit', zh: '安全与审计', icon: <Shield className="w-4 h-4" /> },
   approvals: { en: 'Approvals', zh: '审批', icon: <ShieldCheck className="w-4 h-4" /> },
 };
 
@@ -101,11 +158,15 @@ const INTERNAL_GROUPS: Array<{
   label: { en: string; zh: string };
   keys: TabKey[];
 }> = [
-  { label: { en: 'Catalogue', zh: '商品目录' }, keys: ['products', 'preview'] },
+  { label: { en: 'Workbench', zh: '工作台' }, keys: ['workbench', 'notifications'] },
+  { label: { en: 'Catalogue', zh: '商品目录' }, keys: ['products', 'media', 'product-import', 'preview'] },
   { label: { en: 'Operations', zh: '运营' }, keys: ['inventory', 'import', 'setup'] },
-  { label: { en: 'Customers', zh: '客户' }, keys: ['customers'] },
-  { label: { en: 'Orders', zh: '订单' }, keys: ['orders', 'approvals'] },
+  { label: { en: 'Customers', zh: '客户' }, keys: ['customers', 'customer-requests', 'team'] },
+  { label: { en: 'Orders', zh: '订单' }, keys: ['orders', 'approvals', 'order-deletion'] },
   { label: { en: 'Pricing', zh: '客户等级' }, keys: ['tiers'] },
+  { label: { en: 'Finance', zh: '财务' }, keys: ['finance'] },
+  { label: { en: 'Fulfilment', zh: '履约' }, keys: ['fulfillment', 'after-sales'] },
+  { label: { en: 'Security', zh: '安全' }, keys: ['security'] },
   { label: { en: 'Account', zh: '账户' }, keys: ['account'] },
 ];
 
@@ -117,7 +178,8 @@ const CustomerWorkspaceShell: React.FC<{
   setActiveTab: (tab: TabKey) => void;
   renderTab: () => React.ReactNode;
   onBrowseCatalogue: () => void;
-}> = ({ user, onSignOut, tabs, activeTab, setActiveTab, renderTab, onBrowseCatalogue }) => {
+  notificationBell?: React.ReactNode;
+}> = ({ user, onSignOut, tabs, activeTab, setActiveTab, renderTab, onBrowseCatalogue, notificationBell }) => {
   const { t } = useCustomerLanguage();
   return (
   <div className="flex min-h-screen flex-col bg-[var(--bg)] text-[var(--ink)]">
@@ -131,6 +193,7 @@ const CustomerWorkspaceShell: React.FC<{
           />
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {notificationBell}
           <CustomerLanguageSelect />
           <CartBadge onOpen={() => setActiveTab('cart')} />
           <div
@@ -195,7 +258,8 @@ const InternalWorkspaceShell: React.FC<{
   activeTab: TabKey;
   setActiveTab: (tab: TabKey) => void;
   renderTab: () => React.ReactNode;
-}> = ({ user, onSignOut, tabs, activeTab, setActiveTab, renderTab }) => {
+  notificationBell?: React.ReactNode;
+}> = ({ user, onSignOut, tabs, activeTab, setActiveTab, renderTab, notificationBell }) => {
   const { language, setLanguage } = useInternalLanguage();
   const [navigationOpen, setNavigationOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
@@ -300,6 +364,7 @@ const InternalWorkspaceShell: React.FC<{
           onOpenNavigation={() => setNavigationOpen(true)}
           navigationOpen={navigationOpen}
           menuButtonRef={menuButtonRef}
+          notificationActions={notificationBell}
         />
         <main className="mx-auto w-full min-w-0 max-w-[1660px] flex-1 px-3 py-4 sm:px-6 sm:py-6 lg:px-10">
           {renderTab()}
@@ -316,48 +381,168 @@ const WorkspaceShell: React.FC<{
 }> = ({ user, onSignOut, onUserChange }) => {
   const isCustomer = user.type === 'customer';
   const can = (permission: string) => user.permissions.includes(permission);
+  const canAny = (...permissions: string[]) => permissions.some(permission => can(permission));
   const canPreview = !isCustomer && user.roles.some(role => role === 'admin' || role === 'business_admin') && can('orders.manage_confirmers');
   const canApprove =
     can('orders.approve_price') ||
     can('orders.approve_extension') ||
     can('orders.approve_release') ||
     can('orders.manage_confirmers');
+  const canCatalogAdmin =
+    can('catalog.manage') || canAny('catalog.write', 'media.write', 'catalog.publish');
+  const canReadCatalogueAsManager =
+    can('catalog.read') && canAny('orders.read_all', 'sales.read_all', 'customers.read_all');
+
   const tabs = useMemo<TabKey[]>(() => {
-    if (isCustomer) return ['catalog', 'cart', 'orders', 'account'];
+    if (isCustomer) return ['catalog', 'cart', 'orders', 'notifications', 'account'];
     const result: TabKey[] = [];
+    if (canCatalogAdmin || canReadCatalogueAsManager) {
+      result.push('products', 'media', 'product-import');
+    }
     if (can('catalog.manage')) {
-      result.push('products', 'inventory', 'import', 'setup', 'tiers');
-    } else if (can('inventory.read') || can('inventory.manage')) {
+      result.push('inventory', 'import', 'setup');
+    } else if (canAny('inventory.read', 'inventory.manage', 'inventory.adjust', 'inventory.discrepancy.manage')) {
       result.push('inventory');
     }
-    if (can('companies.manage')) result.push('customers');
-    if (can('sales.read_all') || can('sales.read_assigned')) {
-      // Sales land on Orders; administrators keep their catalogue workspace
-      // first and see Orders after the configuration tabs.
-      if (can('catalog.manage')) result.push('orders');
+    if (canAny('catalog.manage', 'pricing.tier.manage', 'pricing.base.write', 'pricing.floor.write', 'promotions.manage')) {
+      result.push('tiers');
+    }
+    if (canAny('companies.manage', 'customers.read_all')) result.push('customers');
+    if (canAny('customers.request', 'customers.approve', 'customers.assign', 'customers.suspend', 'customers.profile.write')) {
+      result.push('customer-requests');
+    }
+    if (canAny('accounts.manage_sales', 'rbac.manage', 'security.manage')) {
+      result.push('team');
+    }
+    const canReadOrders = canAny('sales.read_all', 'orders.read_all', 'sales.read_assigned');
+    if (canReadOrders) {
+      // Administrators keep their catalogue workspace first; sales and business
+      // managers land on Orders. This preserves the 4B navigation contract.
+      if (canCatalogAdmin) result.push('orders');
       else result.unshift('orders');
     }
-    if (canApprove) {
-      // The approval queue and confirmer management use their own explicit
-      // permissions. A business administrator does not need sales.read_all.
-      result.push('approvals');
+    if (canApprove) result.push('approvals');
+    if (canAny('orders.delete.approve', 'orders.delete.request', 'orders.read_all', 'sales.read_all')) {
+      result.push('order-deletion');
     }
+    if (canAny(...FINANCE_VIEW_PERMISSIONS)) result.push('finance');
+    if (canAny(...FULFILLMENT_VIEW_PERMISSIONS)) result.push('fulfillment');
+    if (canAny(...AFTER_SALES_VIEW_PERMISSIONS)) result.push('after-sales');
+    if (canAny('rbac.manage', 'security.manage', 'audit.read')) result.push('security');
+    if (can('notifications.read')) result.push('workbench', 'notifications');
     if (canPreview) result.push('preview');
     result.push('account');
     return result;
-  }, [isCustomer, user.permissions, canApprove, canPreview]);
+  }, [isCustomer, user.permissions, canApprove, canPreview, canCatalogAdmin, canReadCatalogueAsManager]);
 
-  const [activeTab, setActiveTab] = useState<TabKey>(tabs[0]);
+  const defaultTab = useMemo<TabKey>(() => {
+    if (isCustomer) return tabs[0] ?? 'catalog';
+    if (canCatalogAdmin) return tabs[0] ?? 'products';
+    if (tabs.includes('orders')) return 'orders';
+    return tabs[0] ?? 'account';
+  }, [isCustomer, tabs, canCatalogAdmin]);
+
+  const [activeTab, setActiveTab] = useState<TabKey>(() => {
+    const link = parseV1DeepLink();
+    if (link.tab && tabs.includes(link.tab as TabKey)) return link.tab as TabKey;
+    if (link.orderId && tabs.includes('orders')) return 'orders';
+    if (link.notificationId && tabs.includes('notifications')) return 'notifications';
+    return defaultTab;
+  });
+  const [deepLink, setDeepLink] = useState(() => parseV1DeepLink());
   const [catalogHomeRevision, setCatalogHomeRevision] = useState(0);
+
+  // Keep browser history/deep links faithful. OrdersView manages ?order= and
+  // section while open; the workspace owns ?tab= and notification targets.
+  useEffect(() => {
+    const handlePopState = () => {
+      const link = parseV1DeepLink();
+      setDeepLink(link);
+      if (link.tab && tabs.includes(link.tab as TabKey)) setActiveTab(link.tab as TabKey);
+      else if (link.orderId && tabs.includes('orders')) setActiveTab('orders');
+      else if (link.notificationId && tabs.includes('notifications')) setActiveTab('notifications');
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [tabs]);
+
+  useEffect(() => {
+    if (!tabs.includes(activeTab)) setActiveTab(defaultTab);
+  }, [tabs, activeTab, defaultTab]);
+
+  const navigateTab = (tab: TabKey, params?: Record<string, string>) => {
+    if (!tabs.includes(tab)) return;
+    const query = new URLSearchParams();
+    query.set('tab', tab);
+    for (const [key, value] of Object.entries(params ?? {})) {
+      if (value) query.set(key, value);
+    }
+    const target = `/?${query.toString()}`;
+    const parsed = parseV1DeepLink(target);
+    setDeepLink(parsed);
+    setActiveTab(tab);
+    try {
+      window.history.pushState({ tab }, '', target);
+    } catch {
+      /* history is optional in embedded/test contexts */
+    }
+  };
+
+  const navigateLink = (target: string) => {
+    if (!target.startsWith('/')) {
+      if (tabs.includes(target as TabKey)) navigateTab(target as TabKey);
+      return;
+    }
+    const parsed = parseV1DeepLink(target);
+    if (!parsed.tab || !tabs.includes(parsed.tab as TabKey)) return;
+    setDeepLink(parsed);
+    setActiveTab(parsed.tab as TabKey);
+    try {
+      window.history.pushState({ tab: parsed.tab }, '', target);
+    } catch {
+      /* history is optional in embedded/test contexts */
+    }
+  };
+
+  // Explicit tab selection updates the URL with replaceState so refresh/back
+  // restore the active workspace without adding a history entry per click.
+  const selectTab = (tab: TabKey) => {
+    if (!tabs.includes(tab)) return;
+    setActiveTab(tab);
+    setDeepLink(current => ({
+      ...current,
+      tab,
+      orderId: tab === 'orders' ? current.orderId : null,
+      notificationId: tab === 'notifications' ? current.notificationId : null,
+    }));
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('tab', tab);
+      if (tab !== 'orders') {
+        url.searchParams.delete('order');
+        url.searchParams.delete('section');
+      }
+      if (tab !== 'notifications') url.searchParams.delete('notification');
+      window.history.replaceState({ tab }, '', `${url.pathname}${url.search}${url.hash}`);
+    } catch {
+      /* history is optional in embedded/test contexts */
+    }
+  };
 
   // Explicit brand-home navigation resets only the catalogue view, not the
   // company cart provider or authenticated session. The gallery Back button
   // still preserves the previous filters and scroll position.
   const browseCatalogueHome = () => {
     setCatalogHomeRevision(revision => revision + 1);
-    setActiveTab('catalog');
+    selectTab('catalog');
     requestAnimationFrame(() => window.scrollTo(0, 0));
   };
+
+  const orderScope: 'customer' | 'admin' | 'sales' = isCustomer
+    ? 'customer'
+    : canAny('orders.read_all', 'sales.read_all')
+      ? 'admin'
+      : 'sales';
 
   const renderTab = () => (
     <>
@@ -367,12 +552,39 @@ const WorkspaceShell: React.FC<{
       {activeTab === 'cart' && isCustomer && (
         <CartView
           user={user}
-          onBrowse={() => setActiveTab('catalog')}
-          onViewOrders={() => setActiveTab('orders')}
+          onBrowse={() => selectTab('catalog')}
+          onViewOrders={() => selectTab('orders')}
+        />
+      )}
+      {activeTab === 'notifications' && isCustomer && (
+        <CustomerNotificationsView
+          key={deepLink.notificationId ?? 'customer-notifications'}
+          user={user}
+          initialNotificationId={deepLink.notificationId}
+          onNavigate={navigateLink}
         />
       )}
       {activeTab === 'orders' && (
-        <OrdersView scope={isCustomer ? 'customer' : can('sales.read_all') ? 'admin' : 'sales'} />
+        <OrdersView
+          scope={orderScope}
+          extraSections={{
+            finance: order => (
+              <FinanceOrderPanel orderId={order.id} scope={orderScope} can={can} />
+            ),
+            fulfillment: order => (
+              <FulfillmentOrderPanel orderId={order.id} scope={orderScope} can={can} />
+            ),
+            documents: order => (
+              <DocumentsOrderPanel orderId={order.id} scope={orderScope} can={can} />
+            ),
+            afterSales: order => (
+              <AfterSalesOrderPanel orderId={order.id} scope={orderScope} can={can} />
+            ),
+            logs: order => (
+              <OrderActivityPanel orderId={order.id} scope={orderScope} can={can} />
+            ),
+          }}
+        />
       )}
       {activeTab === 'approvals' && (
         <ApprovalsView
@@ -382,11 +594,38 @@ const WorkspaceShell: React.FC<{
           canManageConfirmers={can('orders.manage_confirmers')}
         />
       )}
-      {activeTab === 'products' && <AdminCatalogView canWrite={can('catalog.manage')} />}
+      {activeTab === 'products' && (
+        <AdminCatalogView
+          canWrite={can('catalog.write')}
+          canPublish={can('catalog.publish')}
+          canMediaWrite={can('media.write')}
+          canPriceWrite={can('pricing.base.write')}
+          canReadHistory={canAny('catalog.read', 'catalog.manage')}
+          onOpenImport={() => selectTab('product-import')}
+          onOpenMedia={() => selectTab('media')}
+        />
+      )}
+      {activeTab === 'media' && (
+        <ImageWorkbenchView
+          canMediaWrite={can('media.write')}
+          canRead={canAny('catalog.read', 'catalog.manage')}
+          canPublish={can('catalog.publish')}
+        />
+      )}
+      {activeTab === 'product-import' && (
+        <ProductImportView
+          canWrite={can('catalog.write')}
+          canPriceWrite={can('pricing.base.write')}
+          canRead={canAny('catalog.read', 'catalog.manage')}
+        />
+      )}
       {activeTab === 'inventory' && (
         <InventoryView
           canManage={can('inventory.manage')}
-          canRead={can('inventory.read')}
+          canRead={canAny('inventory.read', 'inventory.manage')}
+          canAdjust={can('inventory.adjust')}
+          canDiscrepancyManage={can('inventory.discrepancy.manage')}
+          canReadDiscrepancies={canAny('inventory.read', 'inventory.manage', 'inventory.discrepancy.manage')}
           internal={!isCustomer}
         />
       )}
@@ -398,7 +637,52 @@ const WorkspaceShell: React.FC<{
           canManageCompanies={can('companies.manage')}
           canManageAccounts={can('accounts.manage')}
           canManageBrands={can('brands.manage')}
-          canReadCatalog={can('catalog.read') || can('catalog.manage')}
+          canReadCatalog={canAny('catalog.read', 'catalog.manage')}
+        />
+      )}
+      {activeTab === 'customer-requests' && (
+        <CustomerRequestsView user={user} onNavigate={navigateLink} />
+      )}
+      {activeTab === 'team' && <TeamView user={user} onNavigate={navigateLink} />}
+      {activeTab === 'workbench' && <WorkbenchView user={user} onNavigate={navigateLink} />}
+      {activeTab === 'notifications' && (
+        <NotificationsView
+          key={deepLink.notificationId ?? 'notifications'}
+          user={user}
+          initialNotificationId={deepLink.notificationId}
+          onNavigate={navigateLink}
+        />
+      )}
+      {activeTab === 'order-deletion' && (
+        <OrderDeletionView
+          user={user}
+          onNavigate={(tab, params) => navigateTab(tab as TabKey, params)}
+        />
+      )}
+      {activeTab === 'finance' && (
+        <FinanceWorkbenchView
+          can={can}
+          scope={canAny('orders.read_all', 'sales.read_all') ? 'admin' : 'sales'}
+        />
+      )}
+      {activeTab === 'fulfillment' && (
+        <FulfillmentWorkbenchView
+          can={can}
+          scope={canAny('orders.read_all', 'sales.read_all') ? 'admin' : 'sales'}
+        />
+      )}
+      {activeTab === 'after-sales' && (
+        <AfterSalesView
+          can={can}
+          scope={canAny('orders.read_all', 'sales.read_all') ? 'admin' : 'sales'}
+        />
+      )}
+      {activeTab === 'security' && (
+        <SecurityCenterView
+          user={user}
+          onSignOut={onSignOut}
+          onUserChange={onUserChange}
+          onNavigate={navigateLink}
         />
       )}
     </>
@@ -412,8 +696,9 @@ const WorkspaceShell: React.FC<{
         onSignOut={onSignOut}
         tabs={tabs}
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        setActiveTab={selectTab}
         renderTab={renderTab}
+        notificationBell={<CustomerNotificationBell user={user} onNavigate={navigateLink} />}
       />
     );
   }
@@ -424,8 +709,9 @@ const WorkspaceShell: React.FC<{
       onSignOut={onSignOut}
       tabs={tabs}
       activeTab={activeTab}
-      setActiveTab={setActiveTab}
+      setActiveTab={selectTab}
       renderTab={renderTab}
+      notificationBell={<NotificationBell user={user} onNavigate={navigateLink} />}
     />
   );
 };
@@ -437,7 +723,9 @@ export const RealWorkspace: React.FC<{
 }> = ({ user, onSignOut, onUserChange }) => (
   <RealCartProvider user={user}>
     <InternalLanguageProvider userKey={user.username}>
-      <WorkspaceShell user={user} onSignOut={onSignOut} onUserChange={onUserChange} />
+      <StepUpProvider>
+        <WorkspaceShell user={user} onSignOut={onSignOut} onUserChange={onUserChange} />
+      </StepUpProvider>
     </InternalLanguageProvider>
   </RealCartProvider>
 );

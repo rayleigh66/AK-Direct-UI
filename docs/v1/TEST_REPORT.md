@@ -93,3 +93,23 @@ UAT 工具初验基于 562397d 加 scripts/v1，构建指纹 b5e6e1937b1dc40f57e
 **可复用性**：是。`scripts/v1/qa-stack.sh`（up/status/stop/env）、`qa-e2e.sh`（随机开户 + Real Playwright + `--seed-only`）、`qa-testdb.sh`（55491 独立破坏性测试库）与 `tests/e2e-real/p022Support.ts` 可直接用于 P03–P40 回归；详见 [TEST_ENV.md](TEST_ENV.md)。当前栈与卷保留运行，未删除任何资源。
 
 **P03–P40 注意事项**：① P03/P09 合并后先重建 `akdv1-p022-qa` 并应用 010–014；② P09 内部强制 2FA（真实 TOTP/恢复码，无后门）落地后，`scripts/real-auth-e2e.sh`、`tests/e2e-real/*` 内部登录助手、`scripts/v1/uat.py`、`test_uat.py` 需按 frontend-ops/backend-ops 契约更新（当前 P02.2 栈仍为旧镜像密码登录，客户流程不变）；③ frontend-admin 已通知 P08 客户订单详情改入统一 `OrderDrawer`、新增 `media`/`product-import` tab，回归前需同步选择器；④ `catalogInventory.test.ts:887` 旧断言由 backend-core 按 010 授权更新后复跑；⑤ 四语言缺陷修复后移除 `real-p022-gaps.spec.ts` 对应 `test.fail` 并复跑。
+
+## V1 集成基线（Lead，2026-12-15）
+
+以下为 Lead 在共享开发树与隔离资源上实际执行的核验；不替代各任务实现者的专项测试与 QA 最终回归。
+
+| 检查 | 环境/命令 | 实际结果 |
+|---|---|---|
+| 迁移 001–014 顺序执行 | 隔离 PG 16.4 容器 `akdv1-devtest`（`127.0.0.1:55433`，专用卷）；`NODE_ENV=test MIGRATION_DATABASE_URL=... npx tsx apps/api/src/db/migrate.ts` | **14 applied / 0 skipped**，`schema_version=v1.0`；重复执行 **0 applied / 14 skipped**（幂等） |
+| 006→014 历史升级兼容 | `orderNumberCompatibility.test.ts`（隔离 55433） | **3/3 通过**；历史 `ODYYMMDDNNNN`、财务/预留旧数据在 010–014 后保持 |
+| 迁移/漂移/readiness | `db.test.ts`（隔离 55433） | **6/6 通过**；期望 14 个迁移、`schema_version=v1.0`、drift 检测正常 |
+| 运行时最小权限 | `provision-runtime-role.ts` + 独立角色 `aoking_runtime_v1`，按 V1_ARCHITECTURE §13 列级 SQL | provision **exit 0**；`audit_logs` UPDATE=false、`inventory_balances.reserved` UPDATE=false、`inventory_correction_requests.executed_at` UPDATE=false、`order_notifications.sent_at`/`order_reservations.fulfillment_locked_at` UPDATE=true、`aoking_dispatch_inventory`/`aoking_apply_inventory_correction` EXECUTE=true、PUBLIC 撤销；DELETE 仅既有 5 表 + V1 预期 9 表 |
+| P37 生产 preflight | `node scripts/v1/prod-preflight.mjs` 合成强随机配置 | **通过**（不打印密钥）；缺项/占位符/非安全默认/弱 key 失败；输出 Owner 外部通道门禁 |
+| P37 生产 Compose 叠加 | `docker compose -f docker-compose.yml -f deploy/docker-compose.production.yml config` | 配置有效；仅发布 80/443；`COOKIE_SECURE=true`、内部会话 0.5h/12h、`TRUST_PROXY=1`、`VITE_REAL_AUTH=true`、`VITE_DEPLOYMENT_ENV=production`、`SECURITY_ENCRYPTION_KEY` 必填 |
+| P37 构建期 Real-only | `Dockerfile.web` 增加断言；`VITE_DEPLOYMENT_ENV=production` 且 `VITE_REAL_AUTH!=true` 时构建失败；SPA 另有运行期阻断页 | 静态/构建逻辑已实现；CI 已增加 production build + preflight + compose 校验步骤（待远端 CI 运行） |
+| P36 加密备份 | `scripts/v1/backup-encrypted.sh --verify`，临时密钥 0600、真实 `pg_dump` + 媒体 tar | **通过**：AES-256-CBC/PBKDF2 加密、解密回读 sha256 一致、manifest 写入；未配置异地目标时仅本地并明确门禁 |
+| P36 隔离恢复演练 | `scripts/v1/restore-drill.sh`（一次性 tmpfs 容器，随机端口） | **通过**：恢复 14 个迁移 / 146 张表；媒体 tar 解包 1 文件；实测 RTO 1.82s；容器清理；真实异地/PITR 仍为 Owner 门禁 |
+| P02.2 继承与基线 | `npm run lint`、`npm run build`、`npm test`（26 文件 188 测试）、`npm run api:lint`、`npm run api:test`（30 测试） | 全部通过（`9174d31`/`6ee3c81`）；修复了 P02.2b 的 TypeScript 窄化错误与测试夹具未清理 sibling 账户问题 |
+| P02.2 真实浏览器 | QA `akdv1-p022-qa` 隔离栈，旧镜像 `6ee3c81`，迁移 001–009 | **49 项：40 通过 + 9 视口跳过 + 0 非预期失败**；10 个 `test.fail` 复现 5 个已知缺陷；详见上方 QA 章节；AT-I18N-01/03 仍部分通过，缺陷由 task-15 修复后复测 |
+
+说明：截至本节记录时，P03–P38 后端/前端模块仍在集成中；`npm run api:test` 与集成测试在最终合并提交上重新全量执行，结果见后续“最终回归”章节与 PR 说明。未执行真实企业微信/邮件/WS、异地备份、目标服务器压测、真实设备、生产部署或 Owner 验收。

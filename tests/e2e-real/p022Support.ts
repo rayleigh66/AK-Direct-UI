@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto';
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { internalApiLogin, seededAdminSession } from './internalAuth';
 
 /**
  * Shared helpers for the P02.2 four-language / account-preference browser
@@ -89,20 +90,24 @@ export function expectedUsd(locale: CustomerLocale, cents: number): string {
   }).format(cents / 100);
 }
 
-export async function adminApiLogin(
+/**
+ * Returns admin request headers for fixture setup. When the seed script captured
+ * the admin's real authenticated session (`REAL_E2E_ADMIN_COOKIE/CSRF`) it is
+ * reused to avoid consuming TOTP steps for every test fixture; otherwise the
+ * helper performs a real TOTP login. Either way the session is a real P09
+ * session created through the real MFA flow.
+ */
+export async function adminApiHeaders(
   request: APIRequestContext,
   email: string,
   password: string
-): Promise<string> {
-  const csrf = await request.get('/api/auth/csrf');
-  expect(csrf.status(), 'GET /api/auth/csrf for admin').toBe(200);
-  const token = (await csrf.json()).csrfToken as string;
-  const login = await request.post('/api/auth/login', {
-    headers: { 'X-CSRF-Token': token },
-    data: { username: email, password },
-  });
-  expect(login.status(), 'POST /api/auth/login for admin').toBe(200);
-  return token;
+): Promise<Record<string, string>> {
+  const seeded = seededAdminSession();
+  if (seeded && email === (process.env.REAL_E2E_ADMIN_EMAIL ?? '')) {
+    return { 'X-CSRF-Token': seeded.token, Cookie: seeded.cookie };
+  }
+  const token = await internalApiLogin(request, email, password);
+  return { 'X-CSRF-Token': token };
 }
 
 export async function provisionCompany(
@@ -111,10 +116,10 @@ export async function provisionCompany(
   adminPassword: string,
   options: { sibling?: boolean; label?: string } = {}
 ): Promise<ProvisionedCompany> {
-  const token = await adminApiLogin(request, adminEmail, adminPassword);
+  const headers = await adminApiHeaders(request, adminEmail, adminPassword);
   const code = `C${randomInt(100000, 1000000)}`;
   const created = await request.post('/api/admin/companies', {
-    headers: { 'X-CSRF-Token': token },
+    headers,
     data: {
       customerCode: code,
       shortName: `P022 QA ${options.label ?? code}`,
@@ -127,7 +132,7 @@ export async function provisionCompany(
   let accountB: { username: string; password: string } | undefined;
   if (options.sibling) {
     const sibling = await request.post(`/api/admin/companies/${body.company.id}/accounts`, {
-      headers: { 'X-CSRF-Token': token },
+      headers,
       data: {},
     });
     expect(sibling.status(), 'POST /api/admin/companies/:id/accounts').toBe(201);

@@ -14,6 +14,8 @@ interface RealTopbarProps {
   onOpenNavigation: () => void;
   navigationOpen: boolean;
   menuButtonRef: React.RefObject<HTMLButtonElement | null>;
+  /** Optional workspace-level actions (e.g. the P16 notification bell). */
+  notificationActions?: React.ReactNode;
 }
 
 export const RealTopbar: React.FC<RealTopbarProps> = ({
@@ -25,6 +27,7 @@ export const RealTopbar: React.FC<RealTopbarProps> = ({
   onOpenNavigation,
   navigationOpen,
   menuButtonRef,
+  notificationActions,
 }) => {
   const today = formatEnglishDate(new Date().toISOString());
 
@@ -57,6 +60,7 @@ export const RealTopbar: React.FC<RealTopbarProps> = ({
       </div>
 
       <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+        {notificationActions}
         <div
           data-testid="internal-date"
           className="hidden items-center gap-1.5 text-[11px] text-[var(--muted)] xl:flex"

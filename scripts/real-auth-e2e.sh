@@ -18,12 +18,14 @@ E2E_BASE_URL_OVERRIDE="${BASE_URL:-}"
 
 STAMP="$(date +%s)"
 ADMIN_EMAIL="e2e-admin-${STAMP}@example.test"
-ADMIN_PASSWORD="E2eAdminPass123-${STAMP}"
 BUSINESS_ADMIN_EMAIL="e2e-business-admin-${STAMP}@example.test"
-BUSINESS_ADMIN_PASSWORD="E2eBusinessAdminPass123-${STAMP}"
+FRESH_ADMIN_EMAIL="e2e-fresh-admin-${STAMP}@example.test"
 CUSTOMER_CODE="C$(printf '%06d' $(( (STAMP % 900000) + 100000 )))"
 JAR="$(mktemp "${TMPDIR:-/tmp}/aoking-real-e2e-cookies.XXXXXX")"
-trap 'rm -f "$JAR"' EXIT
+JAR_SALES="$(mktemp "${TMPDIR:-/tmp}/aoking-real-e2e-sales-cookies.XXXXXX")"
+JAR_BUSINESS="$(mktemp "${TMPDIR:-/tmp}/aoking-real-e2e-business-cookies.XXXXXX")"
+chmod 600 "$JAR" "$JAR_SALES" "$JAR_BUSINESS"
+trap 'rm -f "$JAR" "$JAR_SALES" "$JAR_BUSINESS"' EXIT
 
 if [ -f .env ]; then
   set -a
@@ -55,6 +57,19 @@ fi
 # falling back to the legacy CI port when no port is configured.
 BASE_URL="${E2E_BASE_URL_OVERRIDE:-${BASE_URL:-http://127.0.0.1:${WEB_PORT:-18080}}}"
 
+# P09: real TOTP enrollment/verification. Secrets come from the real
+# /api/auth/mfa/enroll/start response and are stored only in a 0600 state file;
+# no fixed secret or bypass is used.
+# shellcheck source=scripts/v1/mfa-e2e-lib.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/v1/mfa-e2e-lib.sh"
+QA_MFA_STATE_FILE="${QA_MFA_STATE_FILE:-${TMPDIR:-/tmp}/aoking-real-e2e-mfa-state.json}"
+export QA_MFA_STATE_FILE
+rm -f "$QA_MFA_STATE_FILE"
+ADMIN_PASSWORD="$(random_e2e_password)"
+BUSINESS_ADMIN_PASSWORD="$(random_e2e_password)"
+SALES_PASSWORD="$(random_e2e_password)"
+FRESH_ADMIN_PASSWORD="$(random_e2e_password)"
+
 echo "Checking stack readiness at $BASE_URL ..."
 curl -fsS --max-time 10 "$BASE_URL/api/ready" | grep -q '"status":"ready"' || {
   echo "The stack is not ready. Start it with VITE_REAL_AUTH=true and try again." >&2
@@ -68,10 +83,10 @@ printf '%s\n' "$ADMIN_PASSWORD" | docker compose exec -T \
   --email "$ADMIN_EMAIL" --name "E2E Admin" --password-stdin --no-must-change >/dev/null
 
 TOKEN="$(curl -fsS -c "$JAR" "$BASE_URL/api/auth/csrf" | python3 -c 'import sys,json; print(json.load(sys.stdin)["csrfToken"])')"
-curl -fsS -o /dev/null -b "$JAR" -c "$JAR" \
-  -H 'Content-Type: application/json' -H "X-CSRF-Token: $TOKEN" \
-  -d "{\"username\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}" \
-  "$BASE_URL/api/auth/login"
+echo "Enrolling the internal admin with real TOTP (P09)..."
+enroll_internal_account "$BASE_URL" "$JAR" "$TOKEN" "$ADMIN_EMAIL" "$ADMIN_PASSWORD"
+ADMIN_COOKIE="$(jar_cookie_header "$JAR")"
+ADMIN_CSRF="$(jar_csrf_token "$JAR")"
 
 create_customer() {
   local code="$1"
@@ -114,7 +129,6 @@ CUSTOMER_PASSWORD_MOBILE="$(printf '%s' "$MOBILE_JSON" | json_field temporaryPas
 # A dedicated salesperson is assigned to the order-flow companies so the
 # Phase 4B-04 E2E can prove the assigned-customer data scope.
 SALES_EMAIL="e2e-sales-${STAMP}@example.test"
-SALES_PASSWORD="E2eSalesPass123-${STAMP}"
 echo "Creating an assigned salesperson ..."
 printf '%s\n' "$SALES_PASSWORD" | docker compose exec -T \
   -e MIGRATION_DATABASE_URL="${MIGRATION_DATABASE_URL:?MIGRATION_DATABASE_URL is required}" \
@@ -122,6 +136,8 @@ printf '%s\n' "$SALES_PASSWORD" | docker compose exec -T \
   --email "$SALES_EMAIL" --name "E2E Sales" --password-stdin --no-must-change --role sales >/dev/null
 SALES_ID="$(curl -fsS -b "$JAR" -c "$JAR" "$BASE_URL/api/admin/sales-users" \
   | python3 -c "import sys,json; print(next(u['id'] for u in json.load(sys.stdin)['users'] if u['email']=='$SALES_EMAIL'))")"
+SALES_CSRF="$(curl -fsS -c "$JAR_SALES" "$BASE_URL/api/auth/csrf" | python3 -c 'import sys,json; print(json.load(sys.stdin)["csrfToken"])')"
+enroll_internal_account "$BASE_URL" "$JAR_SALES" "$SALES_CSRF" "$SALES_EMAIL" "$SALES_PASSWORD"
 
 echo "Creating a business administrator ..."
 printf '%s\n' "$BUSINESS_ADMIN_PASSWORD" | docker compose exec -T \
@@ -129,6 +145,17 @@ printf '%s\n' "$BUSINESS_ADMIN_PASSWORD" | docker compose exec -T \
   api node apps/api/dist/auth/create-admin.js \
   --email "$BUSINESS_ADMIN_EMAIL" --name "E2E Business Admin" --password-stdin --no-must-change \
   --role business_admin >/dev/null
+BUSINESS_CSRF="$(curl -fsS -c "$JAR_BUSINESS" "$BASE_URL/api/auth/csrf" | python3 -c 'import sys,json; print(json.load(sys.stdin)["csrfToken"])')"
+enroll_internal_account "$BASE_URL" "$JAR_BUSINESS" "$BUSINESS_CSRF" "$BUSINESS_ADMIN_EMAIL" "$BUSINESS_ADMIN_PASSWORD"
+
+# P09 fresh internal admin: NOT pre-enrolled, must change password on first
+# login. The P09 E2E spec uses it to exercise the real enrollment + recovery
+# code UI, then the first-login reminder.
+echo "Creating a fresh (not yet 2FA-enrolled) internal admin for P09 UI coverage ..."
+printf '%s\n' "$FRESH_ADMIN_PASSWORD" | docker compose exec -T \
+  -e MIGRATION_DATABASE_URL="${MIGRATION_DATABASE_URL:?MIGRATION_DATABASE_URL is required}" \
+  api node apps/api/dist/auth/create-admin.js \
+  --email "$FRESH_ADMIN_EMAIL" --name "E2E Fresh Admin" --password-stdin >/dev/null
 
 grant_buyer() {
   local username="$1"
@@ -197,6 +224,11 @@ REAL_E2E_ORDER_CUSTOMER_USERNAME_MOBILE="$ORDER_CUSTOMER_USERNAME_MOBILE" \
 REAL_E2E_ORDER_CUSTOMER_PASSWORD_MOBILE="$ORDER_CUSTOMER_PASSWORD_MOBILE" \
 REAL_E2E_ORDER_CUSTOMER_B_USERNAME_MOBILE="$ORDER_CUSTOMER_B_USERNAME_MOBILE" \
 REAL_E2E_ORDER_CUSTOMER_B_PASSWORD_MOBILE="$ORDER_CUSTOMER_B_PASSWORD_MOBILE" \
+REAL_E2E_FRESH_ADMIN_EMAIL="$FRESH_ADMIN_EMAIL" \
+REAL_E2E_FRESH_ADMIN_PASSWORD="$FRESH_ADMIN_PASSWORD" \
+REAL_E2E_ADMIN_COOKIE="$ADMIN_COOKIE" \
+REAL_E2E_ADMIN_CSRF="$ADMIN_CSRF" \
+QA_MFA_STATE_FILE="$QA_MFA_STATE_FILE" \
 npx playwright test --config=playwright.real.config.ts "$@"
 
 echo "Real-auth catalogue E2E completed."

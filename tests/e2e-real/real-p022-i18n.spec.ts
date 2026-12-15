@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { openInternalTab } from './internalNav';
+import { signInInternal } from './internalAuth';
 import {
   ACCOUNT_LABELS,
   CART_EMPTY,
@@ -115,7 +116,7 @@ test('customer language is account-scoped, survives re-login and is untouched by
   await signOutCustomer(page);
 
   // Admin preview switches its own language without writing the customer preferences.
-  await signInViaForm(page, ADMIN_EMAIL, ADMIN_PASSWORD);
+  await signInInternal(page, ADMIN_EMAIL, ADMIN_PASSWORD);
   await expect(page.getByTestId('internal-shell')).toBeVisible({ timeout: 20_000 });
   const logsBefore = await adminAuditLogs(page);
   const aBefore = languageEvents(logsBefore, sessionA.id);

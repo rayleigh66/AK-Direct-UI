@@ -59,12 +59,19 @@ if [ "${1:-}" = "--seed-only" ]; then
   shift
 fi
 
-JAR="$(mktemp "${TMPDIR:-/tmp}/akdv1-qa-cookies.XXXXXX")"
-chmod 600 "$JAR"
-trap 'rm -f "$JAR"' EXIT
+# shellcheck source=scripts/v1/mfa-e2e-lib.sh
+. "$ROOT_DIR/scripts/v1/mfa-e2e-lib.sh"
 
-random_hex() { python3 -c 'import secrets; print(secrets.token_hex(int(__import__("sys").argv[1])))' "$1"; }
-random_password() { python3 -c 'import secrets; print("Qa!" + secrets.token_hex(12) + "Z9")'; }
+QA_MFA_STATE_FILE="${QA_MFA_STATE_FILE:-${TMPDIR:-/tmp}/akdv1-qa-akdv1-p022-qa-mfa-state.json}"
+export QA_MFA_STATE_FILE
+rm -f "$QA_MFA_STATE_FILE"
+JAR="$(mktemp "${TMPDIR:-/tmp}/akdv1-qa-cookies.XXXXXX")"
+JAR_SALES="$(mktemp "${TMPDIR:-/tmp}/akdv1-qa-sales-cookies.XXXXXX")"
+JAR_BUSINESS="$(mktemp "${TMPDIR:-/tmp}/akdv1-qa-business-cookies.XXXXXX")"
+chmod 600 "$JAR" "$JAR_SALES" "$JAR_BUSINESS"
+trap 'rm -f "$JAR" "$JAR_SALES" "$JAR_BUSINESS"' EXIT
+
+random_password() { random_e2e_password; }
 
 BASE="$(python3 -c 'import secrets; print(secrets.randbelow(900000) + 100000)')"
 STAMP="$(date +%s)${BASE}"
@@ -95,11 +102,24 @@ printf '%s\n' "$BUSINESS_ADMIN_PASSWORD" | compose exec -T \
   api node apps/api/dist/auth/create-admin.js \
   --email "$BUSINESS_ADMIN_EMAIL" --name "E2E Business Admin" --password-stdin --no-must-change --role business_admin >/dev/null
 
+# P09: a fresh internal admin that is NOT pre-enrolled. The P09 E2E spec uses
+# it to exercise the real first-time TOTP enrollment + recovery-code UI.
+FRESH_ADMIN_EMAIL="e2e-fresh-admin-${STAMP}@example.test"
+FRESH_ADMIN_PASSWORD="$(random_password)"
+printf '%s\n' "$FRESH_ADMIN_PASSWORD" | compose exec -T \
+  -e MIGRATION_DATABASE_URL="$MIGRATION_DATABASE_URL" \
+  api node apps/api/dist/auth/create-admin.js \
+  --email "$FRESH_ADMIN_EMAIL" --name "E2E Fresh Admin" --password-stdin >/dev/null
+
 TOKEN="$(curl -fsS -c "$JAR" "$BASE_URL/api/auth/csrf" | python3 -c 'import sys,json; print(json.load(sys.stdin)["csrfToken"])')"
-curl -fsS -o /dev/null -b "$JAR" -c "$JAR" \
-  -H 'Content-Type: application/json' -H "X-CSRF-Token: $TOKEN" \
-  -d "{\"username\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}" \
-  "$BASE_URL/api/auth/login"
+say "Enrolling random internal accounts with real TOTP (P09)..."
+enroll_internal_account "$BASE_URL" "$JAR" "$TOKEN" "$ADMIN_EMAIL" "$ADMIN_PASSWORD"
+ADMIN_COOKIE="$(jar_cookie_header "$JAR")"
+ADMIN_CSRF="$(jar_csrf_token "$JAR")"
+SALES_TOKEN="$(curl -fsS -c "$JAR_SALES" "$BASE_URL/api/auth/csrf" | python3 -c 'import sys,json; print(json.load(sys.stdin)["csrfToken"])')"
+enroll_internal_account "$BASE_URL" "$JAR_SALES" "$SALES_TOKEN" "$SALES_EMAIL" "$SALES_PASSWORD"
+BUSINESS_TOKEN="$(curl -fsS -c "$JAR_BUSINESS" "$BASE_URL/api/auth/csrf" | python3 -c 'import sys,json; print(json.load(sys.stdin)["csrfToken"])')"
+enroll_internal_account "$BASE_URL" "$JAR_BUSINESS" "$BUSINESS_TOKEN" "$BUSINESS_ADMIN_EMAIL" "$BUSINESS_ADMIN_PASSWORD"
 
 create_customer() {
   local code="$1" sales_user_id="${2:-}" payload
@@ -208,15 +228,21 @@ grant_buyer "$ORDER_CUSTOMER_USERNAME_MOBILE"
     printf "REAL_E2E_ORDER_CUSTOMER_PASSWORD_MOBILE='%s'\n" "$ORDER_CUSTOMER_PASSWORD_MOBILE"
     printf "REAL_E2E_ORDER_CUSTOMER_B_USERNAME_MOBILE='%s'\n" "$ORDER_CUSTOMER_B_USERNAME_MOBILE"
     printf "REAL_E2E_ORDER_CUSTOMER_B_PASSWORD_MOBILE='%s'\n" "$ORDER_CUSTOMER_B_PASSWORD_MOBILE"
+    printf "REAL_E2E_FRESH_ADMIN_EMAIL='%s'\n" "$FRESH_ADMIN_EMAIL"
+    printf "REAL_E2E_FRESH_ADMIN_PASSWORD='%s'\n" "$FRESH_ADMIN_PASSWORD"
+    printf "REAL_E2E_ADMIN_COOKIE='%s'\n" "$ADMIN_COOKIE"
+    printf "REAL_E2E_ADMIN_CSRF='%s'\n" "$ADMIN_CSRF"
+    printf "QA_MFA_STATE_FILE='%s'\n" "$QA_MFA_STATE_FILE"
   } > "$ACCOUNTS_FILE"
 )
 chmod 600 "$ACCOUNTS_FILE"
 
-say "Accounts created: admin=$ADMIN_EMAIL sales=$SALES_EMAIL companies=$CUSTOMER_CODE/$MOBILE_CODE/$ORDER_CODE/$ORDER_MOBILE_CODE"
-say "Credentials saved to $ACCOUNTS_FILE (0600, not printed)."
+say "Accounts created and TOTP-enrolled: admin=$ADMIN_EMAIL sales=$SALES_EMAIL companies=$CUSTOMER_CODE/$MOBILE_CODE/$ORDER_CODE/$ORDER_MOBILE_CODE"
+say "Fresh (not yet 2FA-enrolled) internal admin for P09 UI enrollment: $FRESH_ADMIN_EMAIL"
+say "Credentials saved to $ACCOUNTS_FILE (0600, not printed); TOTP state: $QA_MFA_STATE_FILE (0600, not printed)."
 
 if [ "$SEED_ONLY" = "1" ]; then
-  say "Seed complete. Manual login: $BASE_URL (use admin credentials from the 0600 accounts file)."
+  say "Seed complete. Manual login: $BASE_URL — use the fresh admin credentials from the 0600 accounts file for first-time 2FA enrollment, or the pre-enrolled admin (TOTP secret in the 0600 state file via scripts/v1/totp.mjs)."
   exit 0
 fi
 
@@ -233,7 +259,8 @@ for required in REAL_E2E_ADMIN_EMAIL REAL_E2E_ADMIN_PASSWORD REAL_E2E_CUSTOMER_U
   REAL_E2E_BUSINESS_ADMIN_PASSWORD REAL_E2E_ORDER_CUSTOMER_USERNAME REAL_E2E_ORDER_CUSTOMER_PASSWORD \
   REAL_E2E_ORDER_CUSTOMER_B_USERNAME REAL_E2E_ORDER_CUSTOMER_B_PASSWORD \
   REAL_E2E_ORDER_CUSTOMER_USERNAME_MOBILE REAL_E2E_ORDER_CUSTOMER_PASSWORD_MOBILE \
-  REAL_E2E_ORDER_CUSTOMER_B_USERNAME_MOBILE REAL_E2E_ORDER_CUSTOMER_B_PASSWORD_MOBILE; do
+  REAL_E2E_ORDER_CUSTOMER_B_USERNAME_MOBILE REAL_E2E_ORDER_CUSTOMER_B_PASSWORD_MOBILE \
+  REAL_E2E_FRESH_ADMIN_EMAIL REAL_E2E_FRESH_ADMIN_PASSWORD REAL_E2E_ADMIN_COOKIE REAL_E2E_ADMIN_CSRF; do
   [ -n "${!required:-}" ] || fail "Missing $required after seeding."
 done
 

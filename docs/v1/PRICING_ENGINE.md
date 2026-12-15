@@ -140,3 +140,38 @@
 - 命令：`npx vitest run apps/api/tests/unit/pricingEngine.test.ts` → **81 passed / 0 failed**；`npm run api:test` → 14 files / **268 passed**；`npm run api:lint`（`tsc -p apps/api/tsconfig.json --noEmit && tsc -p apps/api/tsconfig.test.json --noEmit`）→ 通过。
 - 覆盖：整数分与单次 HALF_UP 舍入（含 0.5 分、大数、双重舍入反例）；等级 0/50%/超 50%/策略可配置/100% 零价；固定价与比例促销、默认不叠加、显式叠加、叠加超 50%、固定价高于基础价、比例超策略、0/负/小数/10000 bps/0 分；促销半开窗口、时区偏移、过期/未开始/停用/跨 SKU/通配范围、重叠拒绝、相邻窗口、`findPromotionOverlaps`、`resolveActivePromotion`；底价等于/低于/高于基础价、无底价、无效底价、`validateFloorPriceConfig`；例外 min/allowed、跨 SKU、公司范围、策略绑定（等级/促销/叠加/过期促销）、审批人仅 admin、期限与批准前不可追溯、撤销/过期/停用、窗口届满、多候选确定性、畸形 fail closed、`validateFloorExceptionConfig`（含 `exception_not_below_floor`）；人工价、策略上下文一致性、`R04-Q09` 促销过期保留参考价、`R09-Q05` 例外过期/底价上调确认阻断；输入安全（非法 instant/日期/类型）、确定性与顺序无关、快照字段与 `SNAPSHOT_PRICE_SOURCE` 映射、`MAX_UNIT_PRICE_CENTS` 与 `MAX_PRICE_CENTS` 同步。
 - 未执行/未覆盖（明确记录）：未接 DB（P12–P15 主任务）；未接路由/权限/step-up/审计/通知/快照落库；未做真实浏览器/并发测试。`npm run api:test` 通过不替代后续集成与 E2E 证据。
+
+## 9. P12–P15 接线落地（2026-12-15，本轮实现）
+
+实现文件：`apps/api/src/pricing/engine.ts`（纯函数，§1–§8）、`apps/api/src/pricing/service.ts`、`apps/api/src/pricing/routes.ts`；Lead 已在 `apps/api/src/app.ts` 挂载 `app.use('/api/admin/pricing', createAdminPricingRouter(auth.pool, auth.config))`。测试：`apps/api/tests/integration/pricingV1.test.ts`（3 项，含经真实 `createApp` 的挂载与 step-up 校验）。
+
+### 9.1 路由（`/api/admin/pricing`）
+
+| 方法/路径 | 权限 / step-up | 说明 |
+|---|---|---|
+| `PUT /skus/:skuId/base-price` | `pricing.base.write` | body `{ basePriceCents, reason?, idempotencyKey? }`；写 `product_skus.base_price_cents`、`sku_price_history`、`catalog_change_events`、`pricing_policy_versions(BASE_PRICE)`、审计；同值为幂等 no-op（`priceHistoryId:''`）；低于当前 floor → 409 `floor_exceeds_base_price` |
+| `PUT /skus/:skuId/floor-price` | `pricing.floor.write` + step-up `FLOOR_PRICE_CHANGE` | body `{ floorPriceCents: number|null, reason }`；`X-Step-Up-Token`；target `sku:<skuId>`，params `{ floorPriceCents }`；写 `sku_floor_price_history`（含 `step_up_challenge_id`）、`catalog_change_events`、`pricing_policy_versions(FLOOR_PRICE)`、审计；同事务写 mandatory `domain_outbox(PRICING_FLOOR_CHANGED, category='approval')`。高于 base → 409 `floor_exceeds_base_price`；同值幂等返回。底价变更不自动取消/重写任何审批或历史成交 |
+| `GET /skus/:skuId/floor-price/history`、`GET /history` | `catalog.read` | 底价/基础价历史（含 step-up challenge、原因、操作者）；`/history?skuId=&limit=` |
+| `GET /floor-exceptions`、`POST /floor-exceptions`、`POST /floor-exceptions/:id/revoke` | `pricing.exception.approve`（仅 admin）；创建/撤销需 step-up `FLOOR_EXCEPTION_CHANGE`（别名→`FLOOR_EXCEPTION_APPROVE`） | 创建 target `sku:<skuId>`，params `{ skuId, companyId, tierId, promotionId, allowedMinUnitPriceCents, validFrom, validUntil, reason }`（null 字段需显式传 null）；撤销 target `floor_exception:<id>`，params `{ operation:'REVOKE', reason }`。创建校验 `allowedMin < 当前 floor`（`exception_not_below_floor`）、有限窗口、批准早于窗口结束、SKU/公司/等级/促销范围；写 `floor_price_exceptions`（`created_by` 必须 admin 角色，读取时以管理员角色核验 `approvedByRole`）、`pricing_policy_versions(FLOOR_EXCEPTION)`、审计。`allowedUnitPriceCents` 不落库（仅引擎合成输入） |
+| `GET/POST /tiers`、`PATCH /tiers/:id`、`POST /tiers/:id/deactivate` | `pricing.tier.manage` | 创建/编辑校验策略上限（`tier_discount_exceeds_policy`）、阈值唯一；停用必须指定 active 替代等级：同事务写 `tier_migration_batches`、迁移 `customer_companies.tier_id`、逐个写 `customer_tier_history(TIER_DISABLED_MIGRATION)`、`pricing_policy_versions(TIER)`、审计 |
+| `GET/POST /promotions`、`PATCH /promotions/:id`、`POST /promotions/:id/status` | `promotions.manage` | 固定单价/比例、范围 SKU 显式、半开窗口、`tierStackable`；DRAFT/ACTIVE/DISABLED；激活或编辑 ACTIVE 时锁受影响 SKU、按各 SKU 基础价校验 `validatePromotionConfig`、用 `findPromotionOverlaps` 拒绝重叠（409 `promotion_overlap`，`overlaps` 顶层）；写 `promotion_skus`、`pricing_policy_versions(PROMOTION)`、审计 |
+| `GET /policy-versions` | `catalog.read` | 策略版本账本（BASE_PRICE/FLOOR_PRICE/TIER/PROMOTION/FLOOR_EXCEPTION） |
+| `GET /quote?companyId=&skuIds=a,b` | `catalog.read` | 引擎预览：读取 `threshold_settings`（`PRICING/tier_max_discount_bp`、`promotion_max_discount_bp`、`rounding_mode`）、公司等级、SKU 基础价/底价、生效促销、ACTIVE 例外，逐 SKU 调用 `computeQuote`；返回 `{ companyId, evaluatedAt, policy, quotes:[{skuId, skuCode, quote}] }` |
+
+### 9.2 落地语义要点
+
+- **策略阈值**：`loadPricingPolicy` 读 014 `threshold_settings`（seed 5000/5000/HALF_UP）；引擎 `PricingPolicy` 接收之；缺省回退 `DEFAULT_PRICING_POLICY`。`PRICING/rounding_mode` 非 `HALF_UP` 时引擎拒绝（`invalid_pricing_policy`）。
+- **促销映射**：`promotions.status` `ACTIVE→active`、`DRAFT/DISABLED→inactive`；`tier_stackable→stackWithTier`；`FIXED_UNIT_PRICE→fixed_unit_price`、`PERCENTAGE→discount_bps`；`promotion_skus` → 每 SKU 作用域。引擎仅对生效促销执行策略上限/基础价校验；停用/草稿/过期促销不阻断当前报价。配置写路径对候选促销（不管状态）执行策略上限与基础价校验，并在 ACTIVE 时执行重叠检测；`findPromotionOverlaps` 仅 active 参与、相邻窗口不重叠。
+- **例外映射**：`allowed_min_unit_price_cents → minUnitPriceCents`；`valid_from/valid_until → startsAt/endsAt`；`created_at → approvedAt`；`company_id/tier_id/promotion_id` 直接绑定；`status ACTIVE/REVOKED → active/revoked`；`approvedByRole` 由批准人是否持 admin 角色决定（非 admin 行映射为 `not_admin`，引擎 fail closed）。已过期窗口在创建时被 `exception_approved_after_window` 拒绝（不允许追溯批准）；创建后到期的例外在报价时 `expired`，绝不匹配。
+- **底价变更风控**（P12）：`pricing.floor.write`（admin + manager 默认）+ step-up `FLOOR_PRICE_CHANGE` + 强制 `domain_outbox` 管理员通知 + 旧新值历史/审计；不改历史成交与已触发审批；base 低于 floor 时拒绝 base 改动（`floor_exceeds_base_price`），不自动改底价。
+- **P13 已实现**：等级 CRUD、策略上限、阈值唯一、停用必须指定替代等级并迁移客户及历史、策略版本、审计。**未实现（需 P19 结算台账）**：核销后自动晋升/保级、18 个月无采购降级/每 12 个月再降一级（阈值已在 `threshold_settings` 预置，LEGACY-VERIFY）、客户等级进度展示依赖的采购额聚合。P13 的自动升降级应在 P19「采购台账/核销」事务内调用本模块的等级评估（后续任务）。
+- **P15 已实现**：引擎上下文装载（`computeCompanyQuotes` / `loadPricingPolicy` / `loadCompanyTier` / `loadPromotionRows` 等）、`/quote` 预览、配置预检（等级/促销/例外/底价）、配置写路径的锁与审计/策略版本。**未完成（本轮明确遗留，需与 Lead/backend-ops 协同）**：order/cart/customer-catalog/plan/confirmation 的引擎报价接入与 `order_pricing_snapshots`/`order_pricing_snapshot_lines` 落库、4B-05 指纹/epoch/审批兼容的 `BELOW_FLOOR` 审批流（`order_price_approvals.approval_kind`、admin-only `pricing.exception.approve` 决定、确认事务二次校验与 409 `floor_price_reapproval_required`）。原因：需同时改动 `orders/service.ts`（提交参考价与 `pricing_mode` 条件兼容 4B-05 旧断言 `base_reference`/`isReferenceQuote`/`priceNote`）、`cart/service.ts`、`planService.ts`、`confirmationService.ts`、`approvalService.ts`（审批决定权限与 `BELOW_FLOOR` 扩展，跨 scope 需与 backend-ops 协调），且 011 快照列/约束需逐项对齐；本轮优先保证旧 4B-05 测试 100% 不回归与配置/引擎可独立验证。
+- **P16/P17**：P16 outbox 投递由 backend-intel 实现；本轮仅写入 `domain_outbox` 行（floor 变更）。P17 商业/权限/库存并发专项测试未执行（已有旧并发测试与 catalogV1/pricingV1 覆盖部分，但未做专门并发矩阵）。
+
+### 9.3 本轮测试证据
+
+- `npx vitest run --config vitest.integration.config.ts apps/api/tests/integration/pricingV1.test.ts` → **3/3 passed**：P12（base/floor 权限、step-up 绑定 params/target/一次性/重放、历史、审计、mandatory outbox、base<floor、floor>base、null 清除与恢复）；P14+P13（促销固定价/比例上限/高于基础价/窗口校验、重叠拒绝与相邻窗口、tierStackable 叠加 7200、非叠加 8000、策略上限 tier、阈值唯一、底价阻断、admin-only 例外 + step-up 绑定、company/SKU/过期/跨范围、撤销、促销停用后按等级价、等级停用迁移、quote 输出与策略版本、权限矩阵）；真实 `createApp` 挂载 `/api/admin/pricing` 与 step-up 强制。
+- `apps/api/tests/integration/catalogV1.test.ts` → 5/5 passed（P03–P07）。
+- 旧集成测试：`catalogInventory` 28/28、`cartOrders` 20/20、`orderConfirmation` 32/32、`inventoryImportP1` 4/4。
+- `npm run api:test` → 19 files / 426 passed；`npm run api:lint` 通过。
+- 未执行：P15 订单链路真实端到端（未接线）、P17 并发矩阵、P38 压测、真实浏览器 E2E；均不得视为已通过。

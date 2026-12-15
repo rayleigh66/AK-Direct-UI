@@ -3,15 +3,14 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { openInternalTab, waitForInternalWorkspace } from './internalNav';
+import { signInInternal } from './internalAuth';
 
 const ADMIN_EMAIL = process.env.REAL_E2E_ADMIN_EMAIL ?? '';
 const ADMIN_PASSWORD = process.env.REAL_E2E_ADMIN_PASSWORD ?? '';
 
 async function signIn(page: Page) {
   await page.goto('/');
-  await page.locator('input[autocomplete="username"]').fill(ADMIN_EMAIL);
-  await page.locator('input[autocomplete="current-password"]').fill(ADMIN_PASSWORD);
-  await page.getByRole('button', { name: /Sign in/ }).click();
+  await signInInternal(page, ADMIN_EMAIL, ADMIN_PASSWORD);
   await waitForInternalWorkspace(page);
   if ((page.viewportSize()?.width ?? 1440) >= 1024) {
     await expect(page.getByTestId('real-tab-products')).toBeVisible();

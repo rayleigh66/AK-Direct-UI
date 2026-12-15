@@ -11,3 +11,6 @@ coverage/
 backups/
 test-results/
 playwright-report/
+
+__pycache__/
+*.pyc

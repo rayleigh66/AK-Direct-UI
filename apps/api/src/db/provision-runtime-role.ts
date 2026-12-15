@@ -233,6 +233,7 @@ GRANT UPDATE (status, file_storage_key, file_mime_type, file_sha256, file_byte_s
 REVOKE EXECUTE ON FUNCTION aoking_dispatch_inventory(uuid, uuid, bigint, integer, uuid) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION aoking_apply_inventory_correction(uuid, uuid) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION aoking_release_inventory(uuid, uuid, uuid, uuid, uuid, integer, bigint, integer, uuid) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION aoking_reserve_inventory(uuid, uuid, uuid, uuid, integer, bigint, bigint, integer, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION aoking_reserve_inventory(uuid, uuid, uuid, uuid, integer, bigint, bigint, integer, uuid) TO ${role};
 GRANT EXECUTE ON FUNCTION aoking_release_inventory(uuid, uuid, uuid, uuid, uuid, integer, bigint, integer, uuid) TO ${role};
 GRANT EXECUTE ON FUNCTION aoking_dispatch_inventory(uuid, uuid, bigint, integer, uuid) TO ${role};

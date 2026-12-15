@@ -20,7 +20,8 @@ PROJECT = 'aoking-direct-v1-uat'
 PORT = 8088
 LABEL = 'com.aoking.direct.uat'
 SERVICES = ('db', 'migrate', 'api', 'web')
-ENV_KEYS = ('UAT_INSTANCE', 'POSTGRES_PASSWORD', 'RUNTIME_DB_PASSWORD')
+ENV_KEYS = ('UAT_INSTANCE', 'POSTGRES_PASSWORD', 'RUNTIME_DB_PASSWORD',
+            'SECURITY_ENCRYPTION_KEY')
 SAFE_ENV = ('PATH', 'HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG', 'LC_ALL')
 DB = 'direct_v1_uat'
 OWNER = 'direct_uat_owner'
@@ -123,6 +124,7 @@ class Stack:
             'DATABASE_URL': f"postgres://{RUNTIME}:{keys['RUNTIME_DB_PASSWORD']}@db:5432/{DB}",
             'WEB_PORT': str(PORT), 'VITE_REAL_AUTH': 'true', 'COOKIE_SECURE': 'false',
             'INTERNAL_SESSION_IDLE_HOURS': '0.5', 'ORDER_NUMBER_TIME_ZONE': 'UTC',
+            'SECURITY_ENCRYPTION_KEY': keys['SECURITY_ENCRYPTION_KEY'],
             **{f'{service.upper()}_IMAGE': f'{self.project}-{service}:{self.version}'
                for service in ('api', 'web', 'migrate')},
         }
@@ -166,11 +168,14 @@ class Stack:
         require(caddy['type'] == 'bind' and caddy['source'] == str(SCRIPTS / 'UAT.Caddyfile')
                 and caddy['read_only'] and caddy['target'] == '/etc/caddy/Caddyfile',
                 'Incorrect Caddy config.')
-        for name, keys in [('api', ['DATABASE_URL']), ('db', ['POSTGRES_DB', 'POSTGRES_USER',
-                          'POSTGRES_PASSWORD']), ('migrate', ['MIGRATION_DATABASE_URL',
-                          'RUNTIME_DB_USER', 'RUNTIME_DB_PASSWORD'])]:
+        for name, keys in [('api', ['DATABASE_URL', 'SECURITY_ENCRYPTION_KEY']),
+                          ('db', ['POSTGRES_DB', 'POSTGRES_USER', 'POSTGRES_PASSWORD']),
+                          ('migrate', ['MIGRATION_DATABASE_URL', 'RUNTIME_DB_USER',
+                          'RUNTIME_DB_PASSWORD'])]:
             require(all(svc[name]['environment'][key] == self.env[key] for key in keys),
                     'Database settings do not match this UAT.')
+        require(str(svc['api']['environment'].get('INTERNAL_SESSION_IDLE_HOURS')) == '0.5',
+                'Internal session idle must be 0.5 hours.')
         require('MIGRATION_DATABASE_URL' not in svc['api']['environment'],
                 'The API may not receive owner credentials.')
 

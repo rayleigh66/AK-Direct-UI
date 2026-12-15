@@ -2,6 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { openInternalSidebar, openInternalTab, waitForInternalWorkspace } from './internalNav';
+import { internalApiLogin, isInternalUsername, signInInternal } from './internalAuth';
 
 const ADMIN_EMAIL = process.env.REAL_E2E_ADMIN_EMAIL ?? '';
 const ADMIN_PASSWORD = process.env.REAL_E2E_ADMIN_PASSWORD ?? '';
@@ -33,6 +34,10 @@ async function screenshot(page: Page, name: string): Promise<void> {
 }
 
 async function signIn(page: Page, username: string, password: string): Promise<void> {
+  if (isInternalUsername(username)) {
+    await signInInternal(page, username, password);
+    return;
+  }
   await expect(page.getByTestId('real-auth-login')).toBeVisible();
   await page.locator('input[autocomplete="username"]').fill(username);
   await page.locator('input[autocomplete="current-password"]').fill(password);
@@ -108,6 +113,8 @@ test('customer A and B share a cart, submit a real order and the salesperson see
   await card.getByTestId('sku-color-en').fill('Matte Black');
   await card.getByTestId('sku-color-zh').fill('哑光黑');
   await card.getByTestId('sku-price').fill('42.00');
+  // P04/P06: bind an image to the active SKU so the product can be published.
+  await card.getByLabel('SKU image').selectOption({ index: 1 });
   await card.getByTestId('sku-create-submit').click();
   await expect(card.getByTestId('sku-row').filter({ hasText: skuCode })).toBeVisible();
   await card.getByTestId('product-publish').click();
@@ -304,6 +311,9 @@ test('customer A and B share a cart, submit a real order and the salesperson see
   await expect(page.getByTestId('order-detail')).toContainText('$588.00');
   await expectNoHorizontalOverflow(page);
   await screenshot(page, `customer-orders-${testInfo.project.name}`);
+  // P08: customer order details now live in the unified order drawer.
+  await page.getByTestId('order-drawer-close').click();
+  await expect(page.getByTestId('order-detail-drawer')).toBeHidden();
   await signOut(page);
 
   // The assigned salesperson sees the pending order and confirmation is disabled.
@@ -404,6 +414,9 @@ test('customer A and B share a cart, submit a real order and the salesperson see
   await expect(page.getByTestId('order-detail')).toContainText('Cancelled');
   await expectNoHorizontalOverflow(page);
   await screenshot(page, `customer-orders-cancelled-${testInfo.project.name}`);
+  // Close the unified drawer before reloading the cart (clears ?order= too).
+  await page.getByTestId('order-drawer-close').click();
+  await expect(page.getByTestId('order-detail-drawer')).toBeHidden();
 
   // Keep the customer's browser session open while an independent administrator
   // withdraws access. A fresh server DTO must replace the previously visible data.
@@ -419,10 +432,7 @@ test('customer A and B share a cart, submit a real order and the salesperson see
   await page.reload();
   await page.getByTestId('real-tab-cart').click();
   await expect(page.getByTestId('cart-item')).toContainText(skuCode);
-  const adminToken = (await (await request.get('/api/auth/csrf')).json()).csrfToken;
-  expect((await request.post('/api/auth/login', {
-    headers: { 'X-CSRF-Token': adminToken }, data: { username: ADMIN_EMAIL, password: ADMIN_PASSWORD },
-  })).status()).toBe(200);
+  const adminToken = await internalApiLogin(request, ADMIN_EMAIL, ADMIN_PASSWORD);
   const grantUrl = `/api/admin/companies/${companyId}/brands/brand-aoking`;
   const grant = async (granted: boolean) => {
     expect((await request.put(grantUrl, {

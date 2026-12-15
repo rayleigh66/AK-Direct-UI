@@ -17,6 +17,24 @@ import {
   createSalesOrderRouter,
 } from './orders/routes.js';
 import { createOrderApprovalRouter } from './orders/approvalRoutes.js';
+import {
+  createCustomerNotificationsRouter,
+  createNotificationsRouter,
+} from './notifications/routes.js';
+import {
+  createAlertAdminRouter,
+  createNotificationAdminRouter,
+} from './notifications/adminRoutes.js';
+import {
+  createAdminWorkbenchRouter,
+  createSalesWorkbenchRouter,
+} from './intelligence/workbenchRoutes.js';
+import {
+  createAdminFinanceRouter,
+  createCustomerFinanceRouter,
+  createSalesFinanceRouter,
+} from './finance/routes.js';
+import { createAdminPricingRouter } from './pricing/routes.js';
 import { HttpError } from './http/errors.js';
 
 export interface AuthDependencies {
@@ -80,6 +98,19 @@ export function createApp({ checkReadiness, auth, mediaRoot }: AppDependencies) 
     app.use('/api/admin', createAdminInventoryRouter(auth.pool, auth.config));
     app.use('/api/cart', createCartRouter(auth.pool, auth.config));
     app.use('/api/orders', createCustomerOrderRouter(auth.pool, auth.config));
+    // P16: notifications, derived to-do workbench and customer notifications.
+    app.use('/api/notifications', createNotificationsRouter(auth.pool, auth.config));
+    app.use('/api/customer/notifications', createCustomerNotificationsRouter(auth.pool, auth.config));
+    app.use('/api/customer', createCustomerFinanceRouter(auth.pool, auth.config));
+    app.use('/api/sales', createSalesWorkbenchRouter(auth.pool, auth.config));
+    app.use('/api/admin', createAdminWorkbenchRouter(auth.pool, auth.config));
+    app.use('/api/admin/notifications', createNotificationAdminRouter(auth.pool, auth.config));
+    app.use('/api/admin/alerts', createAlertAdminRouter(auth.pool, auth.config));
+    // P18–P23 finance: specific prefixes before the generic /api/admin and
+    // /api/sales routers so unmatched paths fall through unchanged.
+    app.use('/api/admin/finance', createAdminFinanceRouter(auth.pool, auth.config, { mediaRoot: imageRoot }));
+    app.use('/api/sales/finance', createSalesFinanceRouter(auth.pool, auth.config, { mediaRoot: imageRoot }));
+    app.use('/api/admin/pricing', createAdminPricingRouter(auth.pool, auth.config));
     app.use('/api/sales/orders', createSalesOrderRouter(auth.pool, auth.config));
     app.use('/api/sales', createSalesInventoryRouter(auth.pool, auth.config));
     app.use('/api/sales', createSalesRouter(auth.pool, auth.config));

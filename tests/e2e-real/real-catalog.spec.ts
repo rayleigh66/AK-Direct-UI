@@ -2,6 +2,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { openInternalSidebar, openInternalTab, waitForInternalWorkspace } from './internalNav';
+import { signInInternal } from './internalAuth';
 
 const ADMIN_EMAIL = process.env.REAL_E2E_ADMIN_EMAIL ?? '';
 const ADMIN_PASSWORD = process.env.REAL_E2E_ADMIN_PASSWORD ?? '';
@@ -42,11 +43,7 @@ test('admin creates catalogue and stock, customer browses authorised products', 
   const productTitle = `E2E Runtime Pack ${suffix}`;
 
   await page.goto('/');
-  await expect(page.getByTestId('real-auth-login')).toBeVisible();
-  await page.locator('input[autocomplete="username"]').fill(ADMIN_EMAIL);
-  await page.locator('input[autocomplete="current-password"]').fill(ADMIN_PASSWORD);
-  await page.getByRole('button', { name: /Sign in/ }).click();
-
+  await signInInternal(page, ADMIN_EMAIL, ADMIN_PASSWORD);
   await waitForInternalWorkspace(page);
   await openInternalTab(page, 'setup');
   // Internal brand navigation is available only when the Products tab is authorised.
@@ -127,6 +124,8 @@ test('admin creates catalogue and stock, customer browses authorised products', 
   await card.getByTestId('sku-color-en').fill('Sand Tan');
   await card.getByTestId('sku-color-zh').fill('沙棕');
   await card.getByTestId('sku-price').fill('42.00');
+  // P04/P06: every active SKU needs a bound image before the product can be published.
+  await card.getByLabel('SKU image').selectOption({ index: 1 });
   await card.getByTestId('sku-create-submit').click();
   await expect(card.getByTestId('sku-row').filter({ hasText: skuCode2 })).toBeVisible();
 
