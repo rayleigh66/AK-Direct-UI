@@ -1,14 +1,14 @@
 import { Router } from 'express';
 import type { DbPool } from '../db/pool.js';
 import { asyncHandler } from '../http/errors.js';
-import { requireAuth, requirePasswordChanged } from '../auth/session.js';
+import { requireAuth } from '../auth/session.js';
 import type { AuthConfig } from '../auth/types.js';
 import { getMediaForAuth } from '../catalog/service.js';
 import { readStoredImage } from './storage.js';
 
 export function createMediaRouter(pool: DbPool, config: AuthConfig, mediaRoot: string): Router {
   const router = Router();
-  router.use(requireAuth(pool, config), requirePasswordChanged);
+  router.use(requireAuth(pool, config));
 
   router.get(
     '/:id',

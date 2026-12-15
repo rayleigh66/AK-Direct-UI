@@ -3,7 +3,7 @@ import type { DbPool } from '../db/pool.js';
 import { asyncHandler, HttpError } from '../http/errors.js';
 import { ensureCsrfToken, requireCsrf } from '../http/csrf.js';
 import { requestIp, requestUserAgent } from '../http/request.js';
-import { changePassword, login, logout } from './service.js';
+import { changePassword, dismissPasswordReminder, login, logout } from './service.js';
 import {
   clearSessionCookie,
   requireAuth,
@@ -60,6 +60,15 @@ export function createAuthRouter(pool: DbPool, config: AuthConfig): Router {
       await logout(pool, req.auth!);
       clearSessionCookie(res, config);
       res.status(200).json({ status: 'ok' });
+    })
+  );
+
+  router.post(
+    '/dismiss-password-reminder',
+    authRequired,
+    csrfRequired,
+    asyncHandler(async (req, res) => {
+      res.status(200).json({ user: await dismissPasswordReminder(pool, req.auth!) });
     })
   );
 

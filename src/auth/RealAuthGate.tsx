@@ -3,6 +3,7 @@ import { LockKeyhole, LogOut, ShieldCheck } from 'lucide-react';
 import {
   AuthApiError,
   changePassword,
+  dismissPasswordReminder,
   getSession,
   login,
   logout,
@@ -83,6 +84,17 @@ export const RealAuthGate: React.FC = () => {
     }
   };
 
+  const handleSkipPassword = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      setUser(await dismissPasswordReminder());
+      setCurrentPassword(''); setNewPassword(''); setConfirmPassword('');
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally { setBusy(false); }
+  };
+
   const handleLogout = async () => {
     setBusy(true);
     setError('');
@@ -94,6 +106,7 @@ export const RealAuthGate: React.FC = () => {
       setUser(null);
       setUsername('');
       setPassword('');
+      setCurrentPassword(''); setNewPassword(''); setConfirmPassword('');
       setBusy(false);
     }
   };
@@ -108,8 +121,8 @@ export const RealAuthGate: React.FC = () => {
 
   const internal = user?.type === 'internal';
 
-  if (user && !user.mustChangePassword) {
-    return <RealWorkspace user={user} onSignOut={handleLogout} />;
+  if (user && (!user.mustChangePassword || user.passwordReminderDismissed)) {
+    return <RealWorkspace user={user} onSignOut={handleLogout} onUserChange={setUser} />;
   }
 
   return (
@@ -201,10 +214,10 @@ export const RealAuthGate: React.FC = () => {
               </div>
               <div>
                 <h1 className="text-lg font-bold">
-                  {internal ? 'Set a new password / 设置新密码' : 'Set a new password'}
+                  {internal ? 'Password reminder / 密码安全提醒' : 'Password reminder'}
                 </h1>
                 <p className="text-xs text-slate-500">
-                  Your initial password must be changed before business access.
+                  {internal ? '建议修改初始密码。您也可以跳过，稍后在账户设置中修改。' : 'We recommend changing your initial password. You can skip and change it later in Account settings.'}
                 </p>
               </div>
             </div>
@@ -256,6 +269,11 @@ export const RealAuthGate: React.FC = () => {
                 className="w-full h-12 rounded-xl bg-slate-900 text-white text-sm font-bold hover:bg-slate-800 disabled:opacity-50"
               >
                 {busy ? 'Saving…' : 'Save password / 保存密码'}
+              </button>
+              <button type="button" data-testid="skip-password-reminder" disabled={busy}
+                onClick={() => void handleSkipPassword()}
+                className="w-full h-11 rounded-xl border border-slate-300 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50">
+                {internal ? 'Skip for now / 暂时跳过' : 'Skip for now'}
               </button>
             </form>
           </section>

@@ -13,6 +13,7 @@ export interface AuthUser {
   roles: string[];
   permissions: string[];
   mustChangePassword: boolean;
+  passwordReminderDismissed: boolean;
 }
 
 export interface AuthContext {

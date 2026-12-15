@@ -32,6 +32,7 @@ interface CustomerRow {
   username: string;
   password_hash: string;
   must_change_password: boolean;
+  password_reminder_dismissed_at: Date | null;
   status: string;
   company_status: string;
   customer_code: string;
@@ -44,6 +45,7 @@ interface InternalRow {
   name: string;
   password_hash: string;
   must_change_password: boolean;
+  password_reminder_dismissed_at: Date | null;
   status: string;
 }
 
@@ -77,6 +79,7 @@ function customerAuthUser(row: CustomerRow): AuthUser {
     roles: ['customer'],
     permissions: ['customer.self'],
     mustChangePassword: row.must_change_password,
+    passwordReminderDismissed: row.password_reminder_dismissed_at != null,
   };
 }
 
@@ -90,6 +93,7 @@ async function internalAuthUser(pool: Pick<DbPool, 'query'>, row: InternalRow): 
     roles: access.roles,
     permissions: access.permissions,
     mustChangePassword: row.must_change_password,
+    passwordReminderDismissed: row.password_reminder_dismissed_at != null,
   };
 }
 
@@ -111,7 +115,7 @@ async function lockCredentials(
     await client.query('SELECT id FROM customer_companies WHERE id = $1 FOR SHARE', [companyId]);
     const result = await client.query<CustomerRow>(
       `SELECT cu.id, cu.company_id, cu.username, cu.password_hash,
-              cu.must_change_password, cu.status,
+              cu.must_change_password, cu.password_reminder_dismissed_at, cu.status,
               c.status AS company_status, c.customer_code, c.short_name AS company_name
        FROM customer_users cu JOIN customer_companies c ON c.id = cu.company_id
        WHERE cu.id = $1 AND cu.company_id = $2 FOR UPDATE OF cu`,
@@ -122,7 +126,7 @@ async function lockCredentials(
     return { passwordHash: row.password_hash, user: customerAuthUser(row) };
   }
   const result = await client.query<InternalRow>(
-    `SELECT id, email, name, password_hash, must_change_password, status
+    `SELECT id, email, name, password_hash, must_change_password, password_reminder_dismissed_at, status
      FROM internal_users WHERE id = $1 FOR UPDATE`, [userId]
   );
   const row = result.rows[0];
@@ -161,7 +165,7 @@ export async function login(
 
   const customer = await pool.query<CustomerRow>(
     `SELECT cu.id, cu.company_id, cu.username, cu.password_hash,
-            cu.must_change_password, cu.status,
+            cu.must_change_password, cu.password_reminder_dismissed_at, cu.status,
             c.status AS company_status, c.customer_code, c.short_name AS company_name
      FROM customer_users cu
      JOIN customer_companies c ON c.id = cu.company_id
@@ -172,7 +176,7 @@ export async function login(
   let internal: InternalRow | undefined;
   if (customer.rows.length === 0) {
     const internalResult = await pool.query<InternalRow>(
-      `SELECT id, email, name, password_hash, must_change_password, status
+      `SELECT id, email, name, password_hash, must_change_password, password_reminder_dismissed_at, status
        FROM internal_users WHERE email = $1 LIMIT 1`,
       [username.toLowerCase()]
     );
@@ -304,7 +308,7 @@ export async function changePassword(
     }
     await client.query(
       `UPDATE ${auth.user.type === 'customer' ? 'customer_users' : 'internal_users'}
-       SET password_hash = $2, must_change_password = false,
+       SET password_hash = $2, must_change_password = false, password_reminder_dismissed_at = NULL,
            password_changed_at = now(), updated_at = now() WHERE id = $1`,
       [auth.user.id, newHash]
     );
@@ -324,7 +328,33 @@ export async function changePassword(
       actorType: auth.user.type, actorId: auth.user.id, actorLabel: current.user.username,
       action: 'PASSWORD_CHANGED', targetType: auth.user.type === 'customer' ? 'customer_user' : 'internal_user', targetId: auth.user.id,
     });
-    return { user: { ...current.user, mustChangePassword: false }, session };
+    return { user: { ...current.user, mustChangePassword: false, passwordReminderDismissed: false }, session };
+  });
+}
+
+/** Dismiss only the caller's reminder, preserving the initial-password flag.
+ * Serialize with password changes and recheck the active session under lock.
+ */
+export async function dismissPasswordReminder(pool: DbPool, auth: AuthContext): Promise<AuthUser> {
+  return withTransaction(pool, async client => {
+    const current = await lockCredentials(client, auth.user.type, auth.user.id, auth.user.companyId);
+    if (!current) throw new HttpError(401, 'session_expired', 'Your session has expired.');
+    const column = auth.user.type === 'customer' ? 'customer_user_id' : 'internal_user_id';
+    const session = await client.query(
+      `SELECT id FROM auth_sessions WHERE id = $1 AND token_hash = $2
+       AND user_type = $3 AND ${column} = $4 AND revoked_at IS NULL
+       AND idle_expires_at > clock_timestamp() AND absolute_expires_at > clock_timestamp() FOR UPDATE`,
+      [auth.sessionId, auth.sessionTokenHash, auth.user.type, auth.user.id]
+    );
+    if (session.rowCount !== 1) throw new HttpError(401, 'session_expired', 'Your session has expired.');
+    if (!current.user.mustChangePassword || current.user.passwordReminderDismissed) return current.user;
+    const table = auth.user.type === 'customer' ? 'customer_users' : 'internal_users';
+    await client.query(`UPDATE ${table} SET password_reminder_dismissed_at = now(), updated_at = now() WHERE id = $1`, [auth.user.id]);
+    await writeAudit(client, {
+      actorType: auth.user.type, actorId: auth.user.id, actorLabel: current.user.username,
+      action: 'PASSWORD_REMINDER_DISMISSED', targetType: auth.user.type === 'customer' ? 'customer_user' : 'internal_user', targetId: auth.user.id,
+    });
+    return { ...current.user, passwordReminderDismissed: true };
   });
 }
 

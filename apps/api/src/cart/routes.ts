@@ -4,7 +4,6 @@ import { asyncHandler } from '../http/errors.js';
 import { requireCsrfForUnsafeMethods } from '../http/csrf.js';
 import {
   requireAuth,
-  requirePasswordChanged,
   requireUserType,
 } from '../auth/session.js';
 import type { AuthConfig } from '../auth/types.js';
@@ -14,7 +13,6 @@ export function createCartRouter(pool: DbPool, config: AuthConfig): Router {
   const router = Router();
   router.use(
     requireAuth(pool, config),
-    requirePasswordChanged,
     requireUserType('customer'),
     requireCsrfForUnsafeMethods(config.cookieSecure)
   );

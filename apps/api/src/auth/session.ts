@@ -18,6 +18,7 @@ interface SessionRow {
   customer_username: string | null;
   customer_status: string | null;
   customer_must_change: boolean | null;
+  customer_reminder_dismissed: boolean | null;
   customer_code: string | null;
   company_name: string | null;
   company_status: string | null;
@@ -25,6 +26,7 @@ interface SessionRow {
   internal_email: string | null;
   internal_status: string | null;
   internal_must_change: boolean | null;
+  internal_reminder_dismissed: boolean | null;
 }
 
 interface CreateSessionInput {
@@ -143,9 +145,11 @@ export async function findSession(
             s.idle_expires_at, s.absolute_expires_at,
             cu.username AS customer_username, cu.status AS customer_status,
             cu.must_change_password AS customer_must_change,
+            (cu.password_reminder_dismissed_at IS NOT NULL) AS customer_reminder_dismissed,
             c.customer_code, c.short_name AS company_name, c.status AS company_status,
             iu.name AS internal_name, iu.email AS internal_email,
-            iu.status AS internal_status, iu.must_change_password AS internal_must_change
+            iu.status AS internal_status, iu.must_change_password AS internal_must_change,
+            (iu.password_reminder_dismissed_at IS NOT NULL) AS internal_reminder_dismissed
      FROM auth_sessions s
      LEFT JOIN customer_users cu ON cu.id = s.customer_user_id
      LEFT JOIN customer_companies c ON c.id = s.company_id
@@ -194,6 +198,7 @@ export async function findSession(
       roles: ['customer'],
       permissions: ['customer.self'],
       mustChangePassword: row.customer_must_change === true,
+      passwordReminderDismissed: row.customer_reminder_dismissed === true,
     };
   } else {
     if (!row.internal_user_id || !row.internal_email) return null;
@@ -206,6 +211,7 @@ export async function findSession(
       roles: access.roles,
       permissions: access.permissions,
       mustChangePassword: row.internal_must_change === true,
+      passwordReminderDismissed: row.internal_reminder_dismissed === true,
     };
   }
 
@@ -287,19 +293,6 @@ export function requireAuth(pool: DbPool, config: AuthConfig) {
       })
       .catch(next);
   };
-}
-
-export function requirePasswordChanged(req: Request, res: Response, next: NextFunction): void {
-  if (req.auth?.user.mustChangePassword) {
-    res.status(403).json({
-      error: {
-        code: 'password_change_required',
-        message: 'Change your initial password before accessing this resource.',
-      },
-    });
-    return;
-  }
-  next();
 }
 
 export function hasPermission(auth: AuthContext | undefined, permission: string): boolean {

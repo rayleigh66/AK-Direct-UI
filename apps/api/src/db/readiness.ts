@@ -1,7 +1,7 @@
 import type { DbPool } from './pool.js';
 
 export const EXPECTED_SCHEMA_VERSION = '4b05';
-export const REQUIRED_MIGRATION = '007_order_confirmation.sql';
+export const REQUIRED_MIGRATION = '008_password_reminder.sql';
 
 export interface ReadinessResult {
   ok: boolean;

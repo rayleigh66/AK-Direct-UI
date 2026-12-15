@@ -4,7 +4,6 @@ import { asyncHandler, HttpError } from '../http/errors.js';
 import { requireCsrfForUnsafeMethods } from '../http/csrf.js';
 import {
   requireAuth,
-  requirePasswordChanged,
   requirePermission,
   requireUserType,
 } from '../auth/session.js';
@@ -53,7 +52,6 @@ export function createCustomerOrderRouter(pool: DbPool, config: AuthConfig): Rou
   router.param('id', uuidParam);
   router.use(
     requireAuth(pool, config),
-    requirePasswordChanged,
     requireUserType('customer'),
     requireCsrfForUnsafeMethods(config.cookieSecure)
   );
@@ -145,7 +143,6 @@ export function createSalesOrderRouter(pool: DbPool, config: AuthConfig): Router
   router.param('id', uuidParam);
   router.use(
     requireAuth(pool, config),
-    requirePasswordChanged,
     requireUserType('internal'),
     requireCsrfForUnsafeMethods(config.cookieSecure)
   );
@@ -241,7 +238,6 @@ export function createAdminOrderRouter(pool: DbPool, config: AuthConfig): Router
   router.param('id', uuidParam);
   router.use(
     requireAuth(pool, config),
-    requirePasswordChanged,
     requireCsrfForUnsafeMethods(config.cookieSecure),
     requirePermission('sales.read_all')
   );

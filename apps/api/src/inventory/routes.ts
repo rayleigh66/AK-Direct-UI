@@ -4,7 +4,6 @@ import { asyncHandler } from '../http/errors.js';
 import { requireCsrfForUnsafeMethods } from '../http/csrf.js';
 import {
   requireAuth,
-  requirePasswordChanged,
   requirePermission,
   requireUserType,
 } from '../auth/session.js';
@@ -28,7 +27,6 @@ export function createAdminInventoryRouter(pool: DbPool, config: AuthConfig): Ro
   const router = Router();
   router.use(
     requireAuth(pool, config),
-    requirePasswordChanged,
     requireCsrfForUnsafeMethods(config.cookieSecure)
   );
 
@@ -145,7 +143,6 @@ export function createSalesInventoryRouter(pool: DbPool, config: AuthConfig): Ro
   const router = Router();
   router.use(
     requireAuth(pool, config),
-    requirePasswordChanged,
     requireUserType('internal')
   );
 

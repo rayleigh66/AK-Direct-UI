@@ -5,7 +5,6 @@ import { asyncHandler, HttpError } from '../http/errors.js';
 import { requireCsrfForUnsafeMethods } from '../http/csrf.js';
 import {
   requireAuth,
-  requirePasswordChanged,
   requirePermission,
 } from '../auth/session.js';
 import type { AuthConfig } from '../auth/types.js';
@@ -72,7 +71,6 @@ export function createAdminRouter(pool: DbPool, config: AuthConfig): Router {
   // CSRF check before authentication state or data access is evaluated.
   router.use(
     requireAuth(pool, config),
-    requirePasswordChanged,
     requireCsrfForUnsafeMethods(config.cookieSecure)
   );
 

@@ -640,11 +640,20 @@ describeDb('authentication, RBAC and session isolation', () => {
     expect((await sales1.agent.get('/api/admin/audit-logs')).status).toBe(403);
   });
 
-  it('forces first-login password change before business access', async () => {
+  it('allows first-login reminder dismissal without changing the password and persists it across logins', async () => {
     const first = await loggedInAgent('AK000103A', TEMP_PASSWORD);
     expect(first.response.status).toBe(200);
     expect(first.response.body.user.mustChangePassword).toBe(true);
-    expect((await first.agent.get('/api/companies')).status).toBe(403);
+    expect(first.response.body.user.passwordReminderDismissed).toBe(false);
+    expect((await first.agent.get('/api/companies')).status).toBe(200);
+    const refused = await first.agent.post('/api/auth/dismiss-password-reminder').send({});
+    expect(refused.status).toBe(403);
+    const skipped = await post(first.agent, '/api/auth/dismiss-password-reminder', {}, first.csrfToken);
+    expect(skipped.status).toBe(200);
+    expect(skipped.body.user).toMatchObject({ mustChangePassword: true, passwordReminderDismissed: true });
+    const again = await loggedInAgent('AK000103A', TEMP_PASSWORD);
+    expect(again.response.status).toBe(200);
+    expect(again.response.body.user).toMatchObject({ mustChangePassword: true, passwordReminderDismissed: true });
     expect((await first.agent.get('/api/auth/session')).status).toBe(200);
 
     const changed = await post(
@@ -655,6 +664,7 @@ describeDb('authentication, RBAC and session isolation', () => {
     );
     expect(changed.status).toBe(200);
     expect(changed.body.user.mustChangePassword).toBe(false);
+    expect(changed.body.user.passwordReminderDismissed).toBe(false);
     expect((await first.agent.get('/api/companies')).status).toBe(200);
 
     const stored = await pool.query<{ password_hash: string; must_change_password: boolean }>(
@@ -664,6 +674,25 @@ describeDb('authentication, RBAC and session isolation', () => {
     expect(stored.rows[0]?.password_hash).not.toBe(TEMP_PASSWORD);
     expect(stored.rows[0]?.password_hash).toMatch(/^scrypt\$/);
     expect(stored.rows[0]?.must_change_password).toBe(false);
+  });
+
+  it('persists a dismissal only for the authenticated internal account and does not grant privileges', async () => {
+    const id = await createInternal('Reminder fixture', 'reminder.fixture@example.test', ['sales']);
+    await pool.query('UPDATE internal_users SET must_change_password = true WHERE id = $1', [id]);
+    const first = await loggedInAgent('reminder.fixture@example.test');
+    expect(first.response.body.user).toMatchObject({ mustChangePassword: true, passwordReminderDismissed: false });
+    const skipped = await post(first.agent, '/api/auth/dismiss-password-reminder', { userId: adminId }, first.csrfToken);
+    expect(skipped.status).toBe(200);
+    expect(skipped.body.user).toMatchObject({ id, mustChangePassword: true, passwordReminderDismissed: true });
+    expect((await first.agent.get('/api/admin/audit-logs')).status).toBe(403);
+    const second = await loggedInAgent('reminder.fixture@example.test');
+    expect(second.response.body.user.passwordReminderDismissed).toBe(true);
+    const untouched = await pool.query('SELECT password_reminder_dismissed_at FROM internal_users WHERE id = $1', [adminId]);
+    expect(untouched.rows[0]?.password_reminder_dismissed_at).toBeNull();
+    const retry = await post(second.agent, '/api/auth/dismiss-password-reminder', {}, second.csrfToken);
+    expect(retry.status).toBe(200);
+    const audit = await pool.query("SELECT count(*)::int AS n FROM audit_logs WHERE action = 'PASSWORD_REMINDER_DISMISSED' AND target_id = $1", [id]);
+    expect(audit.rows[0]?.n).toBe(1);
   });
 
   it('rejects suspended users and companies and revokes active sessions', async () => {

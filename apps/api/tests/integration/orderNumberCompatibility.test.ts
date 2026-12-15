@@ -115,7 +115,7 @@ describeDb('Phase 4B-05 order-number compatibility over existing data', () => {
 
   it('applies 007 over the 006 schema without rewriting historical data', async () => {
     const upgrade = await runMigrations(databaseUrl());
-    expect(upgrade.applied).toEqual(['007_order_confirmation.sql']);
+    expect(upgrade.applied).toEqual(['007_order_confirmation.sql', '008_password_reminder.sql']);
     expect(upgrade.skipped).toEqual([
       '001_infrastructure.sql',
       '002_auth_rbac.sql',

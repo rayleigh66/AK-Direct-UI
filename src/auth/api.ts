@@ -9,6 +9,7 @@ export interface AuthUserDto {
   roles: string[];
   permissions: string[];
   mustChangePassword: boolean;
+  passwordReminderDismissed?: boolean;
 }
 
 export class AuthApiError extends Error {
@@ -154,6 +155,11 @@ export async function changePassword(
     currentPassword,
     newPassword,
   });
+  return body.user;
+}
+
+export async function dismissPasswordReminder(): Promise<AuthUserDto> {
+  const body = await mutate<{ user: AuthUserDto }>('/api/auth/dismiss-password-reminder', {});
   return body.user;
 }
 

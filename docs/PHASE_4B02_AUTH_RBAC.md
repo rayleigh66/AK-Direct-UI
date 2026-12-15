@@ -1,3 +1,5 @@
+> **2026-12-15 更新：** 本文记录历史 4B-02 基线。关于强制首次改密和业务访问限制，由 [4B06-P02.1](patches/4B06-P02.1.md) 替代；其他安全规则不变。
+
 # Phase 4B-02 — Authentication, RBAC and Session Foundation
 
 Status: implementation for review. It does **not** implement orders, inventory, cart, WMS or business catalogue APIs. The existing React business screens remain the Phase 4B Mock unless the real-auth gate is enabled.

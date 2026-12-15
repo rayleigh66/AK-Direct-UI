@@ -56,6 +56,7 @@ describeDb('PostgreSQL migrations and readiness', () => {
       '005_cart_orders.sql',
       '006_sales_reassignment.sql',
       '007_order_confirmation.sql',
+      '008_password_reminder.sql',
     ]);
     expect(first.skipped).toEqual([]);
 
@@ -69,6 +70,7 @@ describeDb('PostgreSQL migrations and readiness', () => {
       '005_cart_orders.sql',
       '006_sales_reassignment.sql',
       '007_order_confirmation.sql',
+      '008_password_reminder.sql',
     ]);
 
     const client = new Client({ connectionString: databaseUrl() });
@@ -81,7 +83,7 @@ describeDb('PostgreSQL migrations and readiness', () => {
     );
     await client.end();
 
-    expect(migrations.rowCount).toBe(7);
+    expect(migrations.rowCount).toBe(8);
     expect(migrations.rows[0]?.checksum).toMatch(/^[a-f0-9]{64}$/);
     expect(metadata.rows[0]?.value).toBe('4b05');
   }, 20_000);
@@ -117,6 +119,7 @@ describeDb('PostgreSQL migrations and readiness', () => {
         join(realMigrationsDir, '007_order_confirmation.sql'),
         join(tempDir, '007_order_confirmation.sql')
       );
+      await copyFile(join(realMigrationsDir, '008_password_reminder.sql'), join(tempDir, '008_password_reminder.sql'));
       const probe = join(tempDir, '999_checksum_probe.sql');
       await writeFile(probe, 'CREATE TABLE checksum_probe (id integer PRIMARY KEY);');
       const first = await runMigrations(databaseUrl(), tempDir);

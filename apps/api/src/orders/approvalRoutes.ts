@@ -4,7 +4,6 @@ import { asyncHandler, HttpError } from '../http/errors.js';
 import { requireCsrfForUnsafeMethods } from '../http/csrf.js';
 import {
   requireAuth,
-  requirePasswordChanged,
   requirePermission,
 } from '../auth/session.js';
 import type { AuthConfig } from '../auth/types.js';
@@ -36,7 +35,6 @@ export function createOrderApprovalRouter(pool: DbPool, config: AuthConfig): Rou
   router.param('id', uuidParam);
   router.use(
     requireAuth(pool, config),
-    requirePasswordChanged,
     requireCsrfForUnsafeMethods(config.cookieSecure)
   );
   router.use((_req, res, next) => {

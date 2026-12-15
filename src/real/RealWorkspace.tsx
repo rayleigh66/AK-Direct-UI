@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { AuthUserDto } from '../auth/api';
 import { CustomerCatalogView } from './views/CustomerCatalogView';
+import { AccountSettingsView } from './views/AccountSettingsView';
 import { CataloguePreviewView } from './views/CataloguePreviewView';
 import { AdminCatalogView } from './views/AdminCatalogView';
 import { AdminCustomersView } from './views/AdminCustomersView';
@@ -46,9 +47,11 @@ type TabKey =
   | 'tiers'
   | 'customers'
   | 'approvals'
-  | 'preview';
+  | 'preview'
+  | 'account';
 
 const TAB_LABELS: Record<TabKey, { en: string; zh: string; icon: React.ReactNode }> = {
+  account: { en: 'Account settings', zh: '账户设置', icon: <Settings2 className="w-4 h-4" /> },
   preview: { en: 'Customer preview', zh: '客户视角', icon: <Package className="w-4 h-4" /> },
   catalog: { en: 'Catalogue', zh: '商品目录', icon: <Package className="w-4 h-4" /> },
   cart: { en: 'Cart', zh: '购物车', icon: <ShoppingCart className="w-4 h-4" /> },
@@ -100,6 +103,7 @@ const INTERNAL_GROUPS: Array<{
   { label: { en: 'Customers', zh: '客户' }, keys: ['customers'] },
   { label: { en: 'Orders', zh: '订单' }, keys: ['orders', 'approvals'] },
   { label: { en: 'Pricing', zh: '客户等级' }, keys: ['tiers'] },
+  { label: { en: 'Account', zh: '账户' }, keys: ['account'] },
 ];
 
 const CustomerWorkspaceShell: React.FC<{
@@ -301,7 +305,8 @@ const InternalWorkspaceShell: React.FC<{
 const WorkspaceShell: React.FC<{
   user: AuthUserDto;
   onSignOut: () => void | Promise<void>;
-}> = ({ user, onSignOut }) => {
+  onUserChange: (user: AuthUserDto) => void;
+}> = ({ user, onSignOut, onUserChange }) => {
   const isCustomer = user.type === 'customer';
   const can = (permission: string) => user.permissions.includes(permission);
   const canPreview = !isCustomer && user.roles.some(role => role === 'admin' || role === 'business_admin') && can('orders.manage_confirmers');
@@ -311,7 +316,7 @@ const WorkspaceShell: React.FC<{
     can('orders.approve_release') ||
     can('orders.manage_confirmers');
   const tabs = useMemo<TabKey[]>(() => {
-    if (isCustomer) return ['catalog', 'cart', 'orders'];
+    if (isCustomer) return ['catalog', 'cart', 'orders', 'account'];
     const result: TabKey[] = [];
     if (can('catalog.manage')) {
       result.push('products', 'inventory', 'import', 'setup', 'tiers');
@@ -331,7 +336,8 @@ const WorkspaceShell: React.FC<{
       result.push('approvals');
     }
     if (canPreview) result.push('preview');
-    return result.length ? result : ['inventory'];
+    result.push('account');
+    return result;
   }, [isCustomer, user.permissions, canApprove, canPreview]);
 
   const [activeTab, setActiveTab] = useState<TabKey>(tabs[0]);
@@ -349,6 +355,7 @@ const WorkspaceShell: React.FC<{
   const renderTab = () => (
     <>
       {activeTab === 'catalog' && isCustomer && <CustomerCatalogView key={catalogHomeRevision} />}
+      {activeTab === 'account' && <AccountSettingsView user={user} onUserChange={onUserChange} />}
       {activeTab === 'preview' && canPreview && <CataloguePreviewView />}
       {activeTab === 'cart' && isCustomer && (
         <CartView
@@ -419,10 +426,11 @@ const WorkspaceShell: React.FC<{
 export const RealWorkspace: React.FC<{
   user: AuthUserDto;
   onSignOut: () => void | Promise<void>;
-}> = ({ user, onSignOut }) => (
+  onUserChange: (user: AuthUserDto) => void;
+}> = ({ user, onSignOut, onUserChange }) => (
   <RealCartProvider user={user}>
     <InternalLanguageProvider userKey={user.username}>
-      <WorkspaceShell user={user} onSignOut={onSignOut} />
+      <WorkspaceShell user={user} onSignOut={onSignOut} onUserChange={onUserChange} />
     </InternalLanguageProvider>
   </RealCartProvider>
 );

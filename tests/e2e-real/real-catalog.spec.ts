@@ -227,11 +227,27 @@ test('admin creates catalogue and stock, customer browses authorised products', 
   await page.getByRole('button', { name: /Sign in/ }).click();
 
   await expect(page.getByTestId('real-auth-change-password')).toBeVisible();
-  const passwordInputs = page.locator('input[type="password"]');
+  await page.getByTestId('skip-password-reminder').click();
+  await expect(page.getByTestId('catalog-search')).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId('catalog-search')).toBeVisible();
+  await expect(page.getByTestId('real-auth-change-password')).toHaveCount(0);
+  await page.getByRole('button', { name: /Sign out/ }).click();
+  await expect(page.getByTestId('real-auth-login')).toBeVisible();
+  await page.locator('input[autocomplete="username"]').fill(customerUsername);
+  await page.locator('input[autocomplete="current-password"]').fill(customerTempPassword);
+  await page.getByRole('button', { name: /Sign in/ }).click();
+  await expect(page.getByTestId('catalog-search')).toBeVisible();
+  await page.getByTestId('real-tab-account').click();
+  await expect(page.getByTestId('initial-password-reminder')).toBeVisible();
+  const passwordInputs = page.getByTestId('account-settings').locator('input[type="password"]');
   await passwordInputs.nth(0).fill(customerTempPassword);
   await passwordInputs.nth(1).fill(CUSTOMER_NEW_PASSWORD);
   await passwordInputs.nth(2).fill(CUSTOMER_NEW_PASSWORD);
   await page.getByRole('button', { name: /Save password/ }).click();
+  await expect(page.getByTestId('account-settings').getByRole('status')).toContainText('Password updated');
+  await expect(page.getByTestId('initial-password-reminder')).toHaveCount(0);
+  await page.getByTestId('real-tab-catalog').click();
 
   await expect(page.getByTestId('catalog-search')).toBeVisible();
   await expect(page.getByTestId('real-user-meta')).toContainText(customerUsername);
