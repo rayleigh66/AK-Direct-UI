@@ -107,7 +107,8 @@ test('customer A and B share a cart, submit a real order and the salesperson see
   await expect(card).toBeVisible();
   await card.locator('button').first().click();
   await card.locator('input[type="file"]').setInputFiles(IMAGE_FIXTURE);
-  await expect(card.getByText('PRIMARY')).toBeVisible({ timeout: 20_000 });
+  // PublishChecklist now also contains "primary image" copy; match the badge exactly.
+  await expect(card.getByText('PRIMARY', { exact: true })).toBeVisible({ timeout: 20_000 });
   await card.getByTestId('sku-new').click();
   await card.getByTestId('sku-code').fill(skuCode);
   await card.getByTestId('sku-color-en').fill('Matte Black');

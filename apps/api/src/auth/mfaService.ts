@@ -316,31 +316,30 @@ export async function startMfaEnrollment(
         FOR UPDATE`,
       [userType, userId]
     );
-    let enrollmentId: string;
-    let updatedAt: Date;
+    // SECURITY (H-1): the runtime role must never be able to rewrite an
+    // existing TOTP secret. A superseded PENDING enrollment is revoked (status
+    // update only) and a fresh PENDING row is inserted, so the column grant for
+    // mfa_enrollments no longer needs secret_ciphertext / secret_key_version on
+    // UPDATE. ACTIVE secrets therefore stay immutable to the API role.
     if (pending.rows[0]) {
-      enrollmentId = pending.rows[0].id;
-      const updated = await client.query<{ updated_at: Date }>(
+      await client.query(
         `UPDATE mfa_enrollments
-            SET secret_ciphertext = $2, secret_key_version = 1, method = 'TOTP',
-                updated_at = clock_timestamp()
-          WHERE id = $1 AND status = 'PENDING'
-          RETURNING updated_at`,
-        [enrollmentId, ciphertext]
+            SET status = 'REVOKED', revoked_at = clock_timestamp(),
+                revoke_reason = 'superseded_pending', updated_at = clock_timestamp()
+          WHERE id = $1 AND status = 'PENDING'`,
+        [pending.rows[0].id]
       );
-      updatedAt = updated.rows[0].updated_at;
-    } else {
-      enrollmentId = randomUUID();
-      const inserted = await client.query<{ updated_at: Date }>(
-        `INSERT INTO mfa_enrollments
-          (id, user_type, ${column}, method, status, secret_ciphertext, secret_key_version,
-           created_at, updated_at)
-         VALUES ($1, $2, $3, 'TOTP', 'PENDING', $4, 1, clock_timestamp(), clock_timestamp())
-         RETURNING updated_at`,
-        [enrollmentId, userType, userId, ciphertext]
-      );
-      updatedAt = inserted.rows[0].updated_at;
     }
+    const enrollmentId = randomUUID();
+    const inserted = await client.query<{ updated_at: Date }>(
+      `INSERT INTO mfa_enrollments
+        (id, user_type, ${column}, method, status, secret_ciphertext, secret_key_version,
+         created_at, updated_at)
+       VALUES ($1, $2, $3, 'TOTP', 'PENDING', $4, 1, clock_timestamp(), clock_timestamp())
+       RETURNING updated_at`,
+      [enrollmentId, userType, userId, ciphertext]
+    );
+    const updatedAt = inserted.rows[0].updated_at;
     const expiresAt = new Date(
       new Date(updatedAt).getTime() + PENDING_ENROLLMENT_MINUTES * 60_000
     );

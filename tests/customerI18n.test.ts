@@ -33,6 +33,13 @@ import { AuthApiError } from '../src/auth/api';
 import { ORDER_STATUS_META } from '../src/utils/orderStatus';
 import { checkPrivacyViolations } from '../src/utils/rules';
 import { SHIPPING_METHODS } from '../src/real/shippingDraft';
+import {
+  TRANSACTION_MESSAGES,
+  customerTx,
+  customerTxEnum,
+  listCustomerTransactionKeys,
+  type CustomerTxEnumKind,
+} from '../src/real/views/v1Finance/customerTransactionMessages';
 
 const ROOT = process.cwd();
 const readSource = (relative: string) => fs.readFileSync(path.join(ROOT, relative), 'utf8');
@@ -628,3 +635,123 @@ describe('customer cart issue localization', () => {
     expect(customerIssueText('zh-CN', '')).toBe('');
   });
 });
+
+describe('P23/P27/P28 customer transaction copy (merged into shared dictionary)', () => {
+  const PANEL_FILES = [
+    'src/real/views/v1Finance/CustomerOrderFinancePanel.tsx',
+    'src/real/views/v1Fulfillment/CustomerOrderFulfillmentPanel.tsx',
+    'src/real/views/v1Fulfillment/DocumentsOrderPanel.tsx',
+    'src/real/views/v1Fulfillment/AfterSalesOrderPanel.tsx',
+    'src/real/views/v1Fulfillment/OrderActivityPanel.tsx',
+  ];
+
+  const ENUM_CASES: Array<[CustomerTxEnumKind, string[]]> = [
+    ['paymentStatus', ['UNPAID', 'PARTIALLY_PAID', 'PAID', 'SETTLED', 'OVERPAID', 'REFUNDED', 'PROCESSING']],
+    ['paymentRecord', ['ACTIVE', 'REVERSED']],
+    ['refundKind', ['GOODS', 'OVERPAYMENT']],
+    ['logistics', ['PENDING', 'IN_TRANSIT', 'DELIVERED', 'EXCEPTION']],
+    ['transport', ['Express', 'Air', 'Sea', 'Customer Pickup', 'Other']],
+    ['timelineNode', ['SUBMITTED', 'CONFIRMED', 'PAID', 'PAYMENT_RECEIVED', 'PREPARING', 'READY', 'SHIPPED', 'DISPATCHED', 'DELIVERED', 'COMPLETED', 'CANCELLED']],
+    ['afterSales', ['OPEN', 'IN_REVIEW', 'LIABILITY_CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'REJECTED', 'CANCELLED']],
+    ['issueType', ['EXCHANGE', 'RETURN', 'SHORT_SHIPMENT_RESHIP', 'WRONG_ITEM', 'DAMAGED', 'OTHER']],
+    ['docType', ['PI', 'CI', 'PL']],
+  ];
+
+  it('merged every transaction key into customerMessages (no local dictionary remains)', () => {
+    const keys = listCustomerTransactionKeys();
+    expect(keys.length).toBe(113);
+    expect(new Set(keys).size).toBe(113);
+    expect(Object.keys(TRANSACTION_MESSAGES).sort()).toEqual([...keys].sort());
+    for (const key of keys) {
+      expect(hasCustomerMessage(key), `transaction key missing from customerMessages: ${key}`).toBe(true);
+      for (const locale of NON_EN_LOCALES) {
+        expect(customerTx(locale, key), `${key} [${locale}]`).not.toBe('');
+        const entry = TRANSACTION_MESSAGES[key]?.[locale];
+        expect(entry, `compat view ${key} [${locale}]`).toBeTruthy();
+        expect(entry!.trim()).not.toBe('');
+      }
+      // Placeholder keys fill controlled params and never leak braces.
+      const filled = customerTx('fr', key, { version: 2, doc: 'CI' });
+      expect(filled, `${key} params`).not.toMatch(/\{[a-zA-Z]+\}/);
+      expect(filled).not.toBe('');
+    }
+  });
+
+  it('localizes representative payment, delivery, document and after-sales copy', () => {
+    expect(customerTx('zh-CN', 'Payment & refunds')).toBe('付款与退款');
+    expect(customerTx('es', 'Amount due')).toBe('Importe a pagar');
+    expect(customerTx('fr', 'No payment records yet.')).toContain('Aucun paiement');
+    expect(customerTx('zh-CN', 'Progress: shipped')).toContain('已发货');
+    expect(customerTx('es', 'After-sales status: processing')).toContain('en proceso');
+    expect(customerTx('fr', 'Issue: exchange')).toContain('échange');
+    expect(customerTx('zh-CN', 'Commercial invoice')).toBe('商业发票');
+    expect(customerTx('zh-CN', 'Version {version}', { version: 3 })).toBe('版本 3');
+    expect(customerTx('fr', 'Download {doc}', { doc: 'CI' })).toBe('Télécharger CI');
+    // Existing shared keys keep their canonical shared translation (e.g. Submitting…).
+    expect(customerTx('zh-CN', 'Submitting…')).toBe(customerText('zh-CN', 'Submitting…'));
+    expect(customerTx('zh-CN', 'Cancel')).toBe('取消');
+  });
+
+  it('localizes every payment/fulfilment/after-sales enum and never shows the raw code', () => {
+    for (const [kind, values] of ENUM_CASES) {
+      for (const value of values) {
+        for (const locale of CUSTOMER_LOCALES) {
+          const label = customerTxEnum(locale, kind, value, 'Payment status: updated');
+          expect(label, `${kind}.${value} [${locale}]`).not.toBe('');
+          expect(label, `${kind}.${value} [${locale}] raw code`).not.toBe(value);
+          expect(label, `${kind}.${value} [${locale}] raw enum`).not.toMatch(/^[A-Z_]+$/);
+        }
+        for (const locale of NON_EN_LOCALES) {
+          expect(customerTxEnum(locale, kind, value, 'Payment status: updated'), `${kind}.${value} [${locale}] untranslated`).not.toBe(
+            customerTxEnum('en', kind, value, 'Payment status: updated')
+          );
+        }
+      }
+    }
+  });
+
+  it('uses the translated context fallback for unknown enum values (never the raw code or fallback key)', () => {
+    expect(customerTxEnum('zh-CN', 'paymentStatus', 'WEIRD', 'Payment status: updated')).toBe('付款状态：已更新');
+    expect(customerTxEnum('fr', 'timelineNode', 'WEIRD', 'Progress: updated')).toBe('Progression : mise à jour');
+    expect(customerTxEnum('es', 'issueType', 'WEIRD', 'Issue: other')).toBe('Incidencia: otra');
+    expect(customerTxEnum('zh-CN', 'afterSales', 'WEIRD', 'After-sales status: updated')).toBe('售后状态：已更新');
+    expect(customerTxEnum('en', 'paymentStatus', 'WEIRD', 'Payment status: updated')).toBe('Payment status: updated');
+    expect(customerTxEnum('zh-CN', 'paymentStatus', 'WEIRD', 'Not a real key')).toBe('状态更新中');
+    expect(customerTxEnum('zh-CN', 'paymentStatus', null, 'Payment status: updated')).toBe('付款状态：已更新');
+  });
+
+  it('every literal tx()/customerTx()/fallback key in the customer panels exists in the shared dictionary', () => {
+    const missing: string[] = [];
+    const kinds = new Set<string>();
+    for (const file of PANEL_FILES) {
+      const source = readSource(file);
+      expect(source, `${file} uses a template literal for tx()`).not.toMatch(/\btx\(\s*`/);
+      const lines = source.split('\n');
+      lines.forEach((line, index) => {
+        const patterns = [
+          /\btx\(\s*'((?:[^'\\]|\\.)*)'/g,
+          /\btx\(\s*"((?:[^"\\]|\\.)*)"/g,
+          /customerTx\(locale,\s*'((?:[^'\\]|\\.)*)'/g,
+          /customerTxEnum\(locale,\s*'([a-zA-Z]+)'/g,
+          /customerTxEnum\(locale,\s*'[a-zA-Z]+',[^,]+,\s*'((?:[^'\\]|\\.)*)'/g,
+        ];
+        for (const pattern of patterns) {
+          let match: RegExpExecArray | null;
+          pattern.lastIndex = 0;
+          while ((match = pattern.exec(line))) {
+            const key = match[1].replace(/\\'/g, "'");
+            if (pattern.source.includes("'([a-zA-Z]+)'")) {
+              kinds.add(key);
+              continue;
+            }
+            if (!hasCustomerMessage(key)) missing.push(`${file}:${index + 1} ${JSON.stringify(key)}`);
+          }
+        }
+      });
+    }
+    expect(missing).toEqual([]);
+    const knownKinds = new Set(ENUM_CASES.map(([kind]) => kind));
+    for (const kind of kinds) expect(knownKinds.has(kind as CustomerTxEnumKind), `unknown customerTxEnum kind: ${kind}`).toBe(true);
+  });
+});
+

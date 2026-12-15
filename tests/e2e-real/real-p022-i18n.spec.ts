@@ -57,7 +57,10 @@ test('login page keeps the device language and translates sign-in errors', async
 
   await picker.selectOption('fr');
   await expect(page.locator('h1').first()).toHaveText('Se connecter');
-  await page.locator('input[autocomplete="username"]').fill('nobody@example.test');
+  // Use a customer-style username (no @): P09 shows a bilingual error for
+  // internal-like e-mail hints on the shared login page, while customer
+  // usernames get the selected customer locale.
+  await page.locator('input[autocomplete="username"]').fill('AK000000Z');
   await page.locator('input[autocomplete="current-password"]').fill('DefinitelyWrongPass123!');
   await page.getByRole('button', { name: 'Se connecter' }).click();
   await expect(page.getByRole('alert')).toHaveText('Identifiant ou mot de passe incorrect.');

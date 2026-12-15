@@ -70,7 +70,10 @@ GRANT INSERT ON mfa_enrollments, mfa_recovery_codes, step_up_challenges,
   order_pricing_snapshots, order_pricing_snapshot_lines,
   domain_outbox, notifications, notification_reads, v1_action_idempotency TO ${role};
 GRANT INSERT, DELETE ON promotion_skus TO ${role};
-GRANT UPDATE (status, secret_ciphertext, secret_key_version, last_used_step, verified_at,
+-- H-1 hardening: secret_ciphertext / secret_key_version are INSERT-only for the
+-- runtime role. Re-enrollment revokes the pending row and inserts a new one;
+-- ACTIVE TOTP secrets cannot be rewritten by the API role.
+GRANT UPDATE (status, last_used_step, verified_at,
   revoked_at, revoked_by_user_id, revoke_reason, updated_at) ON mfa_enrollments TO ${role};
 GRANT UPDATE (used_at, used_ip_hash, revoked_at) ON mfa_recovery_codes TO ${role};
 GRANT UPDATE (status, consumed_at, consumed_action) ON step_up_challenges TO ${role};

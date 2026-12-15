@@ -105,7 +105,8 @@ test('admin creates catalogue and stock, customer browses authorised products', 
   await card.locator('button').first().click();
 
   await card.locator('input[type="file"]').setInputFiles(IMAGE_FIXTURE);
-  await expect(card.getByText('PRIMARY')).toBeVisible({ timeout: 20_000 });
+  // PublishChecklist now also contains "primary image" copy; match the badge exactly.
+  await expect(card.getByText('PRIMARY', { exact: true })).toBeVisible({ timeout: 20_000 });
   await card.getByTestId('image-upload').setInputFiles(IMAGE_FIXTURE);
   await expect(card.locator('button[title="Set primary"]')).toHaveCount(2, { timeout: 20_000 });
 

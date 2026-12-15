@@ -89,6 +89,10 @@ export const STEP_UP_ACTIONS = {
   EMPLOYEE_MANAGE: 'EMPLOYEE_MANAGE',
   /** P09/P10: administrative MFA reset / forced rebind / forced session revoke. */
   SECURITY_RESET: 'SECURITY_RESET',
+  /** P29: approve an inventory correction request (manager/admin). */
+  INVENTORY_CORRECTION_APPROVE: 'INVENTORY_CORRECTION_APPROVE',
+  /** P29: execute an approved inventory correction (independent inventory operator). */
+  INVENTORY_CORRECTION_EXECUTE: 'INVENTORY_CORRECTION_EXECUTE',
   /** P10: approve a customer account-opening request. */
   CUSTOMER_APPROVE: 'CUSTOMER_APPROVE',
   /** P11: approve or execute a logical delete / archive; admin direct delete. */
