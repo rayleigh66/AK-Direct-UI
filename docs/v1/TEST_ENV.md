@@ -98,3 +98,14 @@ scripts/v1/qa-testdb.sh stop     # 停止测试 PG，保留卷
 - 私有文件：`.env.v1-qa-akdv1-p022-qa`、`.env.v1-qa-akdv1-p022-qa.accounts`、`.env.v1-qa-akdv1-p022-qa-testpg`（均 0600）。
 - 当前工作树 HEAD `6ee3c81`，含其他成员未提交的 P03/P09 改动与迁移 010–014；Real 栈尚未应用 010–014，P09 需重建。
 - 最近一次全量 Real Playwright 与 P02.2 结果见 `TEST_REPORT.md` 的 P02.2 章节。
+
+## 7. 2026-12-15 集成回归（39d6785）补充
+
+- **构建快照**：为不混入未提交 WIP，QA 用 clean git worktree（`.qa-32bea53-run`，detached `39d6785`）构建；镜像 `akdv1-p022-qa-{web,api,migrate}:39d6785`，源码 HEAD `39d6785 (clean)`。原 P02.2 的 `akdv1-p022-qa` 容器已用 `docker compose down`（不带 `-v`）重建，**卷保留**并原地升级：`migrate` 输出 5 applied / 9 skipped，`schema_migrations` 与 14 个 SQL 校验一致。
+- **本机 HTTP 与 P37 Cookie 守卫**：`39d6785` 的 `apps/api/src/config/env.ts:95-96` 在 `NODE_ENV=production` 时拒绝 `COOKIE_SECURE=false`，而本机 QA/UAT 是 `127.0.0.1` HTTP。QA 在 `scripts/v1/qa.compose.yml` 仅对 api 覆盖 `NODE_ENV: development`（仍强制 `SECURITY_ENCRYPTION_KEY`、真实 TOTP、Real 构建）；基础 compose 与 `deploy/docker-compose.production.yml` 保持 `NODE_ENV=production`+`COOKIE_SECURE=true`（生产 preflight/CI 守卫不变）。**新 UAT 栈**（`scripts/v1/uat.py` 的 production + `COOKIE_SECURE=false`，`uat.compose.yml` 不在 QA 写域）会遇到同一启动失败，需 Lead 在 UAT compose/脚本明确本地 HTTP 模式或改用 HTTPS；8088 旧栈/旧 env 未动。
+- **P09 真实 2FA E2E**：`qa-e2e.sh` 种子用真实 `/api/auth/mfa/enroll/start` → TOTP → `enroll/verify` 注册 admin/sales/business_admin，写入 0600 `QA_MFA_STATE_FILE`（由 `TMPDIR` 下的 `akdv1-qa-akdv1-p022-qa-mfa-state.json` 承载，路径随环境写入 0600 accounts 文件）；另建未绑定的 `REAL_E2E_FRESH_ADMIN_*`（must-change）供 `real-p09-mfa.spec.ts` 走首次绑定/恢复码/重放/恢复码复用拒绝。`internalAuth.ts` 统一处理 `mfa-enroll`/`mfa-challenge`/`recovery-codes` 与首登提醒；`mfaState.ts` 按服务端严格单调防重放 + ±1 窗口自动选择下一步/等待下一 30s 窗口。种子还输出 `REAL_E2E_ADMIN_COOKIE/CSRF` 供 P02.2 夹具复用真实 admin 会话，减少 TOTP 消耗。
+- **登录错误口径**：`RealAuthGate` 对含 `@` 的内部式用户名显示英/中双语错误；客户式用户名（如 `AK000000Z`）按所选客户语言显示。`real-p022-i18n.spec.ts` 已用客户式用户名断言法语错误。
+- **发布夹具**：P04/P06 要求主图 + 每个 active SKU 绑图。E2E 适配：`real-catalog` 两个 SKU 分别绑图（SKU1→image2、SKU2→image1），相册选色改为切图断言（不再期待 `No colour-specific image`）；`real-orders` 单 SKU 绑图；`real-customers`/`real-order-confirmation` 直接 API 夹具在 SKU 创建时传 `imageId`。PRIMARY 文本断言改为 `{ exact: true }`，避免匹配新增 `PublishChecklist` 的 `primary image` 文案。
+- **P02.2 收口**：`real-p022-gaps.spec.ts` 中 5 个已修缺陷已移除 `test.fail` 并作为普通回归（标题、西语标签、购物车可用量、日历 Cancel、登录前设备语言）；新增 1 个 `test.fail` 复现剩余缺口：`CartView.tsx:570` 确认弹窗仍为 `reference total`/`1 lignes`（期望 `Total indicatif`）。客户侧枚举断言改用 `[data-plan-status]`/`[data-reservation-status]` 等锚点；内部 `PENDING` 原始状态断言保留。
+- **测试库**：`scripts/v1/qa-testdb.sh run`（55491，`aoking_direct_test`/`aoking_test`，独立卷）在 `39d6785` 上 **16 文件 / 194 测试全通过**（含 p09Security、p10Rbac、p11Orders、finance、catalogV1、pricingV1、notifications 等）；测试 PG 卷保留，未删库删卷。
+- **未运行/门禁**：`test_uat.py --docker`（不触碰 8088；需新 UAT 项目 + 上述 Cookie 模式裁决）；移动端 2FA 独立绑定流程（每个种子仅 1 个 fresh 内部账户，`real-p09-mfa` 仅 desktop 1440，移动端登录/挑战/绑定布局沿用同 testid 契约）；真实设备/读屏器、真实企业微信/邮件/WS、异地备份、目标服务器压测、生产部署与 Owner 验收。

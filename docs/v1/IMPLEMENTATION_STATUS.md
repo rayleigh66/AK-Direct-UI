@@ -38,10 +38,10 @@
 | P10 | ✅ 代码+`p10Rbac` 3/3；🟡 代理/部分 UI | 员工账户（经理仅销售）、RBAC 角色/权限（最后管理员保护、撤销会话、历史）、客户申请/审批/拒绝重提/一次性密码、归属转交+旧通知失效、停用/恢复、买方授权；团队/客户申请 UI | 员工页部分边界/客户档案创建沿旧 Customers 页；权限矩阵只读；无独立“代操作 UI” |
 | P11 | 🟡 部分 | 多买方独立授权（007 复用+测试）；订单逻辑删除/归档请求/审批/admin 直接+step-up+原因+审计；默认列表过滤+历史读取；删除归档 UI；`p11Orders` 2/2 | **admin 代操作代理端点（`/api/admin/orders/:id/{plans,confirm,...}`）未实现**（安全复核 H-2 已登记为范围缺口）；`orders.operate_on_behalf` 仅权限/审计契约预留 |
 | P12 | ✅ 后端+定价 UI | `/api/admin/pricing/skus/:id/{base-price,floor-price}`、step-up、历史、管理员通知（mandatory outbox）、`pricingV1` 3/3；`PricingWorkbenchView` BasePrices 页（权限/step-up/历史/错误映射）、`v1Pricing` 13 测试 | P15 将底价接单/确认未完成；真实浏览器 UI 待 QA；底价/基础价按值幂等未建 |
-| P13 | ✅ 配置/迁移/自动重算+UI；🟡 进度/降级测试 | `/tiers` CRUD、折扣/门槛校验、停用替代迁移+历史、策略版本；`PricingWorkbenchView` Tiers 页；财务 `recalculateCompanyTier` 在核销/线下采购/退款时基于滚动采购额自动晋升/保级，无采购 18+12 月降级逻辑已实现，`finance` AT34 覆盖晋升/保级/退款保级 | 客户等级进度 API/UI 未做；无采购降级专门集成测试待补；手续费是否计等级为 LEGACY-VERIFY（当前不计） |
+| P13 | ✅ 配置/迁移/自动重算+UI；🟡 进度/降级测试 | `/tiers` CRUD、折扣/门槛校验、停用替代迁移+历史、策略版本；`PricingWorkbenchView` Tiers 页；财务 `recalculateCompanyTier` 在核销/线下采购/退款时基于滚动采购额自动晋升/保级，无采购 18+12 月降级逻辑已实现，`finance` AT34 覆盖晋升/保级/退款保级 | 客户等级进度 API/UI 未做；无采购降级专门集成测试待补；定价 UI 文案仍需更新为“已接财务台账”；手续费是否计等级为 LEGACY-VERIFY（当前不计） |
 | P14 | ✅ 后端+定价 UI | 固定价/比例促销、SKU 范围/窗口、重叠拒绝、叠加开关、底价例外（admin+step-up+范围/期限）、quote 预览；`pricingV1` 3/3；Promotions/FloorExceptions UI；`v1Pricing` 13 测试 | P15 订单确认二次校验未接；促销仅 SKU 范围；策略历史无 diff |
-| P15 | 🟡 引擎/配置/quote/UI 完成；**订单链路未接** | 整数分引擎（81 单测）、政策/底价/例外/叠加/舍入、`GET /pricing/quote`、`order_pricing_snapshots`/`BELOW_FLOOR` 表与权限；定价 UI 只读 Quote/PolicyHistory | **订单提交/购物车/方案/确认的引擎快照、BELOW_FLOOR 审批流、`floor_price_reapproval_required` 复验未接线**；客户目录/购物车/订单仍按 4B-05 base_reference，UI 明确标注 |
-| P16 | ✅ 核心+13 集成测试+UI；🟡 部分 | outbox/worker、站内分类消息/未读数/已读/偏好/深链接再鉴权、客户通知、销售/管理待办工作台、legacy drain；铃铛/消息中心/工作台/客户通知 UI（四语言）；`notifications` 13/13 | 内部通知动态 `?locale` 需前端传语言（已接）；跟进到期提醒生产者未接；告警生产者部分未接；客户安全文案字典未并入主词典 |
+| P15 | 🟡 引擎/配置/quote/UI 完成；**订单链路未接** | 整数分引擎（81 单测）、政策/底价/例外/叠加/舍入、`GET /pricing/quote`、`order_pricing_snapshots`/`BELOW_FLOOR` 表与权限；定价工作台只读 Quote/PolicyHistory，明确标注订单仍按 4B-05 | **订单提交/购物车/方案/确认的引擎快照、BELOW_FLOOR 审批流、`floor_price_reapproval_required` 复验未接线**；客户目录/购物车/订单仍按 4B-05 base_reference |
+| P16 | ✅ 核心+13 集成测试+UI；🟡 部分 | outbox/worker、站内分类消息/未读数/已读/偏好/深链接再鉴权、客户通知、销售/管理待办工作台、legacy drain；铃铛/消息中心/工作台/客户通知 UI（四语言）；`notifications` 13/13；P23/P27/P28 客户文案已并入 453 键主词典 | 内部通知动态 `?locale` 需前端传语言（已接）；跟进到期提醒、售后通知、告警生产者未接；客户安全文案字典未并入主词典 |
 | P17 | 🟡 部分 | catalogV1/pricingV1/旧并发与幂等测试；step-up 绑定修复；冻结阻断 | 专门 P17 并发矩阵（底价/促销/例外/盘亏/导入竞态）未系统补齐 |
 | P18 | ✅ 代码+finance 测试 | 财务权限、银行账户掩码、收款/多笔到账/唯一流水/幂等、凭证私有存储/鉴权下载、范围/越权 404、客户脱敏 DTO | 无真实银行环境/UAT |
 | P19 | ✅ 代码+finance 测试 | 手续费申请/审批、整单核销（goods+fee）、采购/业绩台账、等级重算、履约锁、订单维度、必达 outbox、同事务回滚（故障注入） | 等级自动晋降级规则在 core 中仅重算当前等级，P13 自动决策未接；真实费率/等级数据待 Owner |
@@ -50,11 +50,11 @@
 | P22 | ✅ 代码+finance 测试 | 线下采购申请/审批、双台账、去重、自审拒绝、等级重算；跨月退款归属原业务员/当期；防重复扣减 | 客户活跃阈值/无采购等级口径为 LEGACY-VERIFY |
 | P23 | ✅ 代码+finance 测试+UI | 财务工作台 8 子页、逐单对账/台账、CSV/XLSX 导出（列白名单/公式注入防护/幂等/过期/归属重验）、客户公开付款面板；financeWorkbench/customerTransactionPanels 测试 | 真实浏览器下载/上传/step-up 全链路待 QA；仅 `finance.receipt.write` 无 read 的银行账户列表限制（提示） |
 | P24 | ✅ 后端+UI+集成测试 | `/api/admin/fulfillment`、`/api/sales/orders/:id/*`、`/api/customer/...`：待出库队列、分仓实际出库（013 原子函数、幂等、财务/风险/冻结/预留校验）、出库台账；`p24P29Fulfillment` 测试通过（dispatch/packing/docs/logistics/delivery） | 与真实银行/目标容量/真机验收待 Owner；冻结 vs 出库并发专项由 P24 测试与安全复核部分覆盖 |
-| P25 | ✅ 后端+UI+测试 | 013 装箱表/约束；PackingEditor（整箱/尾箱/混装/毛净重/CBM/合计校验）；Packing API/保存/锁定；`p24P29Fulfillment` 覆盖 | 真实称重/装箱验收待 UAT |
-| P26 | ✅ 后端+UI+测试；🟡 正式模板/PDF | 模板/版本/必需单据规则、PI/CI/PL 生成/出具/发布/新版本/下载、客户公开单据、私有附件；`p24P29Fulfillment` 覆盖必需单据/生成/发布/下载 | 正式 PI/CI/PL 版式/出口资料/签章与 PDF 模板需 Owner 提供并验收（当前为系统生成单据快照/HTML 可打印形态）；真实模板 gate |
-| P27 | ✅ 后端+UI+测试；🟡 提醒生产者 | 物流编辑/历史、签收证据/客户确认完成、客户时间轴/物流公开面板；`p24P29Fulfillment` 覆盖 | 出货逾期提醒/通知生产者未接；真实物流单号/签收资料/客户确认账户口径待 Owner |
-| P28 | ✅ 后端+UI+测试 | 售后登记/责任认定/状态推进/事件/按 SKU/类型/业务员统计；客户公开售后；`p24P29Fulfillment` 覆盖 | 真实售后流程/退换补发库存与财务联动验收待 UAT；自动退款/更正一键联动未做（由财务/更正面板分别发起） |
-| P29 | ✅ 后端+UI+测试；🟡 并发专项 | 013 库存更正表+ledger+`aoking_apply_inventory_correction`；更正请求/审批/执行（step-up `INVENTORY_CORRECTION_APPROVE/EXECUTE`）、售后库存联动、盘差 RESOLVED；`p24P29Fulfillment` 覆盖售后→更正→统计 | 冻结 vs 出库并发/已出库后退款冲销进异常专项仍需加强；真实 UAT 待验 |
+| P25 | ✅（简化）后端+UI+测试 | 013 装箱表/约束；PackingEditor（整箱/尾箱/混装/毛净重/CBM/合计校验）；整单草稿替换、PACKED 尺寸/重量校验、锁定/事件/审计；`p24P29Fulfillment` 覆盖 | 013 无 measuredWeight/description 列（DTO 可选、未返回）；真实称重/装箱验收待 UAT |
+| P26 | ✅ HTML 快照+UI+测试；🟡 PDF/正式模板 | 模板创建/版本/发布/旧版 RETIRED、15 格必需单据规则、business_defaults、PI/CI/PL 生成/出具/发布/新版本/下载（HTML 快照+DB 快照）、客户仅已发布单据、必需单据/CI 金额校验；`p24P29Fulfillment` 覆盖 | 非 PDF 二进制；模板 `bodyTemplate` 原样嵌入不做变量插值；发布通知/邮件未接；正式版式/出口资料/签章需 Owner 提供并验收 |
+| P27 | ✅ 后端+UI+测试；🟡 提醒生产者 | 物流 PATCH/历史（before/after/版本）、承诺出货日期、证据上传、内部签收（需证据）/客户确认收货、完成写 delivered/completed/history/event/审计/`ORDER_SIGNED` outbox、客户时间轴/物流公开面板；`p24P29Fulfillment` 覆盖 | 出货逾期扫描/提醒生产者未接；真实物流单号/签收资料/客户确认账户口径待 Owner |
+| P28 | ✅ 后端+UI+测试；🟡 通知 | 售后登记（internal/customer，sku/orderItem 解析）、责任确认（manager/admin）、状态推进/终态、事件、按 SKU/类型/业务员/责任统计（completed 仅计一次）、客户公开视图；`p24P29Fulfillment` 覆盖 | 售后通知/提醒未接（P16 registry 无 after-sales 事件）；客户附件未做；真实售后流程/退换补发库存与财务联动验收待 UAT |
+| P29 | ✅ 后端+UI+测试；🟡 异常发现/并发 | 013 库存更正表+ledger+`aoking_apply_inventory_correction`；5 种 lineKind、证据校验、请求/审批/执行（step-up `INVENTORY_CORRECTION_APPROVE/EXECUTE`、自批限制、幂等、outbox）、售后行/事件/状态联动、REVERSE_DISPATCH/差异尽力关闭释放、统计；`p24P29Fulfillment` 覆盖售后→更正→统计 | 出库错误自动发现/冻结、损失登记、冻结 vs 出库并发专项、已出库后退款/冲销进异常联验仍需加强；真实 UAT 待验 |
 | P30 | 🟡 部分 | 真实 SQL：overview/performance（订单计数/确认额/台账净额/排名）；集成测试；经营决策/阈值/审计基础 | `/orders,/customers,/skus,/inventory,/after-sales` 专题聚合与下钻、经营导出、经营 Dashboard UI 未做 |
 | P31 | 🟡 部分 | sales_targets CRUD/达成率、净业绩/团队排名（不泄露他人明细）、followups/notes+版本/转交可见性；集成测试 | 客户活跃阈值/等级联动、跟进到期提醒 worker、P31 UI（目标/排名/跟进备注）未做 |
 | P32 | ⬜ | 需求/架构契约已记录 | 快速订货/历史复购/SKU 批量数量后端+UI 未实现 |

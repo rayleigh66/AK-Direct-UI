@@ -9,6 +9,7 @@ import { withTransaction } from '../db/transaction.js';
 import { HttpError } from '../http/errors.js';
 import { attachmentDisposition, readVoucherFile, storeVoucher, verifyVoucherInput } from '../finance/vouchers.js';
 import {
+  UUID_RE,
   auditFulfillment,
   canReadAllOrders,
   claimIdempotency,
@@ -141,7 +142,13 @@ export interface DispatchQueueRow {
 export async function getDispatchQueue(
   pool: DbPool,
   auth: AuthContext,
-  options: { search?: string; overdue?: boolean } = {}
+  options: {
+    search?: string;
+    overdue?: boolean;
+    fulfillmentState?: string;
+    financialState?: string;
+    warehouseId?: string;
+  } = {}
 ): Promise<DispatchQueueRow[]> {
   if (auth.user.type !== 'internal') throw new HttpError(403, 'forbidden', 'An internal session is required.');
   const params: unknown[] = [];
@@ -157,6 +164,22 @@ export async function getDispatchQueue(
   }
   if (options.overdue) {
     conditions.push(`(COALESCE(o.promised_ship_date, o.expected_ship_date) < current_date)`);
+  }
+  if (options.fulfillmentState) {
+    params.push(options.fulfillmentState.trim());
+    conditions.push(`o.fulfillment_state = $${params.length}`);
+  }
+  if (options.financialState) {
+    params.push(options.financialState.trim());
+    conditions.push(`o.financial_state = $${params.length}`);
+  }
+  if (options.warehouseId && UUID_RE.test(options.warehouseId.trim())) {
+    params.push(options.warehouseId.trim());
+    conditions.push(`EXISTS (
+      SELECT 1 FROM order_reservation_lines rl2
+        JOIN order_reservations r2 ON r2.id = rl2.reservation_id
+       WHERE rl2.order_id = o.id AND rl2.warehouse_id = $${params.length}
+    )`);
   }
   const rows = await pool.query<OrderScopeRow>(
     `SELECT o.id, o.order_no, o.company_id, c.customer_code AS company_code,
@@ -1119,6 +1142,65 @@ export async function listOrderDocuments(pool: DbPool, orderId: string): Promise
     [orderId]
   );
   return result.rows.map(documentDto);
+}
+
+/**
+ * Global document index for the admin document queue (GET
+ * /api/admin/fulfillment/documents). Scoped like every other internal read:
+ * read-all roles see all, salespeople only their currently assigned customers.
+ */
+export async function listDocumentsIndex(
+  pool: DbPool,
+  auth: AuthContext,
+  filters: { search?: string; docType?: string; status?: string; orderId?: string } = {}
+): Promise<{ documents: Array<DocumentDto & { orderNo: string; companyName: string; mimeType: string | null; byteSize: number | null }> }> {
+  if (auth.user.type !== 'internal') throw new HttpError(403, 'forbidden', 'An internal session is required.');
+  const params: unknown[] = [];
+  const conditions: string[] = [];
+  if (!canReadAllOrders(auth)) {
+    params.push(auth.user.id);
+    conditions.push(`c.assigned_sales_user_id = $${params.length}`);
+  }
+  if (filters.orderId) {
+    params.push(requireUuid(filters.orderId, 'orderId'));
+    conditions.push(`d.order_id = $${params.length}`);
+  }
+  if (filters.docType) {
+    params.push(oneOf(filters.docType, DOC_TYPES, 'docType'));
+    conditions.push(`d.doc_type = $${params.length}`);
+  }
+  if (filters.status) {
+    params.push(oneOf(filters.status, ['DRAFT', 'ISSUED', 'SUPERSEDED', 'CANCELLED'] as const, 'status'));
+    conditions.push(`d.status = $${params.length}`);
+  }
+  if (filters.search && filters.search.trim()) {
+    params.push(`%${filters.search.trim().replace(/[%_]/g, '')}%`);
+    const p = `$${params.length}`;
+    conditions.push(`(d.document_no ILIKE ${p} OR o.order_no ILIKE ${p} OR c.short_name ILIKE ${p} OR c.customer_code ILIKE ${p})`);
+  }
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  const rows = await pool.query<DocumentRow & { order_no: string; company_name: string; storage_mime_type: string | null; storage_byte_size: number | null }>(
+    `SELECT d.id, d.order_id, d.doc_type, d.version, d.status, d.document_no, d.snapshot,
+            d.snapshot_digest, d.issued_by_label, d.issued_at, d.published_to_customer,
+            d.published_at, d.supersedes_document_id, d.created_at, d.template_version_id,
+            d.storage_mime_type, d.storage_byte_size, o.order_no, c.short_name AS company_name
+       FROM order_documents d
+       JOIN orders o ON o.id = d.order_id
+       JOIN customer_companies c ON c.id = d.company_id
+       ${where}
+      ORDER BY d.created_at DESC, d.id DESC
+      LIMIT 200`,
+    params
+  );
+  return {
+    documents: rows.rows.map(row => ({
+      ...documentDto(row),
+      orderNo: row.order_no,
+      companyName: row.company_name,
+      mimeType: row.storage_mime_type,
+      byteSize: row.storage_byte_size,
+    })),
+  };
 }
 
 export async function listDocumentTemplates(pool: DbPool) {

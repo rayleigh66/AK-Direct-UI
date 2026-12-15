@@ -56,6 +56,7 @@ import {
   listCustomerAfterSales,
   listCustomerDocuments,
   listDocumentTemplates,
+  listDocumentsIndex,
   listOrderDocuments,
   patchDocument,
   patchLogistics,
@@ -216,6 +217,9 @@ export function createAdminFulfillmentRouter(
       const rows = await getDispatchQueue(pool, req.auth!, {
         search: queryString(req.query.search),
         overdue: queryString(req.query.overdue) === 'true' || queryString(req.query.overdue) === '1',
+        fulfillmentState: queryString(req.query.fulfillmentState),
+        financialState: queryString(req.query.financialState),
+        warehouseId: queryString(req.query.warehouseId),
       });
       res.status(200).json({ orders: rows, queue: rows, items: rows });
     })
@@ -227,6 +231,9 @@ export function createAdminFulfillmentRouter(
       const rows = await getDispatchQueue(pool, req.auth!, {
         search: queryString(req.query.search),
         overdue: queryString(req.query.overdue) === 'true' || queryString(req.query.overdue) === '1',
+        fulfillmentState: queryString(req.query.fulfillmentState),
+        financialState: queryString(req.query.financialState),
+        warehouseId: queryString(req.query.warehouseId),
       });
       res.status(200).json({ orders: rows, queue: rows, items: rows });
     })
@@ -302,6 +309,19 @@ export function createAdminFulfillmentRouter(
   );
 
   // --- Documents (P26) ------------------------------------------------------
+  // Global document index/queue (client primary + fallback alias).
+  const documentIndex = asyncHandler(async (req, res) => {
+    res.status(200).json(
+      await listDocumentsIndex(pool, req.auth!, {
+        search: queryString(req.query.search),
+        docType: queryString(req.query.docType),
+        status: queryString(req.query.status),
+        orderId: queryString(req.query.orderId),
+      })
+    );
+  });
+  router.get('/documents', readPerm, documentIndex);
+  router.get('/document-queue', readPerm, documentIndex);
   router.post(
     '/orders/:orderId/documents',
     docWrite,
