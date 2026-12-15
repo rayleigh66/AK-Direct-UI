@@ -34,7 +34,10 @@ jobs:
       - name: Unit tests
         run: npm test
 
-      - name: Production build
+      - name: Production build (Real-only deployment guard)
+        env:
+          VITE_REAL_AUTH: 'true'
+          VITE_DEPLOYMENT_ENV: 'production'
         run: npm run build
 
       - name: Verify hashed production assets
@@ -100,6 +103,41 @@ jobs:
           cp .env.example .env
           docker compose config --quiet
           rm .env
+
+      - name: Production configuration preflight (synthetic non-secret values)
+        run: |
+          KEY="$(python3 -c 'import base64,secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())')"
+          ENV_FILE="$(mktemp)"
+          cat > "$ENV_FILE" <<EOF
+          DOMAIN=ci-preflight.aoking.com
+          NODE_ENV=production
+          COOKIE_SECURE=true
+          VITE_REAL_AUTH=true
+          VITE_DEPLOYMENT_ENV=production
+          POSTGRES_DB=aoking_direct
+          POSTGRES_USER=aoking_owner_ci
+          POSTGRES_PASSWORD=CiOwnerStrongPass_7f3a9c2e41
+          RUNTIME_DB_USER=aoking_runtime_ci
+          RUNTIME_DB_PASSWORD=CiRuntimeStrongPass_2b8d6e1a93
+          MIGRATION_DATABASE_URL=postgres://aoking_owner_ci:CiOwnerStrongPass_7f3a9c2e41@db:5432/aoking_direct
+          DATABASE_URL=postgres://aoking_runtime_ci:CiRuntimeStrongPass_2b8d6e1a93@db:5432/aoking_direct
+          INTERNAL_SESSION_IDLE_HOURS=0.5
+          INTERNAL_SESSION_ABSOLUTE_HOURS=12
+          CUSTOMER_SESSION_IDLE_HOURS=24
+          CUSTOMER_SESSION_ABSOLUTE_DAYS=30
+          SECURITY_ENCRYPTION_KEY=${KEY}
+          BACKUP_HOST_DIR=/var/lib/aoking-backups
+          EOF
+          node scripts/v1/prod-preflight.mjs "$ENV_FILE"
+          rm -f "$ENV_FILE"
+          DOMAIN=ci-preflight.aoking.com \
+            POSTGRES_DB=aoking_direct POSTGRES_USER=aoking_owner_ci \
+            POSTGRES_PASSWORD=CiOwnerStrongPass_7f3a9c2e41 \
+            RUNTIME_DB_USER=aoking_runtime_ci RUNTIME_DB_PASSWORD=CiRuntimeStrongPass_2b8d6e1a93 \
+            MIGRATION_DATABASE_URL='postgres://aoking_owner_ci:CiOwnerStrongPass_7f3a9c2e41@db:5432/aoking_direct' \
+            DATABASE_URL='postgres://aoking_runtime_ci:CiRuntimeStrongPass_2b8d6e1a93@db:5432/aoking_direct' \
+            SECURITY_ENCRYPTION_KEY="${KEY}" \
+            docker compose -f docker-compose.yml -f deploy/docker-compose.production.yml config --quiet
 
   docker-smoke:
     runs-on: ubuntu-latest
