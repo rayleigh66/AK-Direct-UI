@@ -9,6 +9,235 @@ const RESERVE_INVENTORY_FUNCTION =
   'aoking_reserve_inventory(uuid, uuid, uuid, uuid, integer, bigint, bigint, integer, uuid)';
 const RELEASE_INVENTORY_FUNCTION =
   'aoking_release_inventory(uuid, uuid, uuid, uuid, uuid, integer, bigint, integer, uuid)';
+const V1_RUNTIME_GRANTS_SQL = (role: string) => `
+-- RBAC 授予/撤销（现有仅 SELECT）
+GRANT INSERT, DELETE ON internal_user_roles, internal_user_permissions TO ${role};
+-- legacy outbox worker 回写发送时间（现有 UPDATE(status, cancelled_at)）
+GRANT UPDATE (sent_at) ON order_notifications TO ${role};
+-- 012 履约锁（现有列级 UPDATE 不含新列）
+GRANT UPDATE (fulfillment_locked_at, fulfillment_lock_settlement_id) ON order_reservations TO ${role};
+-- 其余既有表新列已由 4B 的表级/列级授权覆盖：
+--   orders / customer_companies / customer_users / internal_users / auth_sessions /
+--   product_skus / product_images / products / inventory_movements / audit_logs(INSERT)
+--   / order_items / order_plans / order_plan_lines / order_price_approvals /
+--   order_final_lines / order_confirmations / order_status_history / order_notifications(INSERT)
+--   / inventory_import_* / order_release_requests(INSERT 列含 payment_verification) 等。
+
+-- 010_v1_catalog.sql
+GRANT SELECT ON product_translations, sku_translations, series_translations,
+  feature_tag_translations, catalog_category_translations,
+  product_packaging_defaults, sku_packaging_overrides,
+  media_upload_batches, media_upload_items, product_image_history,
+  product_import_batches, product_import_rows, product_import_commit_results,
+  catalog_change_events, inventory_discrepancies, inventory_sku_freezes TO ${role};
+GRANT INSERT, UPDATE, DELETE ON product_translations, sku_translations,
+  series_translations, feature_tag_translations, catalog_category_translations TO ${role};
+GRANT INSERT ON product_packaging_defaults, sku_packaging_overrides,
+  media_upload_batches, media_upload_items, product_image_history,
+  product_import_batches, product_import_rows, product_import_commit_results,
+  catalog_change_events, inventory_discrepancies, inventory_sku_freezes TO ${role};
+GRANT UPDATE (packaging_type, units_per_carton, carton_length_cm, carton_width_cm,
+  carton_height_cm, carton_gross_weight_kg, carton_net_weight_kg, hs_code,
+  customs_name_en, customs_name_zh, customs_material, customs_origin_country,
+  customs_unit, customs_usage, declaration_elements, updated_by_user_id, updated_at)
+  ON product_packaging_defaults, sku_packaging_overrides TO ${role};
+GRANT UPDATE (status, item_count, note, updated_at) ON media_upload_batches TO ${role};
+GRANT UPDATE (width_px, height_px, match_kind, suggested_product_id, suggested_sku_id,
+  matched_product_id, matched_sku_id, image_category, status, bound_image_id,
+  bound_sku_id, error_code, confirmed_by_user_id, confirmed_at, updated_at)
+  ON media_upload_items TO ${role};
+GRANT UPDATE (status, committed_at, committed_by_user_id, committed_by_label,
+  failure_code, failure_message) ON product_import_batches TO ${role};
+GRANT UPDATE (status, resolution_correction_id, resolved_by_user_id, resolved_by_label,
+  resolved_at, resolution_note, updated_at) ON inventory_discrepancies TO ${role};
+GRANT UPDATE (status, released_by_user_id, released_by_label, released_at, release_reason)
+  ON inventory_sku_freezes TO ${role};
+
+-- 011_v1_commercial.sql
+GRANT SELECT ON mfa_enrollments, mfa_recovery_codes, step_up_challenges,
+  access_change_history, customer_account_requests, sales_assignment_history,
+  order_delete_requests, customer_tiers, tier_migration_batches, customer_tier_history,
+  sku_price_history, sku_floor_price_history, floor_price_exceptions,
+  pricing_policy_versions, promotions, promotion_skus,
+  order_pricing_snapshots, order_pricing_snapshot_lines,
+  notification_categories, domain_outbox, notifications, notification_reads,
+  v1_action_idempotency TO ${role};
+GRANT INSERT ON mfa_enrollments, mfa_recovery_codes, step_up_challenges,
+  access_change_history, customer_account_requests, sales_assignment_history,
+  order_delete_requests, customer_tiers, tier_migration_batches, customer_tier_history,
+  sku_price_history, sku_floor_price_history, floor_price_exceptions,
+  pricing_policy_versions, promotions, promotion_skus,
+  order_pricing_snapshots, order_pricing_snapshot_lines,
+  domain_outbox, notifications, notification_reads, v1_action_idempotency TO ${role};
+GRANT INSERT, DELETE ON promotion_skus TO ${role};
+GRANT UPDATE (status, secret_ciphertext, secret_key_version, last_used_step, verified_at,
+  revoked_at, revoked_by_user_id, revoke_reason, updated_at) ON mfa_enrollments TO ${role};
+GRANT UPDATE (used_at, used_ip_hash, revoked_at) ON mfa_recovery_codes TO ${role};
+GRANT UPDATE (status, consumed_at, consumed_action) ON step_up_challenges TO ${role};
+GRANT UPDATE (status, decided_by_user_id, decided_by_label, decided_at, decision_note,
+  resulting_customer_user_id, credential_issued_at, credential_delivery_note, updated_at)
+  ON customer_account_requests TO ${role};
+GRANT UPDATE (status, decided_by_user_id, decided_by_label, decided_at, decision_note,
+  executed_by_user_id, executed_by_label, executed_at, step_up_challenge_id,
+  privileged_direct, updated_at) ON order_delete_requests TO ${role};
+GRANT UPDATE (name, name_en, discount_bp, min_purchase_cents, active, sort_order,
+  replaced_by_tier_id, disabled_at, disabled_by_user_id, updated_at) ON customer_tiers TO ${role};
+GRANT UPDATE (status, revoked_by_user_id, revoked_by_label, revoked_at, revoke_reason)
+  ON floor_price_exceptions TO ${role};
+GRANT UPDATE (name, note, discount_type, fixed_unit_price_cents, discount_bp,
+  starts_at, ends_at, timezone, tier_stackable, status, disabled_at,
+  disabled_by_user_id, updated_at) ON promotions TO ${role};
+GRANT UPDATE (status, attempts, next_attempt_at, last_attempt_at, locked_at, locked_by,
+  lease_expires_at, last_error_code, last_error_summary, delivered_at, completed_at,
+  cancelled_at, replay_count, updated_at) ON domain_outbox TO ${role};
+GRANT UPDATE (read_at) ON notification_reads TO ${role};
+
+-- 012_v1_finance.sql
+GRANT SELECT ON finance_bank_accounts, receipts, order_settlements, receipt_allocations,
+  settlement_allocations, fee_approvals, settlement_fee_applications, finance_reversals,
+  refund_requests, refund_executions, finance_reviews, finance_anomalies,
+  order_risk_freezes, offline_purchase_requests, purchase_ledger,
+  sales_performance_ledger, order_finance_events TO ${role};
+GRANT INSERT ON finance_bank_accounts, receipts, order_settlements, receipt_allocations,
+  settlement_allocations, fee_approvals, settlement_fee_applications, finance_reversals,
+  refund_requests, refund_executions, finance_reviews, finance_anomalies,
+  order_risk_freezes, offline_purchase_requests, purchase_ledger,
+  sales_performance_ledger, order_finance_events TO ${role};
+GRANT UPDATE (display_name, bank_name, account_last4, currency, active,
+  updated_by_user_id, updated_at) ON finance_bank_accounts TO ${role};
+GRANT UPDATE (status, reversed_at) ON receipts TO ${role};
+GRANT UPDATE (status, reversed_at, reversal_id) ON order_settlements TO ${role};
+GRANT UPDATE (applied_settlement_id, reversed_at, reversal_id) ON receipt_allocations TO ${role};
+GRANT UPDATE (status, decided_by_user_id, decided_by_label, decided_at, decision_note,
+  applied_settlement_id, applied_at, updated_at) ON fee_approvals TO ${role};
+GRANT UPDATE (status, decided_by_user_id, decided_by_label, decided_at, decision_note,
+  approval_step_up_challenge_id, executed_by_user_id, executed_by_label, executed_at,
+  execution_note, updated_at) ON finance_reversals TO ${role};
+GRANT UPDATE (status, decided_by_user_id, decided_by_label, decided_at, decision_note,
+  approval_step_up_challenge_id, executed_at, updated_at) ON refund_requests TO ${role};
+GRANT UPDATE (status, findings, closed_at, closed_by_user_id, close_note, updated_at)
+  ON finance_reviews TO ${role};
+GRANT UPDATE (status, resolved_by_user_id, resolved_by_label, resolved_at,
+  resolution_note, updated_at) ON finance_anomalies TO ${role};
+GRANT UPDATE (status, released_by_user_id, released_by_label, released_at, release_note)
+  ON order_risk_freezes TO ${role};
+GRANT UPDATE (status, decided_by_user_id, decided_by_label, decided_at, decision_note,
+  updated_at) ON offline_purchase_requests TO ${role};
+
+-- 013_v1_fulfillment.sql
+GRANT SELECT ON shipment_dispatches, shipment_dispatch_lines, shipment_dispatch_ledger,
+  after_sales_cases, after_sales_case_lines, after_sales_case_events,
+  inventory_correction_requests, inventory_correction_lines, inventory_correction_ledger,
+  packing_cartons, packing_carton_items, document_templates, document_template_versions,
+  document_required_rules, order_documents, business_defaults,
+  order_logistics, order_logistics_history, delivery_evidence,
+  order_fulfillment_events TO ${role};
+GRANT INSERT ON shipment_dispatches, shipment_dispatch_lines,
+  after_sales_cases, after_sales_case_events,
+  packing_cartons, packing_carton_items, document_templates, document_template_versions,
+  document_required_rules, order_documents, business_defaults,
+  order_logistics, order_logistics_history, delivery_evidence,
+  order_fulfillment_events TO ${role};
+GRANT INSERT (id, case_id, order_id, order_item_id, sku_id, product_code, sku_code,
+  issue_type, issue_quantity, unit_price_cents, description, created_at, updated_at)
+  ON after_sales_case_lines TO ${role};
+GRANT INSERT (id, request_type, order_id, company_id, discrepancy_id, after_sales_case_id,
+  reason, evidence_storage_key, evidence_sha256, requested_by_user_id,
+  requested_by_label, requested_at, created_at, updated_at)
+  ON inventory_correction_requests TO ${role};
+GRANT INSERT (id, request_id, line_number, sku_id, warehouse_id, line_kind, quantity,
+  delta_on_hand, delta_reserved, reference_dispatch_line_id,
+  reference_reservation_line_id, reference_after_sales_case_line_id,
+  reference_discrepancy_id, note, created_at) ON inventory_correction_lines TO ${role};
+GRANT UPDATE (status, note) ON shipment_dispatches TO ${role};
+GRANT UPDATE (status, liability_status, liability_owner_type, liability_owner_note,
+  liability_confirmed_by_user_id, liability_confirmed_by_label, liability_confirmed_at,
+  liability_note, closed_at, updated_at) ON after_sales_cases TO ${role};
+GRANT UPDATE (completed_quantity, description, updated_at) ON after_sales_case_lines TO ${role};
+GRANT UPDATE (status, decided_by_user_id, decided_by_label, decided_at, decision_note,
+  updated_at) ON inventory_correction_requests TO ${role};
+GRANT UPDATE (carton_no, carton_type, sort_order, length_cm, width_cm, height_cm,
+  gross_weight_kg, net_weight_kg, measured_weight_kg, shipping_marks, status,
+  updated_by_user_id, updated_at) ON packing_cartons TO ${role};
+GRANT UPDATE (quantity) ON packing_carton_items TO ${role};
+GRANT DELETE ON packing_carton_items TO ${role};
+GRANT UPDATE (name, description, active, updated_by_user_id, updated_at)
+  ON document_templates TO ${role};
+GRANT UPDATE (body_template, checksum, change_note, status, published_by_user_id,
+  published_by_label, published_at, updated_at) ON document_template_versions TO ${role};
+GRANT UPDATE (required, active, updated_by_user_id, updated_at)
+  ON document_required_rules TO ${role};
+GRANT UPDATE (status, document_no, snapshot, snapshot_digest, storage_key,
+  storage_mime_type, storage_byte_size, checksum, issued_by_user_id, issued_by_label,
+  issued_at, published_to_customer, published_at, published_by_user_id,
+  supersedes_document_id, updated_at) ON order_documents TO ${role};
+GRANT UPDATE (value, description, updated_by_user_id, updated_at) ON business_defaults TO ${role};
+GRANT UPDATE (transport_mode, carrier, forwarder, tracking_no, tracking_url, eta_date,
+  status, version, updated_by_user_id, updated_by_label, updated_at)
+  ON order_logistics TO ${role};
+
+-- 014_v1_intelligence_ops.sql
+GRANT SELECT ON sales_targets, customer_followups, customer_notes, customer_note_versions,
+  threshold_settings, system_settings, notification_channels, wecom_user_mappings,
+  notification_templates, notification_preferences, notification_deliveries,
+  channel_health, alert_incidents, audit_retention_policies, audit_archive_runs,
+  audit_archive_items, backup_runs, restore_drills, maintenance_windows,
+  report_exports TO ${role};
+GRANT INSERT ON sales_targets, customer_followups, customer_notes, customer_note_versions,
+  threshold_settings, system_settings, notification_channels, wecom_user_mappings,
+  notification_templates, notification_preferences, notification_deliveries,
+  channel_health, alert_incidents, audit_archive_runs, audit_archive_items,
+  backup_runs, restore_drills, maintenance_windows, report_exports TO ${role};
+GRANT UPDATE (period_end, target_amount_cents, note, set_by_user_id, set_by_label, updated_at)
+  ON sales_targets TO ${role};
+GRANT UPDATE (followup_type, content, next_contact_at, status, completed_at,
+  updated_by_user_id, updated_at) ON customer_followups TO ${role};
+GRANT UPDATE (content, version, updated_by_user_id, updated_by_label, updated_at)
+  ON customer_notes TO ${role};
+GRANT UPDATE (value, description, updated_by_user_id, updated_at)
+  ON threshold_settings, system_settings TO ${role};
+GRANT UPDATE (name, status, config, credentials_ciphertext, credentials_key_version,
+  allowed_hosts, event_types, last_tested_at, updated_by_user_id, updated_at)
+  ON notification_channels TO ${role};
+GRANT UPDATE (wecom_userid, active, mapped_by_user_id, updated_at)
+  ON wecom_user_mappings TO ${role};
+GRANT UPDATE (subject_template, body_template, active, updated_by_user_id, updated_at)
+  ON notification_templates TO ${role};
+GRANT UPDATE (in_app_enabled, email_enabled, webhook_enabled, updated_at)
+  ON notification_preferences TO ${role};
+GRANT UPDATE (status, attempts, next_attempt_at, last_attempt_at, locked_at, locked_by,
+  lease_expires_at, delivered_at, provider_message_id, response_code,
+  last_error_code, last_error_summary, replay_count, updated_at)
+  ON notification_deliveries TO ${role};
+GRANT UPDATE (last_success_at, last_failure_at, last_error_code, consecutive_failures,
+  last_checked_at, updated_at) ON channel_health TO ${role};
+GRANT UPDATE (status, first_notified_at, acknowledged_by_user_id, acknowledged_at,
+  resolved_by_user_id, resolved_at, resolution_note, updated_at)
+  ON alert_incidents TO ${role};
+GRANT UPDATE (status, row_count, archive_storage_key, archive_sha256, encryption_key_ref,
+  manifest, started_at, completed_at, error_code) ON audit_archive_runs TO ${role};
+GRANT UPDATE (status, started_at, completed_at, source_snapshot_at, size_bytes,
+  checksum_sha256, storage_location_ref, encryption_key_ref, manifest, rpo_minutes,
+  error_code, notes, updated_at) ON backup_runs TO ${role};
+GRANT UPDATE (status, started_at, completed_at, duration_seconds, verified_checks,
+  rpo_minutes, rto_minutes, performed_by_user_id, notes, updated_at)
+  ON restore_drills TO ${role};
+GRANT UPDATE (status, approved_by_user_id, approved_by_label, approved_at,
+  step_up_challenge_id, started_at, ended_at, backup_run_id, restore_drill_id,
+  notes, updated_at) ON maintenance_windows TO ${role};
+GRANT UPDATE (status, file_storage_key, file_mime_type, file_sha256, file_byte_size,
+  row_count, expires_at, completed_at, error_code, updated_at)
+  ON report_exports TO ${role};
+
+-- 013 原子函数（与 007 一样在 provision 中 REVOKE PUBLIC 后仅授予 runtime）
+REVOKE EXECUTE ON FUNCTION aoking_dispatch_inventory(uuid, uuid, bigint, integer, uuid) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION aoking_apply_inventory_correction(uuid, uuid) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION aoking_release_inventory(uuid, uuid, uuid, uuid, uuid, integer, bigint, integer, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION aoking_reserve_inventory(uuid, uuid, uuid, uuid, integer, bigint, bigint, integer, uuid) TO ${role};
+GRANT EXECUTE ON FUNCTION aoking_release_inventory(uuid, uuid, uuid, uuid, uuid, integer, bigint, integer, uuid) TO ${role};
+GRANT EXECUTE ON FUNCTION aoking_dispatch_inventory(uuid, uuid, bigint, integer, uuid) TO ${role};
+GRANT EXECUTE ON FUNCTION aoking_apply_inventory_correction(uuid, uuid) TO ${role};
+`;
 
 export interface ProvisionRuntimeRoleInput {
   adminDatabaseUrl: string;
@@ -224,29 +453,14 @@ export async function provisionRuntimeRole(
         decision_note, executed_at)
         ON order_release_requests TO ${role}`
     );
-    // Reservation lifecycle is the only writer of aggregate reserved stock,
-    // and it goes through the two narrow SECURITY DEFINER functions below.
-    // Direct `UPDATE inventory_balances SET reserved = ...` remains denied:
-    // the original column grant intentionally excludes `reserved`.
-    //
-    // PostgreSQL grants EXECUTE on new functions to PUBLIC by default. A
-    // `pg_restore --no-privileges` restore recreates these functions with that
-    // default ACL even though migration 007 already ran, and this provisioner
-    // is the step CI reruns after a restore. Revoke the ambient grant before
-    // granting the runtime role so only that role (and the owning migrator)
-    // can execute the bridge.
-    await client.query(
-      `REVOKE EXECUTE ON FUNCTION ${RESERVE_INVENTORY_FUNCTION} FROM PUBLIC`
-    );
-    await client.query(
-      `REVOKE EXECUTE ON FUNCTION ${RELEASE_INVENTORY_FUNCTION} FROM PUBLIC`
-    );
-    await client.query(
-      `GRANT EXECUTE ON FUNCTION ${RESERVE_INVENTORY_FUNCTION} TO ${role}`
-    );
-    await client.query(
-      `GRANT EXECUTE ON FUNCTION ${RELEASE_INVENTORY_FUNCTION} TO ${role}`
-    );
+    // Reservation, dispatch and inventory-correction lifecycle is the only
+    // writer of aggregate reserved stock and inventory facts; those functions
+    // are revoked from PUBLIC and granted only to the runtime role inside
+    // V1_RUNTIME_GRANTS_SQL below. Direct `UPDATE inventory_balances SET
+    // reserved = ...` remains denied by the original column-level grants.
+    // V1 (010–014) least-privilege grants: exact column-level SQL from
+    // docs/v1/V1_ARCHITECTURE.md §13.1–13.2, verified in an isolated PG 16.4 run.
+    await client.query(V1_RUNTIME_GRANTS_SQL(role));
     await client.query('COMMIT');
 
     return { runtimeUser: input.runtimeUser, databaseName };
