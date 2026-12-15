@@ -1,0 +1,27 @@
+:80 {
+	@external not host 127.0.0.1 localhost
+	respond @external 403
+	encode zstd gzip
+
+	handle /api/* {
+		# Browser cookies are shared across ports. Discard non-UAT app cookies
+		# before forwarding, and namespace every new application cookie.
+		request_header Cookie "(^|;[[:space:]]*)aoking_[^;=]+=[^;]*" "$1"
+		reverse_proxy api:4000 {
+			header_up Cookie "(^|;[[:space:]]*)uat_(aoking_)" "$1$2"
+			header_down Set-Cookie "^aoking_" "uat_aoking_"
+		}
+	}
+
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Frame-Options DENY
+	}
+}

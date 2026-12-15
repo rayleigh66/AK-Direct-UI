@@ -1,0 +1,34 @@
+# Supplement the existing stack. Only scripts/v1/uat.py supplies these values.
+x-uat-labels: &uat-labels
+  com.aoking.direct.uat: ${UAT_INSTANCE:?Use scripts/v1/uat.py}
+
+services:
+  db:
+    labels: *uat-labels
+    networks: [private]
+  migrate:
+    labels: *uat-labels
+    networks: [private]
+  api:
+    labels: *uat-labels
+    networks: [private]
+  web:
+    labels: *uat-labels
+    networks: [private, loopback]
+    volumes:
+      - ./scripts/v1/UAT.Caddyfile:/etc/caddy/Caddyfile:ro
+  backup:
+    profiles: ["disabled"]
+
+networks:
+  private:
+    internal: true
+    labels: *uat-labels
+  loopback:
+    labels: *uat-labels
+
+volumes:
+  postgres_data:
+    labels: *uat-labels
+  media_data:
+    labels: *uat-labels
