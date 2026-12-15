@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Check, Minus, Plus, Search, ShoppingBag } from 'lucide-react';
-import { listCustomerBrands, listCustomerProducts, listCustomerSeries, listCustomerTags } from '../api';
+import { getCataloguePreview, listCustomerBrands, listCustomerProducts, listCustomerSeries, listCustomerTags } from '../api';
 import { useRealCart, usdFromCents } from '../cart';
 import type {
   CustomerProductDto,
@@ -20,7 +20,9 @@ import './customer-catalog.css';
 
 const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 
-export const CustomerCatalogView: React.FC = () => {
+export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ previewCompanyId }) => {
+  const preview = Boolean(previewCompanyId);
+  const loadGeneration = useRef(0);
   const [products, setProducts] = useState<CustomerProductDto[]>([]);
   const [brands, setBrands] = useState<CustomerBrandDto[]>([]);
   const [series, setSeries] = useState<SeriesDto[]>([]);
@@ -45,29 +47,35 @@ export const CustomerCatalogView: React.FC = () => {
   const load = () => {
     setLoading(true);
     setError('');
-    Promise.all([
-      listCustomerProducts(),
-      listCustomerBrands(),
-      listCustomerSeries(),
-      listCustomerTags(),
-    ])
-      .then(([items, brandItems, seriesItems, tagItems]) => {
-        setProducts(items);
-        setBrands(brandItems);
-        setSeries(seriesItems);
-        setTags(tagItems);
-      })
-      .catch((err: Error) => setError(err.message))
-      .finally(() => setLoading(false));
+    const generation = ++loadGeneration.current;
+    const request = previewCompanyId
+      ? getCataloguePreview(previewCompanyId)
+      : Promise.all([
+          listCustomerProducts(), listCustomerBrands(), listCustomerSeries(), listCustomerTags(),
+        ]).then(([products, brands, series, tags]) => ({ products, brands, series, tags }));
+    request.then(data => {
+      if (generation !== loadGeneration.current) return;
+      setProducts(data.products);
+      setBrands(data.brands);
+      setSeries(data.series);
+      setTags(data.tags);
+    }).catch((err: Error) => {
+      if (generation === loadGeneration.current) setError(err.message);
+    }).finally(() => {
+      if (generation === loadGeneration.current) setLoading(false);
+    });
   };
 
-  useEffect(load, []);
+  useEffect(() => {
+    load();
+    return () => { loadGeneration.current += 1; };
+  }, [previewCompanyId]);
 
   useEffect(() => {
     if (!selected || !drawerOpen) return;
     const next: Record<string, string> = {};
     for (const sku of selected.skus) {
-      const existing = cart?.items.find(item => item.skuId === sku.id);
+      const existing = preview ? undefined : cart?.items.find(item => item.skuId === sku.id);
       next[sku.id] = String(existing?.quantity ?? 10);
     }
     setSkuQuantities(next);
@@ -79,6 +87,8 @@ export const CustomerCatalogView: React.FC = () => {
   }, [selected, drawerOpen]);
 
   const addSku = async (sku: CustomerSkuDto) => {
+    // Defence in depth: preview must never enter any cart mutation path.
+    if (preview) return;
     const quantity = Number(skuQuantities[sku.id]);
     if (!Number.isInteger(quantity) || quantity < 10) {
       setAddError('Minimum 10 whole PCS per SKU.');
@@ -354,6 +364,7 @@ export const CustomerCatalogView: React.FC = () => {
       >
         {selected && (
           <div className="space-y-4">
+            {preview && <p role="status" data-testid="catalog-preview-readonly" className="rounded-xl border border-orange-200 bg-orange-50 p-3 text-xs text-orange-900">Read-only preview. You can explore quantities, but nothing can be added to a real cart.</p>}
             <div className="space-y-2">
               <div className="text-xs font-bold text-slate-700">Colours</div>
               {addError && (
@@ -365,7 +376,7 @@ export const CustomerCatalogView: React.FC = () => {
                 </div>
               )}
               {selected.skus.filter(sku => sku.sellableStatus === 'active').map(sku => {
-                const inCart = cart?.items.find(item => item.skuId === sku.id);
+                const inCart = preview ? undefined : cart?.items.find(item => item.skuId === sku.id);
                 const disabled = sku.sellableStatus !== 'active' || sku.available < 10;
                 return (
                   <div
@@ -431,12 +442,12 @@ export const CustomerCatalogView: React.FC = () => {
                       </div>
                       <button
                         type="button"
-                        disabled={disabled || addingSku === sku.id}
+                        disabled={preview || disabled || addingSku === sku.id}
                         onClick={() => void addSku(sku)}
                         data-testid="catalog-add-submit"
                         className="min-h-[38px] rounded-xl bg-[#ff681e] px-3 text-xs font-bold text-white disabled:opacity-40"
                       >
-                        {addingSku === sku.id
+                        {preview ? 'Preview only' : addingSku === sku.id
                           ? 'Saving…'
                           : inCart
                             ? 'Update cart'

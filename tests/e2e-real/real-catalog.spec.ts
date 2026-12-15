@@ -196,6 +196,29 @@ test('admin creates catalogue and stock, customer browses authorised products', 
     timeout: 20_000,
   });
 
+  // P02: exercise the same catalogue and drawer as the customer, while the
+  // administrator's original session remains active and writes are disabled.
+  await openInternalTab(page, 'preview');
+  const companyOption = page.getByTestId('preview-company').locator('option').filter({ hasText: `C${customerUsername.slice(2, 8)}` });
+  await expect(companyOption).toHaveCount(1);
+  await page.getByTestId('preview-company').selectOption((await companyOption.getAttribute('value'))!);
+  const previewCard = page.getByTestId('catalog-product-card').filter({ hasText: productTitle });
+  await expect(previewCard).toBeVisible();
+  await previewCard.click();
+  await expect(page.getByTestId('catalog-gallery')).toBeVisible();
+  await page.getByTestId('catalog-gallery-order').click();
+  await expect(page.getByTestId('catalog-preview-readonly')).toBeVisible();
+  const previewButtons = page.getByTestId('catalog-add-submit');
+  await expect(previewButtons).toHaveCount(2);
+  await expect(previewButtons.first()).toBeDisabled();
+  await expect(previewButtons.last()).toBeDisabled();
+  await page.getByTestId('catalog-detail-close').click();
+  await page.getByTestId('catalog-gallery-back').click();
+  await expect(previewCard).toBeVisible();
+  await expect(page.getByTestId('internal-shell')).toBeVisible();
+  await expect(page.getByTestId('cart-badge')).toHaveCount(0);
+  await screenshot(page, `catalogue-preview-${testInfo.project.name}`);
+
   // Sign out and verify the customer experience.
   await page.getByRole('button', { name: /Sign out/ }).click();
   await expect(page.getByTestId('real-auth-login')).toBeVisible();

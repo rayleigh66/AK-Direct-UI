@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { AuthUserDto } from '../auth/api';
 import { CustomerCatalogView } from './views/CustomerCatalogView';
+import { CataloguePreviewView } from './views/CataloguePreviewView';
 import { AdminCatalogView } from './views/AdminCatalogView';
 import { AdminCustomersView } from './views/AdminCustomersView';
 import { InventoryView } from './views/InventoryView';
@@ -44,9 +45,11 @@ type TabKey =
   | 'setup'
   | 'tiers'
   | 'customers'
-  | 'approvals';
+  | 'approvals'
+  | 'preview';
 
 const TAB_LABELS: Record<TabKey, { en: string; zh: string; icon: React.ReactNode }> = {
+  preview: { en: 'Customer preview', zh: '客户视角', icon: <Package className="w-4 h-4" /> },
   catalog: { en: 'Catalogue', zh: '商品目录', icon: <Package className="w-4 h-4" /> },
   cart: { en: 'Cart', zh: '购物车', icon: <ShoppingCart className="w-4 h-4" /> },
   orders: { en: 'Orders', zh: '订单', icon: <ClipboardList className="w-4 h-4" /> },
@@ -92,7 +95,7 @@ const INTERNAL_GROUPS: Array<{
   label: { en: string; zh: string };
   keys: TabKey[];
 }> = [
-  { label: { en: 'Catalogue', zh: '商品目录' }, keys: ['products'] },
+  { label: { en: 'Catalogue', zh: '商品目录' }, keys: ['products', 'preview'] },
   { label: { en: 'Operations', zh: '运营' }, keys: ['inventory', 'import', 'setup'] },
   { label: { en: 'Customers', zh: '客户' }, keys: ['customers'] },
   { label: { en: 'Orders', zh: '订单' }, keys: ['orders', 'approvals'] },
@@ -301,6 +304,7 @@ const WorkspaceShell: React.FC<{
 }> = ({ user, onSignOut }) => {
   const isCustomer = user.type === 'customer';
   const can = (permission: string) => user.permissions.includes(permission);
+  const canPreview = !isCustomer && user.roles.some(role => role === 'admin' || role === 'business_admin') && can('orders.manage_confirmers');
   const canApprove =
     can('orders.approve_price') ||
     can('orders.approve_extension') ||
@@ -326,8 +330,9 @@ const WorkspaceShell: React.FC<{
       // permissions. A business administrator does not need sales.read_all.
       result.push('approvals');
     }
+    if (canPreview) result.push('preview');
     return result.length ? result : ['inventory'];
-  }, [isCustomer, user.permissions, canApprove]);
+  }, [isCustomer, user.permissions, canApprove, canPreview]);
 
   const [activeTab, setActiveTab] = useState<TabKey>(tabs[0]);
   const [catalogHomeRevision, setCatalogHomeRevision] = useState(0);
@@ -343,7 +348,8 @@ const WorkspaceShell: React.FC<{
 
   const renderTab = () => (
     <>
-      {activeTab === 'catalog' && <CustomerCatalogView key={catalogHomeRevision} />}
+      {activeTab === 'catalog' && isCustomer && <CustomerCatalogView key={catalogHomeRevision} />}
+      {activeTab === 'preview' && canPreview && <CataloguePreviewView />}
       {activeTab === 'cart' && isCustomer && (
         <CartView
           user={user}

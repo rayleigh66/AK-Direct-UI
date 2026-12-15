@@ -16,6 +16,8 @@ import {
   createTag,
   getAdminProduct,
   getCustomerProduct,
+  getCataloguePreview,
+  listCataloguePreviewCompanies,
   listAdminProducts,
   listBrands,
   listCustomerBrands,
@@ -53,6 +55,18 @@ export function createAdminCatalogRouter(
 
   const read = requirePermission('catalog.read');
   const write = requirePermission('catalog.manage');
+
+  // Read-only; no impersonation, customer session, cart or order access.
+  router.get('/preview/companies', requireUserType('internal'),
+    asyncHandler(async (req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ companies: await listCataloguePreviewCompanies(pool, req.auth!) });
+    }));
+  router.get('/preview/companies/:companyId', requireUserType('internal'),
+    asyncHandler(async (req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(await getCataloguePreview(pool, req.auth!, req.params.companyId));
+    }));
 
   router.get(
     '/brands',

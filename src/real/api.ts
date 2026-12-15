@@ -664,3 +664,26 @@ export async function listAdminWarehousesForAllocation(): Promise<WarehouseDto[]
 export async function listSalesWarehouses(): Promise<WarehouseDto[]> {
   return (await apiJson<{ warehouses: WarehouseDto[] }>('GET', '/api/sales/warehouses')).warehouses;
 }
+
+export interface CataloguePreviewCompany {
+  id: string;
+  code: string;
+  name: string;
+}
+
+export interface CataloguePreviewData {
+  products: CustomerProductDto[];
+  brands: CustomerBrandDto[];
+  series: SeriesDto[];
+  tags: TagDto[];
+}
+
+export async function listCataloguePreviewCompanies(): Promise<CataloguePreviewCompany[]> {
+  return (await apiJson<{ companies: CataloguePreviewCompany[] }>('GET',
+    '/api/admin/catalog/preview/companies')).companies;
+}
+
+export async function getCataloguePreview(companyId: string): Promise<CataloguePreviewData> {
+  return apiJson<CataloguePreviewData>('GET',
+    `/api/admin/catalog/preview/companies/${encodeURIComponent(companyId)}`);
+}

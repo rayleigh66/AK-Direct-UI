@@ -781,6 +781,64 @@ describeDb('catalog, media and inventory persistence', () => {
     expect((await customerA.agent.get(`/api/catalog/products/${product.id}`)).status).toBe(404);
   });
 
+  it('previews the selected active company without impersonating or mutating business data', async () => {
+    const admin = await loggedInAgent('catalog.admin@example.test');
+    const managerEmail = 'catalog.manager@example.test';
+    await createInternal('Catalogue Manager', managerEmail, ['business_admin']);
+    const manager = await loggedInAgent(managerEmail);
+    const sales = await loggedInAgent('sales.one@example.test');
+    const customer = await loggedInAgent('AK000201A');
+    const customerB = await loggedInAgent('AK000202A');
+    const base = '/api/admin/catalog/preview/companies';
+    const product = await createProduct(admin.agent, admin.csrfToken, { productCode: 'AKT-PREVIEW' });
+    const sku = await createSku(admin.agent, admin.csrfToken, product.id, { skuCode: 'AKT-PREVIEW-SKU' });
+    await uploadImage(admin.agent, admin.csrfToken, product.id);
+    expect((await post(admin.agent, `/api/admin/catalog/products/${product.id}/publish`, {}, admin.csrfToken)).status).toBe(200);
+    expect((await post(admin.agent, '/api/admin/inventory/register',
+      { skuId: sku.id, warehouseId, onHand: 20, unsellable: 0, reason: 'preview test' }, admin.csrfToken)).status).toBe(201);
+    const snapshot = async () => (await pool.query(`SELECT
+      (SELECT jsonb_agg(to_jsonb(t) ORDER BY company_id) FROM company_carts t) AS carts,
+      (SELECT jsonb_agg(to_jsonb(t) ORDER BY company_id, sku_id) FROM cart_items t) AS items,
+      (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM orders t) AS orders,
+      (SELECT jsonb_agg(to_jsonb(t) ORDER BY sku_id, warehouse_id) FROM inventory_balances t) AS inventory`)).rows[0];
+    const before = await snapshot();
+    expect((await request(app).get(base)).status).toBe(401);
+    for (const denied of [sales, customer]) {
+      expect((await denied.agent.get(base)).status).toBe(403);
+      expect((await denied.agent.get(`${base}/${companyAId}`)).status).toBe(403);
+    }
+    const actualA = await customer.agent.get('/api/catalog/products');
+    const actualB = await customerB.agent.get('/api/catalog/products');
+    for (const allowed of [admin, manager]) {
+      const companies = await allowed.agent.get(base);
+      expect(companies.status).toBe(200);
+      expect(companies.body.companies).toContainEqual({ id: companyAId, code: 'C000201', name: 'Granted Customer' });
+      expect(Object.keys(companies.body.companies[0]).sort()).toEqual(['code', 'id', 'name']);
+      const a = await allowed.agent.get(`${base}/${companyAId}`);
+      const b = await allowed.agent.get(`${base}/${companyBId}`);
+      expect(a.status).toBe(200);
+      expect(b.status).toBe(200);
+      expect(a.headers['cache-control']).toBe('no-store');
+      expect(a.body.products).toEqual(actualA.body.products);
+      expect(b.body.products).toEqual(actualB.body.products);
+      expect(a.body.products.some((row: { id: string }) => row.id === product.id)).toBe(true);
+      expect(b.body.products.some((row: { id: string }) => row.id === product.id)).toBe(false);
+      expect((await allowed.agent.get(`${base}/not-a-company`)).status).toBe(404);
+      expect((await allowed.agent.get(`${base}/${randomUUID()}`)).status).toBe(404);
+      expect((await allowed.agent.get('/api/cart')).status).toBe(403);
+      expect((await allowed.agent.get('/api/auth/session')).body.user.type).toBe('internal');
+    }
+    await pool.query("UPDATE customer_companies SET status = 'suspended' WHERE id = $1", [companyBId]);
+    try {
+      expect((await admin.agent.get(`${base}/${companyBId}`)).status).toBe(404);
+      expect((await admin.agent.get(base)).body.companies.some((row: { id: string }) => row.id === companyBId)).toBe(false);
+    } finally {
+      await pool.query("UPDATE customer_companies SET status = 'active' WHERE id = $1", [companyBId]);
+    }
+    expect(await snapshot()).toEqual(before);
+    await post(admin.agent, `/api/admin/catalog/products/${product.id}/unpublish`, {}, admin.csrfToken);
+  });
+
   it('blocks customers and sales from privileged writes', async () => {
     const admin = await loggedInAgent('catalog.admin@example.test');
     const product = await createProduct(admin.agent, admin.csrfToken, { productCode: 'AKT-RBAC' });

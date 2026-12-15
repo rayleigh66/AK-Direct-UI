@@ -1221,7 +1221,14 @@ export async function listCustomerProducts(
 ): Promise<CustomerProductDto[]> {
   const companyId = auth.user.companyId;
   if (!companyId) throw new HttpError(403, 'forbidden', 'A customer company is required.');
+  return listCompanyCatalogue(pool, companyId, query);
+}
 
+// Shared customer projection, NOT an authentication context. The preview
+// router authorizes the actor and the active company before calling this.
+async function listCompanyCatalogue(
+  pool: DbPool, companyId: string, query: CustomerCatalogQuery
+): Promise<CustomerProductDto[]> {
   const values: unknown[] = [companyId];
   const filters: string[] = [
     'p.published = true',
@@ -1327,6 +1334,10 @@ export async function listBrands(pool: DbPool) {
 export async function listCustomerBrands(pool: DbPool, auth: AuthContext) {
   const companyId = auth.user.companyId;
   if (!companyId) throw new HttpError(403, 'forbidden', 'A customer company is required.');
+  return listCompanyCatalogueBrands(pool, companyId);
+}
+
+async function listCompanyCatalogueBrands(pool: DbPool, companyId: string) {
   const rows = await queryRows<{ id: string; code: string; name: string; name_en: string | null }>(
     pool,
     `SELECT b.id, b.code, b.name, b.name_en
@@ -1335,6 +1346,42 @@ export async function listCustomerBrands(pool: DbPool, auth: AuthContext) {
     [companyId]
   );
   return rows.map(row => ({ id: row.id, code: row.code, name: row.name, nameEn: row.name_en ?? row.name }));
+}
+
+// --- Read-only internal catalogue preview -----------------------------------
+// P02 uses the existing cross-company confirmer-management grant plus the
+// explicit administrator role boundary. P10 will migrate to a dedicated grant.
+function requireCataloguePreview(auth: AuthContext) {
+  if (auth.user.type !== 'internal' ||
+      !auth.user.roles.some(role => role === 'admin' || role === 'business_admin') ||
+      !auth.user.permissions.includes('orders.manage_confirmers')) {
+    throw new HttpError(403, 'forbidden', 'Catalogue preview is not available for this account.');
+  }
+}
+
+export async function listCataloguePreviewCompanies(pool: DbPool, auth: AuthContext) {
+  requireCataloguePreview(auth);
+  const rows = await queryRows<{ id: string; customer_code: string; short_name: string }>(pool,
+    `SELECT id, customer_code, short_name FROM customer_companies
+     WHERE status = 'active' ORDER BY customer_code`);
+  return rows.map(row => ({ id: row.id, code: row.customer_code, name: row.short_name }));
+}
+
+export async function getCataloguePreview(pool: DbPool, auth: AuthContext, companyId: string) {
+  requireCataloguePreview(auth);
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(companyId)) {
+    throw new HttpError(404, 'company_not_found', 'Active customer company not found.');
+  }
+  const active = await queryRows(pool,
+    `SELECT id FROM customer_companies WHERE id = $1 AND status = 'active'`, [companyId]);
+  if (!active.length) throw new HttpError(404, 'company_not_found', 'Active customer company not found.');
+  const [products, brands, series, tags] = await Promise.all([
+    listCompanyCatalogue(pool, companyId, {}),
+    listCompanyCatalogueBrands(pool, companyId),
+    listCustomerSeries(pool),
+    listCustomerTags(pool),
+  ]);
+  return { products, brands, series, tags };
 }
 
 // --- Media access -----------------------------------------------------------
