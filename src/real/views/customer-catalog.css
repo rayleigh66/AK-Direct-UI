@@ -1,0 +1,22 @@
+/* Keep a dense, responsive customer catalogue with no horizontal overflow. */
+.ak-catalog-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (min-width: 640px) {
+  .ak-catalog-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+}
+@media (min-width: 1024px) {
+  .ak-catalog-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (min-width: 1440px) {
+  .ak-catalog-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+::view-transition-group(aoking-catalog-product-image) {
+  animation-duration: 320ms;
+  animation-timing-function: cubic-bezier(.2,.75,.25,1);
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(aoking-catalog-product-image) { animation-duration: 0s; }
+}

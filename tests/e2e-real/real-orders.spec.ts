@@ -137,6 +137,8 @@ test('customer A and B share a cart, submit a real order and the salesperson see
   const productCard = page.getByTestId('catalog-product-card').filter({ hasText: productTitle });
   await expect(productCard).toBeVisible({ timeout: 20_000 });
   await productCard.click();
+  await expect(page.getByTestId('catalog-gallery')).toBeVisible();
+  await page.getByTestId('catalog-gallery-order').click();
   await expect(page.getByTestId('catalog-detail')).toBeVisible();
   const skuRow = page.getByTestId('catalog-sku-row').filter({ hasText: skuCode });
   await skuRow.getByTestId('catalog-add-qty').fill('10');

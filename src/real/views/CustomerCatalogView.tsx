@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Check, Minus, Plus, Search, ShoppingBag } from 'lucide-react';
 import { listCustomerBrands, listCustomerProducts, listCustomerSeries, listCustomerTags } from '../api';
 import { useRealCart, usdFromCents } from '../cart';
@@ -14,6 +15,8 @@ import { QuantityField } from '../../components/ui/QuantityField';
 import { SideDrawer } from '../../components/ui/SideDrawer';
 import { HelpTooltip } from '../../components/ui/HelpTooltip';
 import { stepQuantity } from '../../utils/quantity';
+import { ProductGallery } from './ProductGallery';
+import './customer-catalog.css';
 
 const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 
@@ -30,6 +33,9 @@ export const CustomerCatalogView: React.FC = () => {
   const [tagId, setTagId] = useState('');
   const [selected, setSelected] = useState<CustomerProductDto | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const returnTo = useRef<{ id: string; scroll: number } | null>(null);
+  const transitioning = useRef(false);
   const { cart, setItem } = useRealCart();
   const [skuQuantities, setSkuQuantities] = useState<Record<string, string>>({});
   const [addError, setAddError] = useState('');
@@ -58,7 +64,7 @@ export const CustomerCatalogView: React.FC = () => {
   useEffect(load, []);
 
   useEffect(() => {
-    if (!selected) return;
+    if (!selected || !drawerOpen) return;
     const next: Record<string, string> = {};
     for (const sku of selected.skus) {
       const existing = cart?.items.find(item => item.skuId === sku.id);
@@ -67,10 +73,10 @@ export const CustomerCatalogView: React.FC = () => {
     setSkuQuantities(next);
     setAddError('');
     setAddedSku(null);
-    // Only re-initialise when a product is opened; cart changes must not clear
-    // the "Added" confirmation while the detail stays open.
+    // Re-initialise on each order drawer opening; cart changes must not clear
+    // the Added confirmation while the drawer stays open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected]);
+  }, [selected, drawerOpen]);
 
   const addSku = async (sku: CustomerSkuDto) => {
     const quantity = Number(skuQuantities[sku.id]);
@@ -95,14 +101,84 @@ export const CustomerCatalogView: React.FC = () => {
     }
   };
 
-  const openProduct = (product: CustomerProductDto) => {
-    setSelected(product);
-    setDrawerOpen(true);
+  const findCard = (id: string) => Array.from(
+    rootRef.current?.querySelectorAll<HTMLButtonElement>('[data-catalog-product-id]') ?? []
+  ).find(card => card.dataset.catalogProductId === id);
+
+  // Native shared-element transition is progressive enhancement. Without it
+  // (or with reduced motion), the same gallery and focus/scroll behaviour work.
+  const changeView = (
+    from: HTMLElement | null | undefined,
+    to: () => HTMLElement | null | undefined,
+    update: () => void,
+  ) => {
+    if (transitioning.current) return;
+    const doc = document as unknown as {
+      startViewTransition?: (callback: () => void) => {
+        ready: Promise<void>; finished: Promise<void>; updateCallbackDone: Promise<void>;
+      };
+    };
+    if (!from || !doc.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      update();
+      return;
+    }
+    const name = 'aoking-catalog-product-image';
+    const clear = () => {
+      from.style.removeProperty('view-transition-name');
+      to()?.style.removeProperty('view-transition-name');
+      transitioning.current = false;
+    };
+    from.style.setProperty('view-transition-name', name);
+    transitioning.current = true;
+    try {
+      const transition = doc.startViewTransition(() => {
+        if (!rootRef.current) return;
+        flushSync(update);
+        to()?.style.setProperty('view-transition-name', name);
+      });
+      // An unsupported/skipped animation must never prevent navigation.
+      void transition.ready.catch(() => {});
+      void transition.updateCallbackDone.catch(() => {});
+      void transition.finished.then(clear, clear);
+    } catch {
+      clear();
+      update();
+    }
   };
 
-  const closeProduct = () => {
-    setDrawerOpen(false);
+  useLayoutEffect(() => {
+    if (selected) {
+      window.scrollTo(0, 0);
+      rootRef.current?.querySelector<HTMLElement>('[data-testid="catalog-gallery-heading"]')?.focus({ preventScroll: true });
+    } else if (returnTo.current) {
+      const target = returnTo.current;
+      window.scrollTo(0, target.scroll);
+      findCard(target.id)?.focus({ preventScroll: true });
+      returnTo.current = null;
+    }
+  }, [selected]);
+
+  const openProduct = (product: CustomerProductDto, card: HTMLButtonElement) => {
+    if (transitioning.current) return;
+    returnTo.current = { id: product.id, scroll: window.scrollY };
+    changeView(
+      card.querySelector<HTMLElement>('[data-catalog-shared-image]'),
+      () => rootRef.current?.querySelector<HTMLElement>('[data-testid="catalog-gallery-image"]'),
+      () => setSelected(product),
+    );
   };
+
+  const closeGallery = () => {
+    if (!selected || drawerOpen || transitioning.current) return;
+    const id = selected.id;
+    changeView(
+      rootRef.current?.querySelector<HTMLElement>('[data-testid="catalog-gallery-image"]'),
+      () => findCard(id)?.querySelector<HTMLElement>('[data-catalog-shared-image]'),
+      () => setSelected(null),
+    );
+  };
+
+  const closeProduct = () => setDrawerOpen(false);
 
   const stepSku = (sku: CustomerSkuDto, delta: number) => {
     setSkuQuantities(prev => ({
@@ -138,7 +214,15 @@ export const CustomerCatalogView: React.FC = () => {
   }
 
   return (
-    <div className="space-y-5">
+    <div ref={rootRef} className="space-y-5">
+      {selected ? (
+        <ProductGallery
+          key={selected.id}
+          product={selected}
+          onBack={closeGallery}
+          onOrder={() => setDrawerOpen(true)}
+        />
+      ) : (<>
       <div>
         <h2 className="text-base font-extrabold">Wholesale catalogue</h2>
         <p className="text-[11px] text-slate-500">Authorised products · reference USD prices</p>
@@ -206,7 +290,7 @@ export const CustomerCatalogView: React.FC = () => {
         </p>
       </section>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+      <div className="ak-catalog-grid" data-testid="catalog-grid">
         {visible.map(product => {
           const primary = product.images.find(image => image.isPrimary) ?? product.images[0];
           const active = product.skus.filter(sku => sku.sellableStatus === 'active');
@@ -218,26 +302,28 @@ export const CustomerCatalogView: React.FC = () => {
               type="button"
               onClick={event => {
                 event.currentTarget.focus({ preventScroll: true });
-                openProduct(product);
+                openProduct(product, event.currentTarget);
               }}
               data-testid="catalog-product-card"
-              className="text-left bg-white border border-slate-200 rounded-2xl overflow-hidden hover:border-[#ff681e] transition-colors"
+              data-catalog-product-id={product.id}
+              className="min-w-0 text-left bg-white border border-slate-200 rounded-2xl overflow-hidden hover:border-[#ff681e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ff681e] transition-colors"
             >
-              <div className="aspect-[4/3] bg-[#f3f3f1] overflow-hidden">
+              <div data-catalog-shared-image className="aspect-[4/3] bg-[#f3f3f1] overflow-hidden">
                 {primary && (
                   <img
                     src={primary.url}
                     alt={product.titleEn}
-                    className="w-full h-full object-cover"
+                    className="w-full h-full object-contain"
+                    draggable={false}
                     loading="lazy"
                   />
                 )}
               </div>
-              <div className="p-4 space-y-1.5">
-                <div className="text-[10px] font-mono text-slate-400">{product.productCode}</div>
-                <div className="text-sm font-bold leading-snug">{product.titleEn}</div>
+              <div className="p-2.5 sm:p-3 space-y-1.5">
+                <div className="break-all text-[10px] font-mono text-slate-400">{product.productCode}</div>
+                <div className="break-words text-sm font-bold leading-snug">{product.titleEn}</div>
                 <div className="text-xs text-slate-500 line-clamp-2">{product.descriptionEn}</div>
-                <div className="flex items-center justify-between pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-1 pt-1">
                   <span className="text-sm font-extrabold text-[#ff681e]">
                     {Number.isFinite(min) ? `${usd(min)} / pc` : 'Unavailable'}
                   </span>
@@ -256,39 +342,18 @@ export const CustomerCatalogView: React.FC = () => {
           );
         })}
       </div>
+      </>)}
 
       <SideDrawer
         open={drawerOpen}
         onClose={closeProduct}
-        onClosed={() => setSelected(null)}
-        title={selected?.titleEn ?? 'Product details'}
+        title={selected ? `Order · ${selected.titleEn}` : 'Order product'}
         subtitle={selected ? `${selected.productCode} · ${selected.brandName}` : undefined}
         testId="catalog-detail"
         closeTestId="catalog-detail-close"
       >
         {selected && (
           <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {selected.images.map(image => (
-                <img
-                  key={image.id}
-                  src={image.url}
-                  alt={selected.titleEn}
-                  className="aspect-square w-full rounded-xl border border-slate-200 object-cover"
-                />
-              ))}
-            </div>
-            <p className="text-sm leading-relaxed text-slate-600">{selected.descriptionEn}</p>
-            <dl className="grid gap-2 text-xs sm:grid-cols-2">
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                <dt className="text-slate-400">Material</dt>
-                <dd className="font-semibold">{selected.material}</dd>
-              </div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                <dt className="text-slate-400">Size / capacity</dt>
-                <dd className="font-semibold">{selected.capacityOrSize}</dd>
-              </div>
-            </dl>
             <div className="space-y-2">
               <div className="text-xs font-bold text-slate-700">Colours</div>
               {addError && (
@@ -299,9 +364,9 @@ export const CustomerCatalogView: React.FC = () => {
                   {addError}
                 </div>
               )}
-              {selected.skus.map(sku => {
+              {selected.skus.filter(sku => sku.sellableStatus === 'active').map(sku => {
                 const inCart = cart?.items.find(item => item.skuId === sku.id);
-                const disabled = sku.available < 10;
+                const disabled = sku.sellableStatus !== 'active' || sku.available < 10;
                 return (
                   <div
                     key={sku.id}

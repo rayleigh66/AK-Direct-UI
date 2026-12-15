@@ -26,6 +26,8 @@ test('admin creates catalogue and stock, customer browses authorised products', 
   test.skip(!ADMIN_EMAIL || !ADMIN_PASSWORD, 'Real-auth admin credentials are required.');
   test.skip(!CUSTOMER_USERNAME || !CUSTOMER_TEMP_PASSWORD, 'A seeded customer account is required.');
   const mobileProject = testInfo.project.name.includes('mobile');
+  // Exercise the no-animation fallback independently from the desktop path.
+  if (mobileProject) await page.emulateMedia({ reducedMotion: 'reduce' });
   const customerUsername = mobileProject ? CUSTOMER_USERNAME_MOBILE : CUSTOMER_USERNAME;
   const customerTempPassword = mobileProject ? CUSTOMER_TEMP_PASSWORD_MOBILE : CUSTOMER_TEMP_PASSWORD;
   test.skip(!customerUsername || !customerTempPassword, 'A seeded customer account is required.');
@@ -102,12 +104,15 @@ test('admin creates catalogue and stock, customer browses authorised products', 
 
   await card.locator('input[type="file"]').setInputFiles(IMAGE_FIXTURE);
   await expect(card.getByText('PRIMARY')).toBeVisible({ timeout: 20_000 });
+  await card.getByTestId('image-upload').setInputFiles(IMAGE_FIXTURE);
+  await expect(card.locator('button[title="Set primary"]')).toHaveCount(2, { timeout: 20_000 });
 
   await card.getByTestId('sku-new').click();
   await card.getByTestId('sku-code').fill(skuCode);
   await card.getByTestId('sku-color-en').fill('Matte Black');
   await card.getByTestId('sku-color-zh').fill('哑光黑');
   await card.getByTestId('sku-price').fill('38.00');
+  await card.getByLabel('SKU image').selectOption({ index: 2 });
   await card.getByTestId('sku-create-submit').click();
   await expect(card.getByTestId('sku-row').filter({ hasText: skuCode })).toBeVisible();
 
@@ -226,6 +231,13 @@ test('admin creates catalogue and stock, customer browses authorised products', 
   await expect(productCard).toBeVisible({ timeout: 20_000 });
   await expect(productCard).toContainText('$38.00');
   await screenshot(page, `customer-catalog-${testInfo.project.name}`);
+  const columns = await page.getByTestId('catalog-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
+  expect(columns).toBe(mobileProject ? 2 : 5);
+  if (!mobileProject) {
+    await page.setViewportSize({ width: 1200, height: 900 });
+    expect(await page.getByTestId('catalog-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(4);
+    await page.setViewportSize({ width: 1440, height: 1000 });
+  }
 
   // Keep a real filter active while the drawer opens and closes.
   const search = page.getByTestId('catalog-search');
@@ -243,6 +255,20 @@ test('admin creates catalogue and stock, customer browses authorised products', 
 
   await productCard.click();
   const drawer = page.getByTestId('catalog-detail');
+  const gallery = page.getByTestId('catalog-gallery');
+  await expect(gallery).toBeVisible();
+  await expect(drawer).toHaveCount(0);
+  await expect(page.getByTestId('catalog-gallery-counter')).toHaveText('1 / 2');
+  await page.getByTestId('catalog-gallery-next').click();
+  await expect(page.getByTestId('catalog-gallery-counter')).toHaveText('2 / 2');
+  await page.getByTestId('catalog-gallery-prev').click();
+  await expect(page.getByTestId('catalog-gallery-counter')).toHaveText('1 / 2');
+  await page.locator(`[data-testid="catalog-gallery-colour"][data-sku-code="${skuCode}"]`).click();
+  await expect(page.getByTestId('catalog-gallery-counter')).toHaveText('2 / 2');
+  await page.locator(`[data-testid="catalog-gallery-colour"][data-sku-code="${skuCode2}"]`).click();
+  await expect(gallery.getByRole('status')).toContainText('No colour-specific image');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  await page.getByTestId('catalog-gallery-order').click();
   await expect(drawer).toBeVisible();
   await expect(drawer).toContainText('Add to cart');
   await expect(drawer).toContainText('Shared company cart');
@@ -307,6 +333,8 @@ test('admin creates catalogue and stock, customer browses authorised products', 
 
   await page.getByTestId('catalog-detail-close').click();
   await expect(drawer).toBeHidden();
+  await expect(gallery).toBeVisible();
+  await page.getByTestId('catalog-gallery-back').click();
   await expect(search).toHaveValue(productCode);
   await expect(seriesFilter).toHaveValue(seriesValue!);
   await expect(productCard).toBeVisible();
@@ -314,6 +342,8 @@ test('admin creates catalogue and stock, customer browses authorised products', 
 
   // Reopening resets drafts from the shared cart without losing the filter.
   await productCard.click();
+  await expect(gallery).toBeVisible();
+  await page.getByTestId('catalog-gallery-order').click();
   await expect(drawer).toBeVisible();
   await expect(qty1).toHaveValue('12');
   await expect(qty2).toHaveValue('10');
