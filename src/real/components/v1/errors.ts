@@ -91,6 +91,111 @@ const KNOWN: Record<string, { en: string; zh: string }> = {
     en: 'The request failed. Please retry; if the problem persists, contact an administrator.',
     zh: '请求失败，请重试；如持续失败请联系管理员。',
   },
+  // --- P12–P15 pricing -------------------------------------------------
+  floor_exceeds_base_price: {
+    en: 'The floor price cannot be above the base price. Adjust the floor or the base price first.',
+    zh: '底价不能高于基础价；请先调整底价或基础价。',
+  },
+  floor_not_configured: {
+    en: 'This SKU has no floor price yet. Set a floor price before creating a floor-price exception.',
+    zh: '该 SKU 尚未设置底价；创建低价例外前请先设置底价。',
+  },
+  exception_not_below_floor: {
+    en: 'The exception price must be strictly below the current floor price; otherwise it relaxes nothing and is rejected.',
+    zh: '例外允许价必须严格低于当前底价；否则不产生放宽效果，已被拒绝。',
+  },
+  exception_approved_after_window: {
+    en: 'The exception window has already ended; an exception cannot be approved after its end time.',
+    zh: '例外有效期已结束；不能在窗口结束后再批准例外。',
+  },
+  exception_window_invalid: {
+    en: 'The exception validity window is invalid: start must be strictly earlier than end.',
+    zh: '例外有效期不合法：开始时间必须早于结束时间。',
+  },
+  exception_scope_required: {
+    en: 'A floor-price exception must be scoped to at least one SKU.',
+    zh: '低价例外必须至少限定到一个 SKU。',
+  },
+  exception_not_active: {
+    en: 'Only an ACTIVE exception can be revoked.',
+    zh: '只有生效中的例外可以撤销。',
+  },
+  exception_not_found: {
+    en: 'The floor-price exception could not be found. Refresh and try again.',
+    zh: '未找到该低价例外；请刷新后重试。',
+  },
+  exception_approver_required: {
+    en: 'Only the highest administrator can approve a floor-price exception.',
+    zh: '只有最高管理员可以批准低价例外。',
+  },
+  exception_approver_not_admin: {
+    en: 'Only the highest administrator can approve a floor-price exception.',
+    zh: '只有最高管理员可以批准低价例外。',
+  },
+  tier_discount_exceeds_policy: {
+    en: 'The tier discount exceeds the configured pricing policy limit. Lower the discount or contact the highest administrator.',
+    zh: '等级折扣超过定价策略上限；请降低折扣或联系最高管理员。',
+  },
+  tier_conflict: {
+    en: 'A tier with this code or an active tier with this threshold already exists.',
+    zh: '已存在相同编码的等级，或相同门槛的启用等级。',
+  },
+  tier_not_found: {
+    en: 'The customer tier could not be found. Refresh and try again.',
+    zh: '未找到该客户等级；请刷新后重试。',
+  },
+  tier_inactive: {
+    en: 'This tier is already inactive.',
+    zh: '该等级已停用。',
+  },
+  replacement_tier_inactive: {
+    en: 'The replacement tier must be active.',
+    zh: '替代等级必须处于启用状态。',
+  },
+  replacement_tier_not_found: {
+    en: 'The replacement tier could not be found.',
+    zh: '未找到替代等级。',
+  },
+  promotion_overlap: {
+    en: 'The promotion window overlaps another active promotion for the same SKU. Adjust the time window or scope, or deactivate the conflicting promotion first.',
+    zh: '该促销的时间窗口与同一 SKU 的其他生效促销重叠；请调整时间或范围，或先停用冲突促销。',
+  },
+  promotion_discount_exceeds_policy: {
+    en: 'The promotion discount exceeds the configured pricing policy limit. Lower the discount or contact the highest administrator.',
+    zh: '促销折扣超过定价策略上限；请降低折扣或联系最高管理员。',
+  },
+  promotion_above_base_price: {
+    en: 'The fixed promotion price is above the SKU base price. A promotion cannot raise the price.',
+    zh: '固定促销价高于该 SKU 基础价；促销不能抬高价格。',
+  },
+  promotion_not_found: {
+    en: 'The promotion could not be found. Refresh and try again.',
+    zh: '未找到该促销；请刷新后重试。',
+  },
+  invalid_company: {
+    en: 'The selected customer company does not exist.',
+    zh: '所选客户企业不存在。',
+  },
+  invalid_tier: {
+    en: 'The selected tier does not exist.',
+    zh: '所选客户等级不存在。',
+  },
+  invalid_promotion: {
+    en: 'The selected promotion does not exist or is not scoped to this SKU.',
+    zh: '所选促销不存在，或未包含该 SKU。',
+  },
+  invalid_sku: {
+    en: 'The selected SKU does not exist. Refresh the product list.',
+    zh: '所选 SKU 不存在；请刷新产品列表。',
+  },
+  sku_not_found: {
+    en: 'The SKU could not be found. Refresh and try again.',
+    zh: '未找到该 SKU；请刷新后重试。',
+  },
+  step_up_cancelled: {
+    en: 'Re-authentication was cancelled; no changes were made.',
+    zh: '已取消再次验证，本次未做任何修改。',
+  },
 };
 
 export function describeUiError(err: unknown, language: Lang): UiErrorDescription {
@@ -124,6 +229,22 @@ export function describeUiError(err: unknown, language: Lang): UiErrorDescriptio
         language === 'zh'
           ? `${message} 缺少图片的 SKU：${list}`
           : `${message} Missing images for: ${list}`;
+    }
+    const overlaps = info.details.overlaps;
+    if (info.code === 'promotion_overlap' && Array.isArray(overlaps) && overlaps.length) {
+      const skuIds = Array.from(
+        new Set(
+          overlaps
+            .map(item => (item && typeof item === 'object' ? String((item as { skuId?: unknown }).skuId ?? '') : ''))
+            .filter(Boolean)
+        )
+      );
+      if (skuIds.length) {
+        message =
+          language === 'zh'
+            ? `${message} 冲突 SKU：${skuIds.join(', ')}`
+            : `${message} Conflicting SKU(s): ${skuIds.join(', ')}`;
+      }
     }
   } else if (info.status === 0) {
     message =

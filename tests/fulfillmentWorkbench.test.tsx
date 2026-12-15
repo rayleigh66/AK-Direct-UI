@@ -14,6 +14,11 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { InternalLanguageProvider } from '../src/real/internalLanguage';
 import { StepUpProvider } from '../src/real/components/v1Ops/StepUpProvider';
 
+vi.mock('../src/auth/api', async importOriginal => {
+  const actual = await importOriginal<typeof import('../src/auth/api')>();
+  return { ...actual, stepUp: vi.fn() };
+});
+
 vi.mock('../src/real/api/v1Finance', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/real/api/v1Finance')>();
   return {
@@ -60,6 +65,7 @@ import { AfterSalesOrderPanel } from '../src/real/views/v1Fulfillment/AfterSales
 import { FulfillmentWorkbenchView } from '../src/real/views/v1Fulfillment/FulfillmentWorkbenchView';
 import { CorrectionsPanel } from '../src/real/views/v1Fulfillment/CorrectionsPanel';
 import * as api from '../src/real/api/v1Finance';
+import { stepUp } from '../src/auth/api';
 import type {
   AfterSalesCaseDto,
   CorrectionRequestDto,
@@ -84,6 +90,7 @@ const ALL_PERMS = [
   'finance.read',
 ];
 const canAll = (permission: string) => ALL_PERMS.includes(permission);
+const mockedStepUp = vi.mocked(stepUp);
 
 function detail(overrides: Partial<OrderFulfillmentDetailDto> = {}): OrderFulfillmentDetailDto {
   return {
@@ -150,6 +157,13 @@ function documentDto(overrides: Partial<OrderDocumentDto> = {}): OrderDocumentDt
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockedStepUp.mockResolvedValue({
+    stepUpToken: 'correction-step-up-token',
+    expiresAt: '2026-12-15T11:30:00.000Z',
+    action: 'INVENTORY_CORRECTION_APPROVE',
+    target: 'correction:corr-1',
+    actionDigest: 'digest',
+  });
   vi.mocked(api.getOrderFulfillment).mockResolvedValue(detail());
   vi.mocked(api.listRiskFreezes).mockResolvedValue([]);
   vi.mocked(api.listOrderDocuments).mockResolvedValue([]);
@@ -478,7 +492,7 @@ describe('CorrectionsPanel · P29', () => {
     expect(input.idempotencyKey).toMatch(/^correction-/);
   });
 
-  it('approves and then executes an approved correction with separate idempotency keys', async () => {
+  it('approves (with step-up) and then executes (with step-up) an approved correction', async () => {
     vi.mocked(api.listCorrections).mockResolvedValue([correction()]);
     vi.mocked(api.decideCorrection).mockResolvedValue(correction({ status: 'APPROVED' }));
     vi.mocked(api.executeCorrection).mockResolvedValue(correction({ status: 'APPROVED', executedAt: '2026-12-15T10:00:00.000Z', executedByLabel: 'Warehouse' }));
@@ -487,23 +501,63 @@ describe('CorrectionsPanel · P29', () => {
     fireEvent.click(await screen.findByTestId('correction-approve-corr-1'));
     await screen.findByTestId('corrections-decision-dialog');
     fireEvent.click(screen.getByTestId('corrections-decision-dialog-confirm'));
+
+    // Approving requires re-authentication: INVENTORY_CORRECTION_APPROVE on correction:<id>.
+    fireEvent.change(await screen.findByTestId('step-up-password'), { target: { value: 'CurrentPass!2345' } });
+    fireEvent.change(screen.getByTestId('step-up-code'), { target: { value: '123456' } });
+    fireEvent.click(screen.getByTestId('step-up-submit'));
+
+    await waitFor(() => expect(mockedStepUp).toHaveBeenCalledTimes(1));
+    expect(mockedStepUp.mock.calls[0][0]).toMatchObject({
+      action: 'INVENTORY_CORRECTION_APPROVE',
+      target: 'correction:corr-1',
+      params: { decision: 'APPROVE' },
+    });
     await waitFor(() => expect(api.decideCorrection).toHaveBeenCalledTimes(1));
     expect(vi.mocked(api.decideCorrection).mock.calls[0][0]).toBe('corr-1');
     expect(vi.mocked(api.decideCorrection).mock.calls[0][1]).toBe('APPROVE');
     expect(vi.mocked(api.decideCorrection).mock.calls[0][3]).toMatch(/^correction-decision-/);
+    expect(vi.mocked(api.decideCorrection).mock.calls[0][4]).toBe('correction-step-up-token');
 
-    // After reload the correction is APPROVED and executable.
+    // After reload the correction is APPROVED and executable (execution also uses step-up).
     vi.mocked(api.listCorrections).mockResolvedValue([correction({ status: 'APPROVED' })]);
     fireEvent.click(screen.getByTestId('corrections-refresh'));
     fireEvent.click(await screen.findByTestId('correction-execute-corr-1'));
     await screen.findByTestId('corrections-execute-dialog');
     fireEvent.click(screen.getByTestId('corrections-execute-dialog-confirm'));
+
+    fireEvent.change(await screen.findByTestId('step-up-password'), { target: { value: 'CurrentPass!2345' } });
+    fireEvent.change(screen.getByTestId('step-up-code'), { target: { value: '123456' } });
+    fireEvent.click(screen.getByTestId('step-up-submit'));
+
+    await waitFor(() => expect(mockedStepUp).toHaveBeenCalledTimes(2));
+    expect(mockedStepUp.mock.calls[1][0]).toMatchObject({
+      action: 'INVENTORY_CORRECTION_EXECUTE',
+      target: 'correction:corr-1',
+      params: {},
+    });
     await waitFor(() => expect(api.executeCorrection).toHaveBeenCalledTimes(1));
     expect(vi.mocked(api.executeCorrection).mock.calls[0][0]).toBe('corr-1');
     expect(vi.mocked(api.executeCorrection).mock.calls[0][1].idempotencyKey).toMatch(/^correction-execute-/);
+    expect(vi.mocked(api.executeCorrection).mock.calls[0][2]).toBe('correction-step-up-token');
   });
 
-  it('requires a note when rejecting a correction', async () => {
+  it('does not execute a correction when the step-up dialog is cancelled', async () => {
+    const { StepUpCancelledError } = await import('../src/real/components/v1Ops/StepUpProvider');
+    vi.mocked(api.listCorrections).mockResolvedValue([correction({ status: 'APPROVED' })]);
+    mockedStepUp.mockRejectedValue(new StepUpCancelledError());
+    renderWithProviders(<CorrectionsPanel can={canAll} />);
+    fireEvent.click(await screen.findByTestId('correction-execute-corr-1'));
+    await screen.findByTestId('corrections-execute-dialog');
+    fireEvent.click(screen.getByTestId('corrections-execute-dialog-confirm'));
+    // Step-up dialog opens; the user cancels it.
+    fireEvent.click(await screen.findByTestId('step-up-cancel'));
+    await waitFor(() => expect(screen.getByTestId('corrections-execute-dialog')).toBeTruthy());
+    expect(api.executeCorrection).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('corrections-notice')).toBeNull();
+  });
+
+  it('requires a note when rejecting a correction (reject does not require step-up)', async () => {
     vi.mocked(api.listCorrections).mockResolvedValue([correction()]);
     renderWithProviders(<CorrectionsPanel can={canAll} />);
     fireEvent.click(await screen.findByTestId('correction-reject-corr-1'));
@@ -511,6 +565,7 @@ describe('CorrectionsPanel · P29', () => {
     fireEvent.click(screen.getByTestId('corrections-decision-dialog-confirm'));
     expect(await screen.findByTestId('corrections-decision-dialog-error')).toBeTruthy();
     expect(api.decideCorrection).not.toHaveBeenCalled();
+    expect(mockedStepUp).not.toHaveBeenCalled();
   });
 });
 

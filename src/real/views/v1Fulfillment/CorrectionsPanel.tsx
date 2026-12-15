@@ -14,6 +14,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useInternalLanguage } from '../../internalLanguage';
 import { SectionCard } from '../../components/v1Ops/SectionCard';
+import { useStepUp } from '../../components/v1Ops/StepUpProvider';
 import { DataTable, type DataTableColumn } from '../../components/v1Ops/DataTable';
 import { ConfirmDialog } from '../../components/v1Ops/ConfirmDialog';
 import { FormField } from '../../components/v1Ops/FormField';
@@ -51,6 +52,7 @@ import {
   fmtDate,
   fmtDateTime,
   inputClass,
+  isStepUpCancelled,
 } from '../v1Finance/financeShared';
 
 export interface CorrectionsPanelProps {
@@ -99,6 +101,7 @@ const EMPTY_REFS: RefBundle = { dispatchLines: [], reservationLines: [], afterSa
 
 export const CorrectionsPanel: React.FC<CorrectionsPanelProps> = ({ can }) => {
   const { t } = useInternalLanguage();
+  const stepUp = useStepUp();
   const canApprove = can('inventory.correction.approve') || can('orders.read_all');
   const canExecute = can('inventory.correction.execute');
   const canRequest = can('inventory.correction.request') || can('orders.read_all');
@@ -136,10 +139,14 @@ export const CorrectionsPanel: React.FC<CorrectionsPanelProps> = ({ can }) => {
   const [decisionNote, setDecisionNote] = useState('');
   const [decisionBusy, setDecisionBusy] = useState(false);
   const [decisionError, setDecisionError] = useState('');
+  // While the shared step-up dialog is open the form dialog unmounts; it
+  // remounts with any error once the step-up flow settles.
+  const [decisionPhase, setDecisionPhase] = useState<'form' | 'stepup'>('form');
   const decisionKey = useRef('');
   const [executeTarget, setExecuteTarget] = useState<CorrectionRequestDto | null>(null);
   const [executeBusy, setExecuteBusy] = useState(false);
   const [executeError, setExecuteError] = useState('');
+  const [executePhase, setExecutePhase] = useState<'form' | 'stepup'>('form');
   const executeKey = useRef('');
 
   const corrections = state.data?.corrections ?? [];
@@ -334,6 +341,7 @@ export const CorrectionsPanel: React.FC<CorrectionsPanelProps> = ({ can }) => {
     decisionKey.current = makeIdempotencyKey('correction-decision');
     setDecisionNote('');
     setDecisionError('');
+    setDecisionPhase('form');
     setDecision({ correction, decision: next });
   };
 
@@ -343,12 +351,49 @@ export const CorrectionsPanel: React.FC<CorrectionsPanelProps> = ({ can }) => {
       setDecisionError(t('A note is required when rejecting.', '拒绝时必须填写原因。'));
       return;
     }
+    const target = decision.correction;
+    const decisionValue = decision.decision;
+    const note = decisionNote.trim() || undefined;
+    // Approving requires step-up (`INVENTORY_CORRECTION_APPROVE`, target
+    // `correction:<id>`, params `{ decision: 'APPROVE' }`). Rejecting does not
+    // require re-authentication per the backend-ops contract.
+    if (decisionValue === 'APPROVE') {
+      setDecisionError('');
+      setDecisionPhase('stepup');
+      try {
+        await stepUp.run({
+          action: 'INVENTORY_CORRECTION_APPROVE',
+          target: `correction:${target.id}`,
+          params: { decision: 'APPROVE' },
+          meta: {
+            actionLabel: t('Approve inventory correction', '批准库存更正'),
+            targetLabel: `${target.requestType} · ${target.orderNo ?? target.orderId ?? '—'} · ${target.lines.length} ${t('lines', '行')}`,
+            summary: t(
+              'Approval authorises the correction but does not move stock. An independent inventory operator must execute it; original dispatch/stock facts are never edited.',
+              '批准仅授权更正，不会变动库存；需由独立库存人员执行；原始出库/库存事实不修改。'
+            ),
+            reasonRequired: false,
+          },
+          initialReason: note ?? '',
+          execute: async ({ stepUpToken }) =>
+            decideCorrection(target.id, 'APPROVE', note, decisionKey.current, stepUpToken),
+        });
+        setDecision(null);
+        setNotice(t('Correction decision recorded. Approval does not move stock; execution is a separate step.', '更正审批已记录；批准不会变动库存，执行是独立步骤。'));
+        state.reload();
+      } catch (caught) {
+        setDecisionPhase('form');
+        if (isStepUpCancelled(caught)) return;
+        setDecisionError(financeErrorMessage(caught, t));
+      }
+      return;
+    }
     setDecisionBusy(true);
     setDecisionError('');
     try {
-      await decideCorrection(decision.correction.id, decision.decision, decisionNote.trim() || undefined, decisionKey.current);
+      await decideCorrection(target.id, 'REJECT', note, decisionKey.current);
       setDecision(null);
-      setNotice(t('Correction decision recorded. Approval does not move stock; execution is a separate step.', '更正审批已记录；批准不会变动库存，执行是独立步骤。'));
+      setNotice(t('Correction rejected; stock is unchanged.', '更正已拒绝；库存不变。'));
       state.reload();
     } catch (caught) {
       setDecisionError(financeErrorMessage(caught, t));
@@ -360,22 +405,39 @@ export const CorrectionsPanel: React.FC<CorrectionsPanelProps> = ({ can }) => {
   const openExecute = (correction: CorrectionRequestDto) => {
     executeKey.current = makeIdempotencyKey('correction-execute');
     setExecuteError('');
+    setExecutePhase('form');
     setExecuteTarget(correction);
   };
 
   const submitExecute = async () => {
     if (!executeTarget || executeBusy) return;
-    setExecuteBusy(true);
+    const target = executeTarget;
     setExecuteError('');
+    setExecutePhase('stepup');
     try {
-      await executeCorrection(executeTarget.id, { idempotencyKey: executeKey.current });
+      await stepUp.run({
+        action: 'INVENTORY_CORRECTION_EXECUTE',
+        target: `correction:${target.id}`,
+        params: {},
+        meta: {
+          actionLabel: t('Execute inventory correction', '执行库存更正'),
+          targetLabel: `${target.requestType} · ${target.orderNo ?? target.orderId ?? '—'} · ${target.lines.length} ${t('lines', '行')}`,
+          summary: t(
+            'Reversing/compensating stock ledger entries are appended and linked after-sales / discrepancy / dispatch records updated. Original facts are preserved and the execution cannot be repeated.',
+            '将追加反向/补偿库存台账分录并更新关联售后/差异/出库记录；原始事实保留；不可重复执行。'
+          ),
+          reasonRequired: false,
+        },
+        execute: async ({ stepUpToken }) =>
+          executeCorrection(target.id, { idempotencyKey: executeKey.current }, stepUpToken),
+      });
       setExecuteTarget(null);
       setNotice(t('Correction executed. Reversing/compensating stock entries were appended; original facts remain.', '更正已执行；已追加反向/补偿库存分录，原始事实保留。'));
       state.reload();
     } catch (caught) {
+      setExecutePhase('form');
+      if (isStepUpCancelled(caught)) return;
       setExecuteError(financeErrorMessage(caught, t));
-    } finally {
-      setExecuteBusy(false);
     }
   };
 
@@ -740,7 +802,12 @@ export const CorrectionsPanel: React.FC<CorrectionsPanelProps> = ({ can }) => {
         </div>
       )}
 
-      {decision && (
+      {decisionPhase === 'stepup' && (
+        <span role="status" className="sr-only">
+          {t('Waiting for re-authentication…', '等待再次认证…')}
+        </span>
+      )}
+      {decision && decisionPhase !== 'stepup' && (
         <ConfirmDialog
           open
           title={decision.decision === 'REJECT' ? t('Reject correction', '拒绝库存更正') : t('Approve correction', '批准库存更正')}
@@ -783,7 +850,12 @@ export const CorrectionsPanel: React.FC<CorrectionsPanelProps> = ({ can }) => {
         </ConfirmDialog>
       )}
 
-      {executeTarget && (
+      {executePhase === 'stepup' && (
+        <span role="status" className="sr-only">
+          {t('Waiting for re-authentication…', '等待再次认证…')}
+        </span>
+      )}
+      {executeTarget && executePhase !== 'stepup' && (
         <ConfirmDialog
           open
           title={t('Execute approved correction', '执行已批准更正')}

@@ -46,7 +46,10 @@ services:
       dockerfile: apps/api/Dockerfile
     image: ${API_IMAGE:-aoking-direct-api:v1-dev}
     environment:
-      NODE_ENV: production
+      # Production overlay pins NODE_ENV=production. Local loopback HTTP
+      # stacks (UAT/QA/smoke) may set API_NODE_ENV=development; production
+      # still rejects COOKIE_SECURE=false at env validation and preflight.
+      NODE_ENV: ${API_NODE_ENV:-production}
       PORT: "4000"
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
       MEDIA_ROOT: /app/media

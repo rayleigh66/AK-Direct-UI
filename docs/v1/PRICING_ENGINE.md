@@ -175,3 +175,15 @@
 - 旧集成测试：`catalogInventory` 28/28、`cartOrders` 20/20、`orderConfirmation` 32/32、`inventoryImportP1` 4/4。
 - `npm run api:test` → 19 files / 426 passed；`npm run api:lint` 通过。
 - 未执行：P15 订单链路真实端到端（未接线）、P17 并发矩阵、P38 压测、真实浏览器 E2E；均不得视为已通过。
+- 合并回归（DB 55434，2026-12-15 11:03 PT）：`catalogInventory` 28 + `cartOrders` 20 + `orderConfirmation` 32 + `inventoryImportP1` 4 + `catalogV1` 5 + `pricingV1` 3 = **6 files / 92 passed**；`npm run api:test` 19 files / 426 passed；`npm run api:lint` 通过。
+
+### 9.4 task-11 收口交付说明（未完成项，明确不虚报）
+
+已提交：P03–P08（`515dc78`）、P12–P15 配置/引擎与测试（`39d6785`，含 `pricing/engine.ts`、`pricing/service.ts`、`pricing/routes.ts`、`pricingEngine.test.ts`、`pricingV1.test.ts`、本文件 §9）。
+以下明确**未完成**（按 Lead 决策不在 RC 回归期间改动订单链路，留待后续任务；不得视为已通过）：
+
+1. **P15 订单/购物车/客户目录/方案/确认的引擎快照与二次校验**：未接入 `computeQuote` 到 `cart/service.ts`、`orders/service.ts`（提交参考价与 `pricing_mode` 条件兼容 4B-05 旧断言）、`planService.ts`、`confirmationService.ts`；未写 `order_pricing_snapshots`/`order_pricing_snapshot_lines`；未实现 `order_price_approvals.approval_kind='BELOW_FLOOR'`（admin-only `pricing.exception.approve` + step-up 决定）与确认事务 409 `floor_price_reapproval_required`；未实现促销过期保留提交参考价的确认链路（引擎已提供 `assessUnitPrice` 及 R04-Q09/R09-Q05 单测，服务层未接线）。当前订单仍为 4B-05 行为（`base_reference`）；`/api/admin/pricing/quote` 仅作引擎预览。
+2. **P13 自动晋升/保级/无采购降级与客户等级进度**：仅完成等级 CRUD、策略上限、阈值唯一、停用替代迁移与历史；自动晋降级/采购额滚动窗口/客户等级进度依赖 P19 采购台账（`012`）并在结算事务内触发，尚未实现；`threshold_settings` 的 `PRICING/tier_*` 已预置为 LEGACY-VERIFY 默认值（12/18/12 个月）。
+3. **P17 商业/权限/库存并发专项矩阵**：未新增专门并发测试（现有旧并发测试与 `catalogV1`/`pricingV1` 覆盖部分；建议后续补：并发底价/促销重叠/例外撤销与确认、盘亏与加购/确认竞态、同键并发导入/提交）。
+4. **P07 冻结/盘亏 outbox 通知**：盘亏记录、冻结创建/释放、审计、阻断均已实现并通过 `catalogV1.test.ts`，但**未写 `domain_outbox` 通知事件**（R09-Q09「通知」部分待与 backend-intel 的 outbox/通知 helper 对齐后接线；当前仅 `PRICING_FLOOR_CHANGED` 写入了 outbox）。
+5. 其余：`PATCH /skus/:id` 的 `idempotencyKey` 仅被接受未做幂等去重（base-price/floor-price 路由按值幂等，未建幂等表）；`P07` 盘亏 `RESOLVED` 需 013 已 APPROVED 的 correction 行（P29 执行链路未上线，当前以 `DISMISSED` 或等待 P29 为主）；XLSX 模板静态文件由 Lead 放置；未做真实浏览器 E2E（由 QA task-19 覆盖）。

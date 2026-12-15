@@ -95,6 +95,7 @@ RUNTIME_DB_USER=aoking_runtime_smoke
 RUNTIME_DB_PASSWORD=control_runtime_password_123
 DATABASE_URL=postgres://aoking_runtime_smoke:control_runtime_password_123@db:5432/aoking_direct_smoke
 COOKIE_SECURE=false
+API_NODE_ENV=development
 CUSTOMER_SESSION_IDLE_HOURS=24
 CUSTOMER_SESSION_ABSOLUTE_DAYS=30
 INTERNAL_SESSION_IDLE_HOURS=2

@@ -1320,10 +1320,13 @@ function fulfillmentOrderBase(orderId: string, scope: FinanceScope): string {
     : `/api/admin/fulfillment/orders/${encodeURIComponent(orderId)}`;
 }
 
-function fulfillmentReadBase(orderId: string, scope: FinanceScope): string {
-  return scope === 'sales'
-    ? `/api/sales/orders/${encodeURIComponent(orderId)}`
-    : `/api/admin/fulfillment/orders/${encodeURIComponent(orderId)}`;
+/**
+ * Fulfilment reads always use the admin surface; the server enforces the
+ * permission + current-assignment scope for sales users (same pattern as
+ * finance). Scope-dependent writes still use `/api/sales/orders/:id/*`.
+ */
+function fulfillmentReadBase(orderId: string, _scope: FinanceScope): string {
+  return `/api/admin/fulfillment/orders/${encodeURIComponent(orderId)}`;
 }
 
 function afterSalesBase(scope: FinanceScope): string {
@@ -2417,12 +2420,14 @@ export async function decideCorrection(
   id: string,
   decision: 'APPROVE' | 'REJECT',
   note: string | undefined,
-  idempotencyKey: string
+  idempotencyKey: string,
+  stepUpToken?: string
 ): Promise<CorrectionRequestDto> {
   const body = await apiJson<unknown>(
     'POST',
     `/api/admin/inventory/corrections/${encodeURIComponent(id)}/decision`,
-    { decision, ...(note ? { note } : {}), idempotencyKey }
+    { decision, ...(note ? { note } : {}), idempotencyKey },
+    { stepUpToken }
   );
   return normalizeCorrectionRequest(oneFrom(body, ['correction', 'request']));
 }

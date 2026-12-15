@@ -27,8 +27,8 @@
 | PostgreSQL | 仅内部网络；若需 loopback 调试映射 `127.0.0.1:55492` | 不复用 55489/55490/55491 |
 | DB | `akdv1_v1_rc`；owner `akdv1_rc_owner`；runtime `akdv1_rc_runtime` | 两角色独立高熵密码；runtime 无 DDL/审计改删/`reserved` 直写 |
 | 迁移 | 001–014（`schema_version='v1.0'`） | 逐文件 SHA-256 核对；不从旧 UAT 拷贝已迁移卷 |
-| Web 构建 | `VITE_REAL_AUTH=true`（`VITE_DEPLOYMENT_ENV=production` 可选） | 不允许 Mock/演示管理员进入 RC/生产 |
-| 关键环境变量 | `COOKIE_SECURE=false`（仅本机 HTTP）/`true`（HTTPS）；`INTERNAL_SESSION_IDLE_HOURS=0.5`；`INTERNAL_SESSION_ABSOLUTE_HOURS=12`；`CUSTOMER_SESSION_IDLE_HOURS=24`；`CUSTOMER_SESSION_ABSOLUTE_DAYS=30`；`SECURITY_ENCRYPTION_KEY`（32B base64/64hex）；`TRUST_PROXY=0`（本机）/`1`（单反代） | 生产必须 `COOKIE_SECURE=true`、`TRUST_PROXY=1`，并由 preflight 阻断占位符/弱 key |
+| Web 构建 | `VITE_REAL_AUTH=true`（`VITE_DEPLOYMENT_ENV=production` 可选） | 不允许 Mock/演示管理员进入 RC/生产；本机 HTTP 仅切 API `NODE_ENV=development`，不改变 Real-only Web 构建 |
+| 关键环境变量 | 本机 loopback HTTP：`API_NODE_ENV=development` + `COOKIE_SECURE=false`（P37 生产模式拒绝非 Secure Cookie；仅限本机验收）；HTTPS/生产：`NODE_ENV=production` + `COOKIE_SECURE=true` + 生产 overlay；`INTERNAL_SESSION_IDLE_HOURS=0.5`；`INTERNAL_SESSION_ABSOLUTE_HOURS=12`；`CUSTOMER_SESSION_IDLE_HOURS=24`；`CUSTOMER_SESSION_ABSOLUTE_DAYS=30`；`SECURITY_ENCRYPTION_KEY`（32B base64/64hex）；`TRUST_PROXY=0`（本机）/`1`（单反代） | 生产必须 `COOKIE_SECURE=true`、`TRUST_PROXY=1`，并由 preflight 阻断占位符/弱 key |
 | 备份目录 | 独立路径（如 `/tmp/akd-rc-backups` 或专用卷） | 不写 8087/8088 的 `backups/`；真实异地备份是 Owner gate |
 
 > QA 已有可复用的隔离栈脚本 `scripts/v1/qa-stack.sh`（project `akdv1-p022-qa`、18090/55490）；RC 应新增独立 project/端口，不复用其卷。RC 启动脚本/一键验收应在最终集成提交中提供，并写明当前已执行/未执行的命令与结果。
