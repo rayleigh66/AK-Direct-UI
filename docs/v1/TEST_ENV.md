@@ -1,0 +1,100 @@
+# QA 隔离测试环境（Real 栈与破坏性测试库）
+
+更新：2026-12-15 · 维护：QA（`qa`）
+相关：[实测报告](TEST_REPORT.md)、[隔离 UAT 运行手册](UAT_RUNBOOK.md)、[基线](BASELINE.md)、[迁移](MIGRATIONS.md)
+
+本文只描述 QA 自用的隔离测试栈与测试库，不替代 8088 的 UAT 验收流程，也不授权改动任何既有项目。**不得对既有容器/卷执行 stop、rebuild、覆盖、`docker compose down -v` 或删除**；8087（原项目）、8088（`akd-v1-uat`）、18889（`akdv1-real1215`）、55489（`akdv1-pg1215`）在整个 P02.2 QA 过程中均未触碰。
+
+## 1. 固定资源
+
+| 用途 | 项目 / 位置 | 端口 / 身份 | 卷（保留，不删除） |
+|---|---|---|---|
+| Real QA 栈 | Compose project `akdv1-p022-qa`，文件 `docker-compose.yml` + `scripts/v1/qa.compose.yml` | Web `127.0.0.1:18090`；PostgreSQL `127.0.0.1:55490`；DB `akdv1_p022_qa`；owner `akdv1_qa_owner`；runtime `akdv1_qa_runtime` | `akdv1-p022-qa_postgres_data`、`akdv1-p022-qa_media_data` |
+| 破坏性 API 集成测试库 | Compose project `akdv1-p022-qa-testpg`，文件 `scripts/v1/qa-testpg.compose.yml`（独立 PG，非 Real 栈） | PostgreSQL `127.0.0.1:55491`；DB `aoking_direct_test`；角色 `aoking_test` | `akdv1-p022-qa-testpg_postgres_test_data` |
+| 源码工作区 | `/Users/hermes/Desktop/work/aoking-v1/AK-Direct-UI`（`feat/aoking-direct-v1-complete`） | P02.2 验证镜像 tag `6ee3c81`（含 001–009） | — |
+| 私有环境文件（0600，不打印、不提交） | `.env.v1-qa-akdv1-p022-qa`（Real 栈密钥）；`.env.v1-qa-akdv1-p022-qa.accounts`（最近一次随机账户）；`.env.v1-qa-akdv1-p022-qa-testpg`（测试库 URL） | 均位于工作区根目录，`.gitignore` 的 `.env*` 已忽略 | — |
+
+容器：`akdv1-p022-qa-{db,migrate,api,web}-1`、`akdv1-p022-qa-testpg-db-test-1`。
+镜像：`akdv1-p022-qa-{web,api,migrate}:<tag>`；`:<tag>` 由 `git rev-parse --short=7 HEAD` 生成，工作树构建输入有未提交改动时追加 `-dirty`。不要用仓库默认 `.env`、默认项目名或仓库 `docker-compose.test.yml` 的 55433。
+
+测试服务器只绑定 `127.0.0.1`。浏览器必须使用独立 context/配置文件；Docker 同主机不同端口共享浏览器 Cookie，不能与 8087/8088 共用浏览器会话。
+
+## 2. Real QA 栈的启动、重建与停止
+
+```sh
+# 首次或重建：创建/校验 0600 env（随机凭据不打印）→ 构建当前源码 → 迁移 → 启动 → 校验
+scripts/v1/qa-stack.sh up
+
+# 只做校验并列出本项目容器
+scripts/v1/qa-stack.sh status
+
+# 只停止本项目容器；卷与数据保留
+scripts/v1/qa-stack.sh stop
+
+# 只打印私有文件位置（不打印密钥）
+scripts/v1/qa-stack.sh env
+```
+
+`up` 的校验项：db/api/web healthy、migrate 退出码 0、Web `127.0.0.1:18090` 与 PG `127.0.0.1:55490` 映射、`schema_migrations` 与 `apps/api/migrations/*.sql` 的 SHA-256 对齐、`/api/health`、`/api/ready`、匿名 `/api/auth/session` 返回 401、Web 构建包含 `real-auth-login`（`VITE_REAL_AUTH=true`）。
+
+- **P09/P37 预留**：新生成的 env 会包含 32 字节随机 `SECURITY_ENCRYPTION_KEY`（64 位 hex）和 `INTERNAL_SESSION_IDLE_HOURS=0.5`；既有私有 env 会在 `up/status/env` 时原地补齐这两个值（不轮换其他密钥、不打印）。旧镜像不读取它们；**P09 回归前必须重建**。
+- **P02.2 期间工作树变化**：`6ee3c81` 之后，工作树出现了其他成员尚未提交的 P03/P09 改动及迁移 010–014。P02.2 栈保持旧镜像 `6ee3c81`（001–009），未重建。此时 `qa-stack.sh status` 会明确列出 `pending migrations: 010_... 014_...` 并返回失败，这是预期的“镜像落后于当前源码”。待 Lead 提交/集成后执行 `up` 重建并完成 010–014 迁移。
+- 若 `up` 检测到源码未提交，会打印 `WARNING: building uncommitted worktree changes`，镜像 tag 带 `-dirty`；不要把 `-dirty` 构建当作可验收基线。
+- 旧栈迁移后不要降级。不要执行任何 `down -v`、`volume rm`、`docker system prune --volumes`。
+- 私有 env 丢失后旧卷无法安全接管（脚本会拒绝未知卷）；请保留 `.env.v1-qa-akdv1-p022-qa` 与 `.env.v1-qa-akdv1-p022-qa-testpg` 的 0600 副本。
+
+## 3. 随机账户与 Real Playwright
+
+```sh
+# 每次新建一套随机 admin/sales/business_admin/客户公司/订单公司并运行 Playwright
+scripts/v1/qa-e2e.sh [spec 文件或 Playwright 参数...]
+
+# 只开户供人工浏览器登录，不跑测试（推荐人工验收前执行）
+scripts/v1/qa-e2e.sh --seed-only
+```
+
+- 账户：`E2E Admin`、`E2E Sales`、`E2E Business Admin`（规格断言依赖 `E2E Sales` 名称）；桌面客户、移动客户、订单公司 A/B、移动订单公司 A/B，并为订单 A 授予 buyer confirmation 权限。
+- 凭据只写入 `.env.v1-qa-akdv1-p022-qa.accounts`（0600），终端只打印用户名/公司代码/文件位置。该文件是 shell-safe 单引号格式，可 `set -a; . .env...accounts` 供脚本使用；**不要提交、粘贴或截图**。
+- 每次 `qa-e2e.sh` 都新建账户，避免改密/授权/购物车/订单状态跨轮污染。账户与合成产品/订单只增不删。
+- 规格会改密：`real-catalog` 把桌面/移动客户初始密码改为 `CustomerPass123!Strong`；`real-orders`/`real-order-confirmation` 把订单 A/B 改为 `OrderCustomerPass123!Strong`。人工登录请在运行 E2E **之前**用 `--seed-only` 另开一套账户。
+- Playwright 配置：`playwright.real.config.ts`，`testDir=./tests/e2e-real`，`workers=1`，项目 `real-desktop-1440`、`real-mobile-390`、`real-mobile-430`（仅 `warehouse-registration.spec.ts`）。`qa-e2e.sh` 负责注入全部 `REAL_E2E_*` 环境变量；`REAL_E2E_SCREENSHOTS` 仅在需要写 `docs/ui-review/` 时设为 `1`。
+- 每次 Playwright 启动会清理 `test-results/`；需要留证时把日志/trace 复制到 `/tmp` 或报告引用路径，不要依赖被清理的旧 trace。
+- P02.2 新增：
+  - `tests/e2e-real/real-p022-i18n.spec.ts`：登录页设备语言与错误翻译；账户级语言持久化/重登/同企业账户隔离；预览不写偏好（审计证据）；四语言目录/购物车/订单/账户空态；购物车行、数量、配送方式与 USD 分在切换语言时保持。
+  - `tests/e2e-real/real-p022-gaps.spec.ts`：已知 P02.2 缺陷的 `test.fail` 复现（订单页标题、西语筛选词、购物车可用量、日历 Cancel、登录前设备偏好）。`test.fail` 用例在缺陷存在时失败但按“预期失败”计为通过；缺陷修复后会变成“意外通过”并让套件失败，需移除标注。
+  - 共用辅助：`tests/e2e-real/p022Support.ts`；新规格通过 admin API 自建公司与账户，不依赖种子客户或全局产品/订单数量。
+
+### P09 2FA 后续影响（尚未落地到当前栈）
+
+当前 P02.2 Real 栈仍是密码登录（`6ee3c81`）。P09 合并后，内部账户首次登录需真实 TOTP 绑定（`real-auth-mfa-enroll`）、后续登录需 TOTP 挑战（`real-auth-mfa-challenge`），再进入首登改密提醒/工作台；客户未开启 2FA 时流程不变（见 frontend-ops 契约：`mfa-code-input`、`mfa-verify-submit`、`mfa-enroll-secret`、`mfa-enroll-otpauth-uri`、`mfa-enroll-code-input`、`recovery-codes-panel` 等）。届时需同步更新：`scripts/real-auth-e2e.sh`、`tests/e2e-real/*` 的 `signIn`/`openInternalTab` 路径、`scripts/v1/uat.py`、`scripts/v1/test_uat.py`；TOTP 计算工具由 backend-ops 提供（计划 `scripts/v1/totp.mjs`），不得使用固定码或测试后门。**P09 回归前必须重建 `akdv1-p022-qa`**，并只在新项目/新 env 上做 RC 验收，不修改 8088 既有 env。
+
+## 4. 破坏性 API 集成测试库
+
+```sh
+scripts/v1/qa-testdb.sh ensure   # 启动并校验 127.0.0.1:55491 的 aoking_direct_test
+scripts/v1/qa-testdb.sh run      # 以 NODE_ENV=test TEST_DATABASE_DESTRUCTIVE=yes 运行 npm run api:test:db
+scripts/v1/qa-testdb.sh env      # 打印 0600 URL 文件位置
+scripts/v1/qa-testdb.sh stop     # 停止测试 PG，保留卷
+```
+
+- `aoking_test` 需要 `CREATEROLE`/`CREATEDB` 与库 owner 权限（套件会创建/删除每用例 runtime role 并重置 `public` schema）。为与 Real 栈 DB 彻底隔离，测试库放在**独立 PG 容器/卷/端口 55491**，而不是 Real 栈的 55490；不要把它指向 `akdv1_p022_qa`、8087、8088 或 55489。
+- 套件只重置自己的 `aoking_direct_test` schema；脚本不删库、不删卷、不删角色。
+- 2026-12-15 在当前未提交的 P03/P09 工作树上实跑（非 P02.2 基线，含架构师 010–014 迁移）：8 文件 **141/142 通过**；唯一失败 `apps/api/tests/integration/catalogInventory.test.ts:887`（`business_admin` 访问媒体 URL 预期 403，实际 200）已由 Lead 定位为 010 授予 `business_admin` `catalog.read` 后的预期旧断言，内部媒体只读应为 200；backend-core 正在更新该断言（保留预览范围/跨公司/客户 403 断言），集成后复跑，不作为未解决缺陷。P02.2 提交 `6ee3c81` 自身的历史 PG 记录以 `TEST_REPORT.md` 为准。
+- 该库可供 P03–P40 的 `api:test:db` 回归直接复用；若后续迁移编号继续增加，套件与 `db.test.ts` 需同步更新期望列表。
+
+## 5. 给 P03–P40 的使用建议
+
+1. Lead 合并某阶段后先 `scripts/v1/qa-stack.sh up` 重建（确认新迁移被应用、`status` 通过），再跑回归；不要用进行中的 `-dirty` 构建作为验收证据。
+2. Real E2E 新规格放 `tests/e2e-real/`，优先复用 `p022Support.ts` 的自建公司/账户模式；需要订单/库存时显式构造并断言自己的数据，不断言全局计数。桌面 1440 与移动 390 都跑；`real-mobile-430` 仅用于仓库注册。
+3. 内部用户登录在 P09 之后改为真实 TOTP；客户 E2E 保持现有流程。先与 backend-ops/frontend-ops 对齐接口与 testid，再批量改 `signIn` 助手。
+4. 已知缺陷用 `test.fail(true, '文件:行 说明')` 跟踪；修复后 Playwright 会报“意外通过”，届时移除标注并复跑。不要弱化既有断言。
+5. 每阶段收尾：`qa-stack.sh status`、`qa-e2e.sh`（全量或指定 spec）、`qa-testdb.sh run`，把命令、通过/失败/skip、数据库/迁移版本、缺陷（文件/行）追加到 `TEST_REPORT.md`。不修改 `TEST_REPORT.md` 历史章节。
+6. 资源保留：`stop` 只停容器；卷、镜像、随机账户、合成数据均保留。若需全新库，另建新 project/端口/卷，不要删除或覆盖现有卷；资源吃紧时先与 Lead 确认。
+
+## 6. 2026-12-15 P02.2 收尾快照
+
+- Real QA 栈运行中：镜像 `6ee3c81`，迁移 001–009，Web `http://127.0.0.1:18090`，PG `127.0.0.1:55490`；容器/卷保留，未停止。
+- 测试 PG 运行中：`127.0.0.1:55491`，`aoking_direct_test`，卷保留。
+- 私有文件：`.env.v1-qa-akdv1-p022-qa`、`.env.v1-qa-akdv1-p022-qa.accounts`、`.env.v1-qa-akdv1-p022-qa-testpg`（均 0600）。
+- 当前工作树 HEAD `6ee3c81`，含其他成员未提交的 P03/P09 改动与迁移 010–014；Real 栈尚未应用 010–014，P09 需重建。
+- 最近一次全量 Real Playwright 与 P02.2 结果见 `TEST_REPORT.md` 的 P02.2 章节。

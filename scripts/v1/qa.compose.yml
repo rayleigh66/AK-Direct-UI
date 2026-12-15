@@ -1,0 +1,24 @@
+# Isolated QA Real stack. Only scripts/v1/qa-stack.sh supplies these values.
+# Every resource is labeled so QA scripts can refuse to adopt foreign volumes.
+x-qa-labels: &qa-labels
+  com.aoking.direct.qa: ${QA_INSTANCE:?Use scripts/v1/qa-stack.sh}
+
+services:
+  db:
+    labels: *qa-labels
+    ports:
+      - "127.0.0.1:${QA_PG_PORT:-55490}:5432"
+  migrate:
+    labels: *qa-labels
+  api:
+    labels: *qa-labels
+  web:
+    labels: *qa-labels
+  backup:
+    profiles: ["disabled"]
+
+volumes:
+  postgres_data:
+    labels: *qa-labels
+  media_data:
+    labels: *qa-labels
