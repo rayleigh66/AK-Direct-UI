@@ -1,6 +1,6 @@
 # AOKING Direct UI
 
-Standalone **UI / workflow prototype** for the AOKING Direct wholesale ordering portal.
+AOKING Direct wholesale ordering portal. See [V1 development status](DEVELOPMENT_STATUS.md) for the active scope and [baseline audit](docs/v1/BASELINE.md) before using the historical phase instructions below. Use separate projects and volumes for local testing. Never run test or restore scripts on a business stack.
 
 ## Local development
 
@@ -114,7 +114,7 @@ COMPOSE_PROJECT_NAME=akd4b05-test WEB_PORT=18705 \
 bash scripts/real-auth-e2e.sh
 ```
 
-See [Phase 4B-05 Order Confirmation](docs/PHASE_4B05_ORDER_CONFIRMATION.md) for the authoritative contract, API and lock/transaction design, and [Phase 4B-05 Acceptance](docs/PHASE_4B05_ACCEPTANCE.md) for measured evidence and remaining acceptance blockers. The default Compose image tags remain `4b04`; always pass isolated image tags/project/port for 4B-05 verification and pass the same project/port to `scripts/real-auth-e2e.sh`.
+See [Phase 4B-05 Order Confirmation](docs/PHASE_4B05_ORDER_CONFIRMATION.md) for the authoritative contract, API and lock/transaction design, and [Phase 4B-05 Acceptance](docs/PHASE_4B05_ACCEPTANCE.md) for measured evidence and remaining acceptance blockers. The default Compose image tags use `v1-dev` for local development; always pass isolated image tags/project/port for 4B-05 verification and pass the same project/port to `scripts/real-auth-e2e.sh`.
 
 ## Scope and limitations
 

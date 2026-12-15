@@ -23,7 +23,7 @@ services:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
-    image: ${MIGRATE_IMAGE:-aoking-direct-migrate:4b04}
+    image: ${MIGRATE_IMAGE:-aoking-direct-migrate:v1-dev}
     command:
       - sh
       - -c
@@ -44,7 +44,7 @@ services:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
-    image: ${API_IMAGE:-aoking-direct-api:4b04}
+    image: ${API_IMAGE:-aoking-direct-api:v1-dev}
     environment:
       NODE_ENV: production
       PORT: "4000"
@@ -92,7 +92,7 @@ services:
       dockerfile: Dockerfile.web
       args:
         VITE_REAL_AUTH: ${VITE_REAL_AUTH:-false}
-    image: ${WEB_IMAGE:-aoking-direct-web:4b04}
+    image: ${WEB_IMAGE:-aoking-direct-web:v1-dev}
     ports:
       - "127.0.0.1:${WEB_PORT:-8080}:80"
     depends_on:
