@@ -1,8 +1,10 @@
+import { useCustomerLanguage } from '../../i18n/customerLanguage';
+import { customerContent, customerUsd, customerMessage } from '../../i18n/customerMessages';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Check, Minus, Plus, Search, ShoppingBag } from 'lucide-react';
 import { getCataloguePreview, listCustomerBrands, listCustomerProducts, listCustomerSeries, listCustomerTags } from '../api';
-import { useRealCart, usdFromCents } from '../cart';
+import { useRealCart } from '../cart';
 import type {
   CustomerProductDto,
   CustomerBrandDto,
@@ -18,9 +20,11 @@ import { stepQuantity } from '../../utils/quantity';
 import { ProductGallery } from './ProductGallery';
 import './customer-catalog.css';
 
-const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+
 
 export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ previewCompanyId }) => {
+  const { t, locale } = useCustomerLanguage();
+  const usd = (cents: number) => customerUsd(locale, cents);
   const preview = Boolean(previewCompanyId);
   const loadGeneration = useRef(0);
   const [products, setProducts] = useState<CustomerProductDto[]>([]);
@@ -211,12 +215,11 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
     });
   }, [products, search, brandId, seriesId, tagId]);
 
-  if (loading) return <LoadingBlock label="Loading catalogue…" />;
+  if (loading) return <LoadingBlock label={t("Loading catalogue…")} />;
   if (error) return <ErrorBlock message={error} onRetry={load} />;
   if (!products.length) {
     return (
-      <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">
-        No authorised products are published for your company yet.
+      <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">{t("No authorised products are published for your company yet.")}
       </div>
     );
   }
@@ -232,8 +235,8 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
         />
       ) : (<>
       <div>
-        <h2 className="text-base font-extrabold">Wholesale catalogue</h2>
-        <p className="text-[11px] text-slate-500">Authorised products · reference USD prices</p>
+        <h2 className="text-base font-extrabold">{t("Wholesale catalogue")}</h2>
+        <p className="text-[11px] text-slate-500">{t("Authorised products · reference USD prices")}</p>
       </div>
       <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -242,7 +245,7 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
             <input
               value={search}
               onChange={event => setSearch(event.target.value)}
-              placeholder="Search product code or name"
+              placeholder={t("Search product code or name")}
               className="flex-1 outline-none bg-transparent"
               data-testid="catalog-search"
             />
@@ -253,7 +256,7 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
             data-testid="catalog-brand-filter"
             className="h-10 px-3 rounded-xl border border-slate-300 text-sm bg-white"
           >
-            <option value="">All brands</option>
+            <option value="">{t("All brands")}</option>
             {brands.map(brand => (
               <option key={brand.id} value={brand.id}>
                 {brand.nameEn}
@@ -266,10 +269,10 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
             data-testid="catalog-series-filter"
             className="h-10 px-3 rounded-xl border border-slate-300 text-sm bg-white"
           >
-            <option value="">All series</option>
+            <option value="">{t("All series")}</option>
             {series.map(item => (
               <option key={item.id} value={item.id}>
-                {item.nameEn}
+                {customerContent(locale, item.nameEn, item.nameZh)}
               </option>
             ))}
           </select>
@@ -279,21 +282,19 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
             data-testid="catalog-tag-filter"
             className="h-10 px-3 rounded-xl border border-slate-300 text-sm bg-white"
           >
-            <option value="">All features</option>
+            <option value="">{t("All features")}</option>
             {tags.map(tag => (
               <option key={tag.id} value={tag.id}>
-                {tag.nameEn}
+                {customerContent(locale, tag.nameEn, tag.nameZh)}
               </option>
             ))}
           </select>
         </div>
         <p className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
           <span>
-            Showing {visible.length} of {products.length} authorised products.
+            {customerMessage(locale, 'Showing {visible} of {total} authorised products.', {visible: visible.length, total: products.length})}
           </span>
-          <HelpTooltip label="Catalogue price and visibility details">
-            Prices are reference USD wholesale prices in cents. Only products published for your
-            authorised brands are shown.
+          <HelpTooltip label={t("Catalogue price and visibility details")}>{t("Prices are reference USD wholesale prices in cents. Only products published for your authorised brands are shown.")}
           </HelpTooltip>
         </p>
       </section>
@@ -320,7 +321,7 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
                 {primary && (
                   <img
                     src={primary.url}
-                    alt={product.titleEn}
+                    alt={customerContent(locale, product.titleEn, product.title)}
                     className="w-full h-full object-contain"
                     draggable={false}
                     loading="lazy"
@@ -329,11 +330,11 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
               </div>
               <div className="p-2.5 sm:p-3 space-y-1.5">
                 <div className="break-all text-[10px] font-mono text-slate-400">{product.productCode}</div>
-                <div className="break-words line-clamp-2 text-sm font-bold leading-snug">{product.titleEn}</div>
-                <div className="text-xs text-slate-500 line-clamp-2">{product.descriptionEn}</div>
+                <div className="break-words line-clamp-2 text-sm font-bold leading-snug">{customerContent(locale, product.titleEn, product.title)}</div>
+                <div className="text-xs text-slate-500 line-clamp-2">{customerContent(locale, product.descriptionEn, product.description)}</div>
                 <div className="flex flex-wrap items-center justify-between gap-1 pt-1">
                   <span className="text-sm font-extrabold text-[#ff681e]">
-                    {Number.isFinite(min) ? `${usd(min)} / pc` : 'Unavailable'}
+                    {Number.isFinite(min) ? `${usd(min)} ${t('/ pc')}` : t("Unavailable")}
                   </span>
                   <span
                     className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
@@ -342,7 +343,7 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
                         : 'bg-amber-50 text-amber-700 border border-amber-200'
                     }`}
                   >
-                    {totalAvailable > 0 ? `${totalAvailable} available` : 'Restocking'}
+                    {totalAvailable > 0 ? customerMessage(locale, '{count} available', {count: totalAvailable}) : t("Restocking")}
                   </span>
                 </div>
               </div>
@@ -355,22 +356,22 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
       <SideDrawer
         open={drawerOpen}
         onClose={closeProduct}
-        title={selected ? `Order · ${selected.titleEn}` : 'Order product'}
+        title={selected ? `${t('Order')} · ${customerContent(locale, selected.titleEn, selected.title)}` : t("Order product")}
         subtitle={selected ? `${selected.productCode} · ${selected.brandName}` : undefined}
         testId="catalog-detail"
-        closeTestId="catalog-detail-close"
+        closeTestId="catalog-detail-close" closeLabel={t('Close')}
       >
         {selected && (
           <div className="space-y-4">
-            {preview && <p role="status" data-testid="catalog-preview-readonly" className="rounded-xl border border-orange-200 bg-orange-50 p-3 text-xs text-orange-900">Read-only preview. You can explore quantities, but nothing can be added to a real cart.</p>}
+            {preview && <p role="status" data-testid="catalog-preview-readonly" className="rounded-xl border border-orange-200 bg-orange-50 p-3 text-xs text-orange-900">{t("Read-only preview. You can explore quantities, but nothing can be added to a real cart.")}</p>}
             <div className="space-y-2">
-              <div className="text-xs font-bold text-slate-700">Colours</div>
+              <div className="text-xs font-bold text-slate-700">{t("Colours")}</div>
               {addError && (
                 <div
                   role="alert"
                   className="rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-[11px] text-rose-800"
                 >
-                  {addError}
+                  {(() => { const match = /^Only (\d+) PCS are available for (.+)\.$/.exec(addError); return match ? customerMessage(locale, 'Only {count} PCS are available for {sku}.', {count: match[1], sku: match[2]}) : t(addError); })()}
                 </div>
               )}
               {selected.skus.filter(sku => sku.sellableStatus === 'active').map(sku => {
@@ -388,7 +389,7 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
                         className="h-5 w-5 rounded-full border border-slate-300"
                         style={{ backgroundColor: sku.colorHex }}
                       />
-                      <span className="font-semibold">{sku.colorNameEn}</span>
+                      <span className="font-semibold">{customerContent(locale, sku.colorNameEn, sku.colorName)}</span>
                       <span className="font-mono text-[10px] text-slate-400">{sku.skuCode}</span>
                       {inCart && (
                         <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
@@ -396,21 +397,21 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
                         </span>
                       )}
                       <span className="ml-auto text-right">
-                        <span className="font-bold">{usdFromCents(sku.basePriceCents)}</span>
+                        <span className="font-bold">{usd(sku.basePriceCents)}</span>
                         <span className="ml-2 text-[10px] text-slate-400">
-                          {sku.available} pcs available
+                          {customerMessage(locale, '{count} pcs available', {count: sku.available})}
                         </span>
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[11px] text-slate-500">Quantity (MOQ 10)</span>
+                      <span className="text-[11px] text-slate-500">{t("Quantity (MOQ 10)")}</span>
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
                           disabled={disabled}
                           onClick={() => stepSku(sku, -1)}
                           data-testid="catalog-qty-decrease"
-                          aria-label={`Decrease quantity for ${sku.skuCode}`}
+                          aria-label={customerMessage(locale, 'Decrease quantity for {sku}', {sku: sku.skuCode})}
                           className="grid h-9 w-9 place-items-center rounded-lg border border-slate-300 bg-white text-slate-700 disabled:opacity-40"
                         >
                           <Minus className="h-3.5 w-3.5" />
@@ -425,14 +426,14 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
                           disabled={disabled}
                           className="h-9 w-16 rounded-lg border border-slate-300 px-1 text-center text-xs disabled:bg-slate-100"
                           testId="catalog-add-qty"
-                          ariaLabel={`Quantity for ${sku.skuCode}`}
+                          ariaLabel={customerMessage(locale, 'Quantity for {sku}', {sku: sku.skuCode})}
                         />
                         <button
                           type="button"
                           disabled={disabled}
                           onClick={() => stepSku(sku, 1)}
                           data-testid="catalog-qty-increase"
-                          aria-label={`Increase quantity for ${sku.skuCode}`}
+                          aria-label={customerMessage(locale, 'Increase quantity for {sku}', {sku: sku.skuCode})}
                           className="grid h-9 w-9 place-items-center rounded-lg border border-slate-300 bg-white text-slate-700 disabled:opacity-40"
                         >
                           <Plus className="h-3.5 w-3.5" />
@@ -445,20 +446,19 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
                         data-testid="catalog-add-submit"
                         className="min-h-[38px] rounded-xl bg-[#ff681e] px-3 text-xs font-bold text-white disabled:opacity-40"
                       >
-                        {preview ? 'Preview only' : addingSku === sku.id
-                          ? 'Saving…'
+                        {preview ? t("Preview only") : addingSku === sku.id
+                          ? t("Saving…")
                           : inCart
-                            ? 'Update cart'
-                            : 'Add to cart'}
+                            ? t("Update cart")
+                            : t("Add to cart")}
                       </button>
                       {addedSku === sku.id && (
                         <span className="flex items-center gap-1 text-[11px] text-emerald-700">
-                          <Check className="h-3.5 w-3.5" /> Added to the company shared cart
+                          <Check className="h-3.5 w-3.5" />{t("Added to the company shared cart")}
                         </span>
                       )}
                       {disabled && (
-                        <span className="text-[11px] text-amber-700">
-                          Fewer than 10 PCS available.
+                        <span className="text-[11px] text-amber-700">{t("Fewer than 10 PCS available.")}
                         </span>
                       )}
                     </div>
@@ -469,10 +469,8 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
             <div className="flex items-start gap-2 rounded-xl border border-[#ffeadb] bg-[#fff7f2] p-3 text-[11px] text-[#8a4d2c]">
               <ShoppingBag className="mt-0.5 h-4 w-4 shrink-0" />
               <span className="flex flex-wrap items-center gap-1.5">
-                <span>Shared company cart · order requests do not reserve stock.</span>
-                <HelpTooltip label="Shared cart and reservation details" align="right">
-                  The cart is shared by every account of your company. Submitting an order creates a
-                  pending request; it does not reserve stock.
+                <span>{t("Shared company cart · order requests do not reserve stock.")}</span>
+                <HelpTooltip label={t("Shared cart and reservation details")} align="right">{t("The cart is shared by every account of your company. Submitting an order creates a pending request; it does not reserve stock.")}
                 </HelpTooltip>
               </span>
             </div>

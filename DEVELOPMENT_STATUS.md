@@ -6,7 +6,7 @@
 
 进入独立工作区，先执行 `git status -sb`、`git log -15 --oneline`、`git diff`。核对最新提交和本表，若新提交尚未回填则按标题与差异核实，勿重复导入。每项 SHA 由下一提交回填。核对 [修订规范](docs/v1-final-freeze/)、[基线](docs/v1/BASELINE.md)、[迁移](docs/v1/MIGRATIONS.md)、[实测](docs/v1/TEST_REPORT.md)、[决策](docs/v1/ADR.md)、[交付门禁](docs/v1/PR_READINESS.md)。只在可确认独立的测试项目上运行测试。旧脚本的删卷清理禁用。
 
-M00 源码与运行基线 cb09c75、日期测试与开发镜像修正 f3a745c。历史补丁审查修复后回归见 74ad58c。下一项 P02.2，在 009 基础上完成四语言 UI 及桌面移动回归，之后再推进 P03。阶段验收、Owner 验收和生产试运行均未完成。尚未推送或创建 PR。
+M00 源码与运行基线 cb09c75、日期测试与开发镜像修正 f3a745c。历史补丁审查修复后回归见 74ad58c。P02.2a 基于 UAT 快照补充四语言核心 UI 与账户偏好接入；完整客户细节翻译及真实桌面移动回归尚待完成，之后再推进 P03。阶段验收、Owner 验收和生产试运行均未完成。尚未推送或创建 PR。
 
 [规则和验收矩阵](docs/v1/RULE_TRACEABILITY.md) · [3C 缺失依据](docs/v1/LEGACY.md) · [隔离 UAT](docs/v1/UAT_RUNBOOK.md)。独立测试 18889、专用 PG 55489。008 前使用合成数据演练，未改动 8087。
 
@@ -18,7 +18,7 @@ M00 源码与运行基线 cb09c75、日期测试与开发镜像修正 f3a745c。
 | P01.1 | 4B-06 | 购物车SKU行数角标及Logo导航 | 本地自动回归通过 | 865401c | 74ad58c 回归，见 TEST_REPORT | 无 |
 | P02 | 4B-06 | 最高管理员及业务经理真实客户视角只读预览 | 本地自动回归通过 | 29e9917、74ad58c | 74ad58c 回归，见 TEST_REPORT | 无 |
 | P02.1 | 4B-06 | 首登改密提醒可跳过、账户设置提醒、迁移008核对 | 本地自动回归通过 | 562397d、f7ed4b7 | 74ad58c 回归，见 TEST_REPORT | 008 隔离升级 |
-| P02.2 | 4B-06 | 客户四语言及英文回退，新增国际化验收 | 开发中 | — | 账户 API、界面及回归 | 009 |
+| P02.2 | 4B-06 | 客户四语言及英文回退，新增国际化验收 | P02.2a 核心界面源码补充，待本机测试 | 本地补丁待提交 | 009 已有；细节翻译、真实集成及浏览器回归尚待验收 | 009（已有） |
 | P03 | 4B-06 | 产品及SKU字段、包装及报关默认值/覆盖 | 待实施 | — | 未验收 | 待核 |
 | P04 | 4B-06 | 图片工作台、拖拽粘贴、批量匹配、人工确认 | 待实施 | — | 未验收 | 待核 |
 | P05 | 4B-06 | CSV/XLSX新增/更新、差异预览、原子导入 | 待实施 | — | 未验收 | 待核 |
@@ -57,3 +57,9 @@ M00 源码与运行基线 cb09c75、日期测试与开发镜像修正 f3a745c。
 | P38 | 4B-09 | 容量、并发、图片和导入压测及性能优化 | 待实施 | — | 未验收 | 待核 |
 | P39 | RC | RC全功能集成、隔离真实环境、真实设备/内部验收准备 | 待实施 | — | 未验收 | 待核 |
 | P40 | RC | 试运行准备、生产配置核验、缺陷修复及发布材料；真实试运行和正式发布仍须Owner批准 | 待实施 | — | 未验收 | 待核 |
+
+
+### P02.2b — localized customer transaction controls (patch delivery)
+- Extends P02.2a with customer calendar, ISO country selector, cart validations, known authentication/system messages and dynamic accessibility labels. Stable shipping identifiers are no longer translated. Internal/default English calendar remains unchanged.
+- No schema/API change. No production deployment, no GitHub push. Unknown content remains English by design; four-language full UI/UAT and real browser/DB regression remain pending.
+- Adds unit assertions and Real Playwright cart locale/draft retention assertions. P03 packaging/customs metadata still pending.

@@ -274,6 +274,22 @@ test('admin creates catalogue and stock, customer browses authorised products', 
   const productCard = page.getByTestId('catalog-product-card').filter({ hasText: productTitle });
   await expect(productCard).toBeVisible({ timeout: 20_000 });
   await expect(productCard).toContainText('$38.00');
+  // Preserve search and account/cart state while switching four customer locales.
+  const localePicker = page.getByTestId('customer-language');
+  await page.getByTestId('catalog-search').fill(productCode);
+  for (const [locale, title] of [['zh-CN','商品目录'], ['es','Catálogo'], ['fr','Catalogue'], ['en','Catalogue']] as const) {
+    await localePicker.selectOption(locale);
+    await expect(localePicker).toHaveValue(locale);
+    await expect(page.getByTestId('real-tab-catalog')).toContainText(title);
+    await expect(page.getByTestId('catalog-search')).toHaveValue(productCode);
+  }
+  await localePicker.selectOption('fr');
+  await expect(localePicker).toHaveValue('fr');
+  await page.reload();
+  await expect(page.getByTestId('customer-language')).toHaveValue('fr');
+  await page.getByTestId('customer-language').selectOption('en');
+  await expect(page.getByTestId('customer-language')).toHaveValue('en');
+  await page.getByTestId('catalog-search').fill('');
   await screenshot(page, `customer-catalog-${testInfo.project.name}`);
   const columns = await page.getByTestId('catalog-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
   expect(columns).toBe(mobileProject ? 2 : 5);

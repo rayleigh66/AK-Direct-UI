@@ -222,6 +222,26 @@ test('customer A and B share a cart, submit a real order and the salesperson see
   await chooseExpectedDate();
   await expect(page.getByTestId('delivery-date-display')).toHaveText(expectedDisplay);
 
+  // Locale changes must not change the real order draft, ISO values or cart lines.
+  const language = page.getByTestId('customer-language');
+  await language.selectOption('fr');
+  await expect(language).toHaveValue('fr');
+  await expect(country).toHaveValue(/USA.*États-Unis/);
+  await expect(dateTrigger).toHaveAttribute('data-value', expectedDate);
+  await expect(page.getByTestId('delivery-date-display')).toHaveText(new Intl.DateTimeFormat('fr', {
+    month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+  }).format(expectedDateObject));
+  await expect(page.locator('[data-testid="delivery-method"][data-method="Sea"]')).toHaveClass(/border-slate-900/);
+  await expect(finalItem.getByTestId('cart-quantity-input')).toHaveValue('12');
+  await dateTrigger.click();
+  await expect(page.getByTestId('delivery-date-month')).toHaveText(new Intl.DateTimeFormat('fr', {
+    month: 'long', year: 'numeric', timeZone: 'UTC',
+  }).format(expectedDateObject));
+  await page.getByTestId('delivery-date-cancel').click();
+  await language.selectOption('en');
+  await expect(language).toHaveValue('en');
+  await expect(page.getByTestId('delivery-date-display')).toHaveText(expectedDisplay);
+
   // Clear and re-select through the visible calendar.
   await dateTrigger.click();
   await page.getByTestId('delivery-date-clear').click();

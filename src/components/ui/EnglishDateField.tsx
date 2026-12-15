@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Calendar, ChevronLeft, ChevronRight } from 'lucide-react';
-import { formatEnglishDate, toIsoDateOnly } from '../../utils/dateDisplay';
+import { toIsoDateOnly } from '../../utils/dateDisplay';
+import { customerCalendarMonth, customerCalendarWeekdays, customerDate, customerMessage, customerText, type CustomerLocale } from '../../i18n/customerMessages';
 
 interface EnglishDateFieldProps {
   value: string;
@@ -10,15 +11,8 @@ interface EnglishDateFieldProps {
   required?: boolean;
   min?: string;
   className?: string;
+  locale?: CustomerLocale;
 }
-
-const MONTH_LABEL = new Intl.DateTimeFormat('en-US', {
-  month: 'long',
-  year: 'numeric',
-  timeZone: 'UTC',
-});
-
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 function parseIso(value: string): { year: number; month: number; day: number } | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
@@ -68,9 +62,8 @@ function shiftIso(iso: string, days: number): string {
 }
 
 /**
- * English-only date field with a real, clickable calendar. The closed state is
- * always `Nov 9, 2026` style; the submitted value stays the ISO date-only
- * string. No transparent native input or browser date picker is required.
+ * Clickable calendar. English is the default for existing internal/Mock uses;
+ * customer callers may supply a locale. The value is always ISO date-only.
  */
 export const EnglishDateField: React.FC<EnglishDateFieldProps> = ({
   value,
@@ -80,6 +73,7 @@ export const EnglishDateField: React.FC<EnglishDateFieldProps> = ({
   required,
   min,
   className = '',
+  locale = 'en',
 }) => {
   const [open, setOpen] = useState(false);
   const [view, setView] = useState(() => monthOf(value));
@@ -89,7 +83,8 @@ export const EnglishDateField: React.FC<EnglishDateFieldProps> = ({
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const calendarId = useId();
-  const display = value ? formatEnglishDate(value) : 'Select date';
+  const t = (english: string) => customerText(locale, english);
+  const display = value ? customerDate(locale, value) : t('Select date');
 
   const openCalendar = () => {
     const base = selected || today;
@@ -247,14 +242,14 @@ export const EnglishDateField: React.FC<EnglishDateFieldProps> = ({
         <div
           id={calendarId}
           role="dialog"
-          aria-label={`${ariaLabel} calendar`}
+          aria-label={customerMessage(locale, '{label} calendar', {label: ariaLabel})}
           data-testid={testId ? `${testId}-calendar` : undefined}
           className="absolute left-0 top-[calc(100%+6px)] z-[90] w-[292px] max-w-[calc(100vw-24px)] rounded-2xl border border-[var(--line)] bg-white p-3 shadow-2xl"
         >
           <div className="flex items-center justify-between gap-1">
             <button
               type="button"
-              aria-label="Previous month"
+              aria-label={t('Previous month')}
               data-testid={testId ? `${testId}-prev-month` : undefined}
               onClick={() => moveMonth(-1)}
               className="grid h-8 w-8 place-items-center rounded-lg border border-[var(--line)] text-[var(--ink)] hover:bg-[var(--subtle-bg)]"
@@ -265,11 +260,11 @@ export const EnglishDateField: React.FC<EnglishDateFieldProps> = ({
               className="text-xs font-extrabold"
               data-testid={testId ? `${testId}-month` : undefined}
             >
-              {MONTH_LABEL.format(new Date(Date.UTC(view.year, view.month, 1)))}
+              {customerCalendarMonth(locale, view.year, view.month)}
             </div>
             <button
               type="button"
-              aria-label="Next month"
+              aria-label={t('Next month')}
               data-testid={testId ? `${testId}-next-month` : undefined}
               onClick={() => moveMonth(1)}
               className="grid h-8 w-8 place-items-center rounded-lg border border-[var(--line)] text-[var(--ink)] hover:bg-[var(--subtle-bg)]"
@@ -279,13 +274,13 @@ export const EnglishDateField: React.FC<EnglishDateFieldProps> = ({
           </div>
 
           <div className="mt-2 grid grid-cols-7 gap-1 text-center text-[9px] font-bold uppercase tracking-wide text-[var(--muted)]">
-            {WEEKDAYS.map(day => (
-              <div key={day} className="py-1">
-                {day.slice(0, 1)}
+            {customerCalendarWeekdays(locale).map((day, index) => (
+              <div key={index} className="py-1">
+                {day}
               </div>
             ))}
           </div>
-          <div className="grid grid-cols-7 gap-1" role="group" aria-label="Calendar days">
+          <div className="grid grid-cols-7 gap-1" role="group" aria-label={t('Calendar days')}>
             {days.map((iso, index) =>
               iso ? (
                 <button
@@ -293,7 +288,7 @@ export const EnglishDateField: React.FC<EnglishDateFieldProps> = ({
                   type="button"
                   data-date={iso}
                   data-testid={testId ? `${testId}-day-${iso}` : undefined}
-                  aria-label={formatEnglishDate(iso)}
+                  aria-label={customerDate(locale, iso)}
                   aria-pressed={iso === selected}
                   disabled={Boolean(min && iso < min)}
                   tabIndex={iso === activeIso ? 0 : -1}
@@ -324,7 +319,7 @@ export const EnglishDateField: React.FC<EnglishDateFieldProps> = ({
               disabled={Boolean(min && today < min)}
               className="min-h-[32px] rounded-lg px-2 text-[11px] font-bold text-[var(--orange-deep)] hover:bg-[var(--orange-pale)] disabled:opacity-40"
             >
-              Today
+              {t('Today')}
             </button>
             <div className="flex gap-1">
               {value && (
@@ -337,7 +332,7 @@ export const EnglishDateField: React.FC<EnglishDateFieldProps> = ({
                   }}
                   className="min-h-[32px] rounded-lg px-2 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
                 >
-                  Clear date
+                  {t('Clear date')}
                 </button>
               )}
               <button
@@ -346,7 +341,7 @@ export const EnglishDateField: React.FC<EnglishDateFieldProps> = ({
                 onClick={() => close()}
                 className="min-h-[32px] rounded-lg px-2 text-[11px] font-semibold text-[var(--muted)] hover:bg-[var(--subtle-bg)]"
               >
-                Cancel
+                {t('Cancel')}
               </button>
             </div>
           </div>

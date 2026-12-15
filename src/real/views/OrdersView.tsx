@@ -1,3 +1,5 @@
+import { useCustomerLanguage } from '../../i18n/customerLanguage';
+import { customerUsd, customerDate, customerMessage, customerSystemNote } from '../../i18n/customerMessages';
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ClipboardList, RefreshCw, ShieldAlert } from 'lucide-react';
 import { AuthApiError } from '../../auth/api';
@@ -49,6 +51,7 @@ function pieces(order: OrderView): number {
 }
 
 export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = ({ scope }) => {
+  const { t, locale } = useCustomerLanguage();
   const [orders, setOrders] = useState<OrderView[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -94,9 +97,12 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
     (body as HTMLElement | null)?.scrollTo?.({ top: 0, behavior: 'smooth' });
   }, [notice, actionError]);
 
-  const text = (en: string, zh: string) => (scope === 'customer' ? en : language === 'zh' ? zh : en);
+  const displayDate = (value: string | null | undefined) => scope === 'customer' ? customerDate(locale, value) : formatEnglishDate(value);
+  const displayDateTime = (value: string | null | undefined) => scope === 'customer' ? customerDate(locale, value, true) : formatEnglishDateTime(value);
+  const displayUsd = (cents: number) => scope === 'customer' ? customerUsd(locale, cents) : usdFromCents(cents);
+  const text = (en: string, zh: string) => (scope === 'customer' ? t(en) : language === 'zh' ? zh : en);
   const localizedError = (value: string) =>
-    scope === 'customer' || language === 'en' || /[\u3400-\u9fff]/.test(value)
+    scope === 'customer' ? t(value) : language === 'en' || /[\u3400-\u9fff]/.test(value)
       ? value
       : '操作失败，请重试或联系管理员。';
 
@@ -278,7 +284,7 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
         .map(line => ({ skuId: line.skuId, quantity: Number(lineDrafts[line.skuId]) }))
         .filter((line, index) => line.quantity !== detail.lines[index].quantity);
       if (!changed.length) {
-        setActionError(text('Change at least one quantity first.', '请先修改至少一个数量。'));
+        setActionError(scope === 'customer' ? 'Change at least one quantity first.' : text('Change at least one quantity first.', '请先修改至少一个数量。'));
         return;
       }
       const updated = await modifyOrderLines(detail.id, detail.revision, changed);
@@ -287,7 +293,7 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
         Object.fromEntries(updated.lines.map(line => [line.skuId, String(line.quantity)]))
       );
       setNotice(
-        text(
+        scope === 'customer' ? 'Order quantities updated. Reference total recalculated.' : text(
           'Order quantities updated. Reference total recalculated.',
           '订单数量已更新，参考总额已重新计算。'
         )
@@ -316,7 +322,7 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
       );
       setDetail(updated);
       setCancelOpen(false);
-      setNotice(text('Order cancelled.', '订单已取消。'));
+      setNotice(scope === 'customer' ? 'Order cancelled.' : text('Order cancelled.', '订单已取消。'));
       await loadList();
     } catch (err) {
       setActionError(
@@ -393,8 +399,8 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
       setRejectReason('');
       setNotice(
         outcome === 'ACCEPTED'
-          ? text('Plan accepted. Sales can now confirm the order.', '方案已认可，业务员现在可以确认订单。')
-          : text('Plan returned to sales.', '方案已退回业务员。')
+          ? (scope === 'customer' ? 'Plan accepted. Sales can now confirm the order.' : text('Plan accepted. Sales can now confirm the order.', '方案已认可，业务员现在可以确认订单。'))
+          : (scope === 'customer' ? 'Plan returned to sales.' : text('Plan returned to sales.', '方案已退回业务员。'))
       );
       await loadList();
     } catch (err) {
@@ -620,7 +626,7 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                   )}
                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
                     <div className="text-slate-400">{text('Created', '创建时间')}</div>
-                    <div className="font-semibold">{formatEnglishDate(company.createdAt)}</div>
+                    <div className="font-semibold">{displayDate(company.createdAt)}</div>
                   </div>
                 </>
               )}
@@ -634,7 +640,7 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                 <span className="font-mono font-bold">{order.orderNo}</span>
                 <OrderStatusBadge status={order.status as OrderStatus} language={language} />
                 <span className="ml-auto text-slate-500">
-                  {formatEnglishDate(order.submittedAt)}
+                  {displayDate(order.submittedAt)}
                 </span>
               </div>
               <div className="mt-2 grid gap-1 text-slate-600">
@@ -644,11 +650,11 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                 </div>
                 <div>
                   {text('Reference total', '参考总额')}{' '}
-                  {usdFromCents(order.referenceTotalCents)}
+                  {displayUsd(order.referenceTotalCents)}
                 </div>
                 <div>
                   {text('Expected ship', '预计发货')}{' '}
-                  {formatEnglishDate(order.expectedShipDate)}
+                  {displayDate(order.expectedShipDate)}
                 </div>
               </div>
             </div>
@@ -707,7 +713,7 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
 
       {notice && (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
-          {notice}
+          {scope === 'customer' ? t(notice) : notice}
         </div>
       )}
       {actionError && (
@@ -750,7 +756,7 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                 <span className="font-mono font-bold">{order.orderNo}</span>
                 <OrderStatusBadge
                   status={order.status as OrderStatus}
-                  language={scope === 'customer' ? 'en' : language}
+                  language={scope === 'customer' ? 'en' : language} customerLocale={scope === 'customer' ? locale : undefined}
                   testId={`internal-order-status-${order.id}`}
                 />
                 {isInternal(order) &&
@@ -774,18 +780,18 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                       {order.company.customerCode} · {order.company.shortName}
                     </span>
                   ))}
-                <span className="ml-auto text-slate-500">{formatEnglishDate(order.submittedAt)}</span>
+                <span className="ml-auto text-slate-500">{displayDate(order.submittedAt)}</span>
               </div>
               <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-600">
                 <span>
                   {order.lines.length} {text('lines', '行')} · {pieces(order)} PCS
                 </span>
                 <span>
-                  {text('Reference', '参考')} {usdFromCents(order.referenceTotalCents)}
+                  {text('Reference', '参考')} {displayUsd(order.referenceTotalCents)}
                 </span>
                 <span>
                   {order.shippingMethod} · {order.destinationCountryAlpha3} ·{' '}
-                  {formatEnglishDate(order.expectedShipDate)}
+                  {displayDate(order.expectedShipDate)}
                 </span>
                 {isInternal(order) && (
                   <span>{text('Buyer', '下单人')} {order.submittedByUsername}</span>
@@ -808,11 +814,11 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                 </div>
                 <OrderStatusBadge
                   status={detail.status as OrderStatus}
-                  language={scope === 'customer' ? 'en' : language}
+                  language={scope === 'customer' ? 'en' : language} customerLocale={scope === 'customer' ? locale : undefined}
                 />
                 <span className="text-[11px] text-slate-500">
                   {text('Revision', '版本')} {detail.revision} ·{' '}
-                  {text('updated', '更新于')} {formatEnglishDate(detail.updatedAt)}
+                  {text('updated', '更新于')} {displayDate(detail.updatedAt)}
                 </span>
                 {scope === 'customer' && (
                   <button
@@ -897,16 +903,16 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                           }
                           className="ml-1 w-20 h-9 px-2 rounded-lg border border-slate-300 text-center"
                           testId="order-line-qty"
-                          ariaLabel={text(`Quantity for ${line.skuCode}`, `${line.skuCode} 的数量`)}
+                          ariaLabel={scope === 'customer' ? customerMessage(locale, 'Quantity for {sku}', {sku: line.skuCode}) : text(`Quantity for ${line.skuCode}`, `${line.skuCode} 的数量`)}
                         />
                       </label>
                     ) : (
                       <span className="font-semibold">{line.quantity} PCS</span>
                     )}
                     <span className="w-24 text-right">
-                      <div className="font-bold">{usdFromCents(line.lineReferenceCents)}</div>
+                      <div className="font-bold">{displayUsd(line.lineReferenceCents)}</div>
                       <div className="text-[10px] text-slate-400">
-                        {usdFromCents(line.referenceUnitPriceCents)} / pc
+                        {displayUsd(line.referenceUnitPriceCents)} / pc
                       </div>
                     </span>
                   </div>
@@ -914,13 +920,13 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                 <div className="flex items-center justify-end gap-3 text-xs pt-1">
                   <span className="text-slate-500">{text('Reference total', '参考总额')}</span>
                   <span className="text-base font-extrabold text-[#ff681e]">
-                    {usdFromCents(detail.referenceTotalCents)}
+                    {displayUsd(detail.referenceTotalCents)}
                   </span>
                 </div>
                 <p className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500">
                   <span>{text('Reference prices only.', '仅为参考报价。')}</span>
                   <HelpTooltip label={text('Reference pricing details', '参考价格说明')} align="right">
-                    {detail.priceNote}
+                    {scope === 'customer' ? t(detail.priceNote) : detail.priceNote}
                   </HelpTooltip>
                 </p>
               </div>
@@ -941,7 +947,7 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                       {text('Price approval', '价格审批')}: {detail.currentPlan.priceApprovalStatus}
                     </span>
                     <span className="ml-auto font-extrabold text-[#ff681e]">
-                      {usdFromCents(detail.currentPlan.totalCents)}
+                      {displayUsd(detail.currentPlan.totalCents)}
                     </span>
                   </div>
                   <div className="space-y-1">
@@ -958,10 +964,10 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                         </span>
                         <span>{line.quantity} PCS</span>
                         <span className="w-20 text-right">
-                          {usdFromCents(line.unitPriceCents)} / pc
+                          {displayUsd(line.unitPriceCents)} / pc
                         </span>
                         <span className="w-24 text-right font-bold">
-                          {usdFromCents(line.lineTotalCents)}
+                          {displayUsd(line.lineTotalCents)}
                         </span>
                         {line.priceChanged && (
                           <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
@@ -990,7 +996,7 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                   {detail.acceptance && (
                     <div className="rounded-lg bg-emerald-50 p-2 text-emerald-800">
                       {text('Buyer acceptance', '采购认可')}: {detail.acceptance.outcome} ·{' '}
-                      {formatEnglishDate(detail.acceptance.decidedAt)}
+                      {displayDate(detail.acceptance.decidedAt)}
                     </div>
                   )}
                   {detail.currentPlan.status === 'REJECTED' &&
@@ -1053,7 +1059,7 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-bold">{text('Confirmed order', '已确认订单')}</span>
                     <span className="ml-auto text-base font-extrabold">
-                      {usdFromCents(detail.confirmation.finalTotalCents)}
+                      {displayUsd(detail.confirmation.finalTotalCents)}
                     </span>
                   </div>
                   {detail.confirmation.reservation && (
@@ -1073,11 +1079,11 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                       </div>
                       <div>
                         {text('Expires', '到期')}:{' '}
-                        {formatEnglishDateTime(detail.confirmation.reservation.expiresAt)}
+                        {displayDateTime(detail.confirmation.reservation.expiresAt)}
                       </div>
                       <div>
                         {text('Hard deadline', '最迟期限')}:{' '}
-                        {formatEnglishDateTime(detail.confirmation.reservation.hardDeadlineAt)}
+                        {displayDateTime(detail.confirmation.reservation.hardDeadlineAt)}
                       </div>
                       <div>
                         {text('Approved extension', '已批延期')}:{' '}
@@ -1379,10 +1385,10 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                   <div className="text-slate-400">{text('Delivery', '交付')}</div>
                   <div className="font-semibold">
                     {scope === 'customer'
-                      ? detail.shippingMethod
+                      ? t(detail.shippingMethod)
                       : shippingMethodLabel(detail.shippingMethod, language)}{' '}
                     · {detail.destinationCountryAlpha3} ·{' '}
-                    {text('expected ship', '预计发货')} {formatEnglishDate(detail.expectedShipDate)}
+                    {text('expected ship', '预计发货')} {displayDate(detail.expectedShipDate)}
                   </div>
                   {detail.shippingRequirements && (
                     <div className="text-slate-600 mt-1">{detail.shippingRequirements}</div>
@@ -1390,7 +1396,7 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                 </div>
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
                   <div className="text-slate-400">{text('Status note', '状态说明')}</div>
-                  <div className="text-slate-600">{detail.customerVisibleNote}</div>
+                  <div className="text-slate-600">{scope === 'customer' ? customerSystemNote(locale, detail.customerVisibleNote) : detail.customerVisibleNote}</div>
                   {detail.cancelReason && (
                     <div className="text-rose-700 mt-1">
                       {text('Cancellation', '取消原因')}: {detail.cancelReason}
@@ -1424,7 +1430,7 @@ export const OrdersView: React.FC<{ scope: 'customer' | 'sales' | 'admin' }> = (
                       {'actorLabel' in event && (
                         <span className="text-slate-400">{text('by', '由')} {event.actorLabel}</span>
                       )}
-                      <span className="ml-auto text-slate-400">{formatEnglishDate(event.createdAt)}</span>
+                      <span className="ml-auto text-slate-400">{displayDate(event.createdAt)}</span>
                     </div>
                   ))}
                 </div>

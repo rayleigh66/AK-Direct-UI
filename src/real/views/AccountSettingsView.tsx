@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useCustomerLanguage } from '../../i18n/customerLanguage';
 import { ShieldCheck } from 'lucide-react';
 import { changePassword, type AuthUserDto } from '../../auth/api';
 import { useInternalLanguage } from '../internalLanguage';
@@ -6,7 +7,8 @@ import { useInternalLanguage } from '../internalLanguage';
 export const AccountSettingsView: React.FC<{ user: AuthUserDto; onUserChange: (user: AuthUserDto) => void }> = ({ user, onUserChange }) => {
   const { language } = useInternalLanguage();
   const zh = user.type === 'internal' && language === 'zh';
-  const t = (en: string, cn: string) => zh ? cn : en;
+  const customer = useCustomerLanguage();
+  const t = (en: string, cn: string) => user.type === 'customer' ? customer.t(en) : zh ? cn : en;
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -35,7 +37,7 @@ export const AccountSettingsView: React.FC<{ user: AuthUserDto; onUserChange: (u
         <label className="block text-xs font-semibold">{t('New password', '新密码')}<input type="password" autoComplete="new-password" required value={next} onChange={e=>setNext(e.target.value)} className={inputClass}/></label>
         <p className="text-xs text-[var(--muted)]">{t('At least 12 characters with a letter and a number.', '至少12个字符，包含字母及数字。')}</p>
         <label className="block text-xs font-semibold">{t('Confirm new password', '确认新密码')}<input type="password" autoComplete="new-password" required value={confirm} onChange={e=>setConfirm(e.target.value)} className={inputClass}/></label>
-        {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
+        {error && <p role="alert" className="text-sm text-rose-700">{user.type === 'customer' ? customer.t(error) : error}</p>}
         {saved && <p role="status" className="text-sm text-emerald-700">{t('Password updated.', '密码已更新。')}</p>}
         <button type="submit" disabled={busy} className="rounded-xl bg-[#151515] px-5 py-3 text-sm font-semibold text-white disabled:opacity-50">{busy ? t('Saving…','保存中…') : t('Save password','保存密码')}</button>
       </form>

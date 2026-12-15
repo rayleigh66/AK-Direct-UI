@@ -12,6 +12,8 @@ import {
   Upload,
   Users,
 } from 'lucide-react';
+import { CustomerLanguageSelect, useCustomerLanguage } from '../i18n/customerLanguage';
+import { customerMessage } from '../i18n/customerMessages';
 import type { AuthUserDto } from '../auth/api';
 import { CustomerCatalogView } from './views/CustomerCatalogView';
 import { AccountSettingsView } from './views/AccountSettingsView';
@@ -67,6 +69,7 @@ const TAB_LABELS: Record<TabKey, { en: string; zh: string; icon: React.ReactNode
 
 const CartBadge: React.FC<{ onOpen: () => void }> = ({ onOpen }) => {
   const { cart } = useRealCart();
+  const { t, locale } = useCustomerLanguage();
   const count = cart?.itemCount ?? 0;
   const badge = formatCartBadge(count);
   if (!cart) return null;
@@ -75,7 +78,7 @@ const CartBadge: React.FC<{ onOpen: () => void }> = ({ onOpen }) => {
       type="button"
       onClick={onOpen}
       data-testid="cart-badge"
-      aria-label={`Cart, ${count} ${count === 1 ? 'SKU line' : 'SKU lines'}`}
+      aria-label={customerMessage(locale, count === 1 ? 'Cart, {count} SKU line' : 'Cart, {count} SKU lines', {count})}
       className="fo-btn flex min-h-[42px] items-center gap-2 border-[var(--line)] bg-white text-[var(--ink)]"
     >
       <span className="relative">
@@ -89,7 +92,7 @@ const CartBadge: React.FC<{ onOpen: () => void }> = ({ onOpen }) => {
           </span>
         )}
       </span>
-      <span className="hidden sm:inline">Cart</span>
+      <span className="hidden sm:inline">{t('Cart')}</span>
     </button>
   );
 };
@@ -114,7 +117,9 @@ const CustomerWorkspaceShell: React.FC<{
   setActiveTab: (tab: TabKey) => void;
   renderTab: () => React.ReactNode;
   onBrowseCatalogue: () => void;
-}> = ({ user, onSignOut, tabs, activeTab, setActiveTab, renderTab, onBrowseCatalogue }) => (
+}> = ({ user, onSignOut, tabs, activeTab, setActiveTab, renderTab, onBrowseCatalogue }) => {
+  const { t } = useCustomerLanguage();
+  return (
   <div className="flex min-h-screen flex-col bg-[var(--bg)] text-[var(--ink)]">
     <header className="sticky top-0 z-40 border-b border-[var(--line)] bg-white/95 backdrop-blur">
       <div className="mx-auto flex w-full max-w-[1660px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-10">
@@ -122,10 +127,11 @@ const CustomerWorkspaceShell: React.FC<{
           <BrandLockup
             testId="brand-lockup"
             onClick={onBrowseCatalogue}
-            actionLabel="AOKING Direct — Return to catalogue"
+            actionLabel={t('AOKING Direct — Return to catalogue')}
           />
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <CustomerLanguageSelect />
           <CartBadge onOpen={() => setActiveTab('cart')} />
           <div
             data-testid="real-user-meta"
@@ -137,18 +143,18 @@ const CustomerWorkspaceShell: React.FC<{
           <button
             type="button"
             onClick={() => void onSignOut()}
-            aria-label="Sign out"
+            aria-label={t('Sign out')}
             className="fo-btn flex min-h-[42px] items-center gap-2"
           >
             <LogOut className="w-4 h-4" />
-            <span className="hidden sm:inline">Sign out</span>
+            <span className="hidden sm:inline">{t('Sign out')}</span>
           </button>
         </div>
       </div>
       {tabs.length > 1 && (
         <nav
           className="mx-auto flex w-full max-w-[1660px] gap-1 overflow-x-auto px-3 pb-2 sm:px-6 lg:px-10"
-          aria-label="Customer sections"
+          aria-label={t('Customer sections')}
         >
           {tabs.map(tab => {
             const label = TAB_LABELS[tab];
@@ -167,7 +173,7 @@ const CustomerWorkspaceShell: React.FC<{
                 }`}
               >
                 <span className={active ? 'text-[var(--orange)]' : ''}>{label.icon}</span>
-                {label.en}
+                {t(label.en)}
               </button>
             );
           })}
@@ -179,7 +185,8 @@ const CustomerWorkspaceShell: React.FC<{
       {renderTab()}
     </main>
   </div>
-);
+  );
+};
 
 const InternalWorkspaceShell: React.FC<{
   user: AuthUserDto;
@@ -437,10 +444,11 @@ export const RealWorkspace: React.FC<{
 
 export const LoadingBlock: React.FC<{ label?: string }> = ({ label = 'Loading…' }) => {
   const { language } = useInternalLanguage();
+  const customer = useCustomerLanguage();
   return (
     <div className="flex items-center gap-2 py-10 text-xs text-[var(--muted)] justify-center">
       <RefreshCw className="w-4 h-4 animate-spin" />
-      {translateInternalText(label, language)}
+      {customer.active ? customer.t(label) : translateInternalText(label, language)}
     </div>
   );
 };
@@ -450,7 +458,8 @@ export const ErrorBlock: React.FC<{ message: string; onRetry?: () => void }> = (
   onRetry,
 }) => {
   const { t, language } = useInternalLanguage();
-  const needsChineseSummary = language === 'zh' && !/[\u3400-\u9fff]/.test(message);
+  const customer = useCustomerLanguage();
+  const needsChineseSummary = !customer.active && language === 'zh' && !/[\u3400-\u9fff]/.test(message);
   return (
     <div
       role="alert"
@@ -465,7 +474,7 @@ export const ErrorBlock: React.FC<{ message: string; onRetry?: () => void }> = (
           </details>
         </div>
       ) : (
-        <span className="flex-1">{message}</span>
+        <span className="flex-1">{customer.active ? customer.t(message) : message}</span>
       )}
       {onRetry && (
         <button
@@ -473,7 +482,7 @@ export const ErrorBlock: React.FC<{ message: string; onRetry?: () => void }> = (
           onClick={onRetry}
           className="rounded-lg bg-rose-600 px-3 py-1.5 font-semibold text-white"
         >
-          {t('Retry', '重试')}
+          {customer.active ? customer.t('Retry') : t('Retry', '重试')}
         </button>
       )}
     </div>

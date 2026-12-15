@@ -171,3 +171,8 @@ export async function logout(): Promise<void> {
 export function resetCsrfForTests(): void {
   csrfToken = null;
 }
+
+/** Account-scoped preference. The account ID is a stale-tab precondition, not a target selector. */
+export function saveCustomerLocale(locale: NonNullable<AuthUserDto['preferredLocale']>, expectedAccountId: string) {
+  return apiJson<{ locale: NonNullable<AuthUserDto['preferredLocale']> }>('PUT', '/api/auth/locale', { locale, expectedAccountId });
+}

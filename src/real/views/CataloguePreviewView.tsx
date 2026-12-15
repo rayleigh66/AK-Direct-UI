@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { CustomerLanguageSelect, PreviewLanguageProvider } from '../../i18n/customerLanguage';
 import { Eye, RefreshCw } from 'lucide-react';
 import { listCataloguePreviewCompanies, type CataloguePreviewCompany } from '../api';
 import { CustomerCatalogView } from './CustomerCatalogView';
@@ -45,6 +46,6 @@ export const CataloguePreviewView: React.FC = () => {
       </label>
       <button type="button" data-testid="preview-refresh" disabled={!companyId} onClick={() => setRevision(r => r + 1)} className="fo-btn flex min-h-10 items-center gap-2 disabled:opacity-40"><RefreshCw className="h-4 w-4" />{t('Refresh catalogue', '刷新产品')}</button>
     </div>
-    {companyId ? <CustomerCatalogView key={`${companyId}:${revision}`} previewCompanyId={companyId} /> : <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">{companies.length ? t('Select a company to preview its authorised catalogue.', '选择客户企业，查看其授权商品目录。') : t('No active customer companies.', '暂无启用的客户企业。')}</p>}
+    {companyId ? <PreviewLanguageProvider><div className="flex justify-end"><CustomerLanguageSelect /></div><CustomerCatalogView key={`${companyId}:${revision}`} previewCompanyId={companyId} /></PreviewLanguageProvider> : <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">{companies.length ? t('Select a company to preview its authorised catalogue.', '选择客户企业，查看其授权商品目录。') : t('No active customer companies.', '暂无启用的客户企业。')}</p>}
   </section>;
 };
