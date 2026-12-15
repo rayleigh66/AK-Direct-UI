@@ -674,6 +674,9 @@ describeDb('authentication, RBAC and session isolation', () => {
     expect(audit.rowCount).toBe(4);
     await expect(pool.query("UPDATE customer_users SET preferred_locale = 'xx' WHERE id=$1", [id]))
       .rejects.toMatchObject({ code: '23514' });
+    // Remove the synthetic sibling so later account-listing assertions still
+    // describe the seeded company exactly.
+    await pool.query('DELETE FROM customer_users WHERE id = $1', [siblingId]);
   });
 
   it('allows first-login reminder dismissal without changing the password and persists it across logins', async () => {
