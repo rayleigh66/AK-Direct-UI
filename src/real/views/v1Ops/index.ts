@@ -1,0 +1,24 @@
+/**
+ * P09–P11/P16 ops views. Mounted by Lead in RealWorkspace under the tab keys:
+ * `security`, `team`, `customer-requests`, `workbench`, `notifications`,
+ * `order-deletion` (see the handoff notes for props/permission mapping).
+ */
+export { SecurityCenterView, type SecurityCenterViewProps } from './SecurityCenterView';
+export { AccountSecurityPanel, type AccountSecurityPanelProps } from './AccountSecurityPanel';
+export { TeamView, type TeamViewProps } from './TeamView';
+export { CustomerRequestsView, type CustomerRequestsViewProps } from './CustomerRequestsView';
+export {
+  OrderDeletionView,
+  OrderDeletePanel,
+  type OrderDeletionViewProps,
+  type OrderDeletePanelProps,
+} from './OrderDeletionView';
+export { NotificationsView, type NotificationsViewProps } from './NotificationsView';
+export { WorkbenchView, type WorkbenchViewProps } from './WorkbenchView';
+export {
+  CustomerNotificationsView,
+  CustomerNotificationBell,
+  type CustomerNotificationsViewProps,
+  type CustomerNotificationBellProps,
+} from './CustomerNotifications';
+export { useMyMfaState } from './useMyMfa';

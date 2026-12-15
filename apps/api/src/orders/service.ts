@@ -1,4 +1,5 @@
 import { brandAccess } from '../catalog/visibility.js';
+import { frozenSkuError } from '../inventory/freeze.js';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { DbPool } from '../db/pool.js';
@@ -110,6 +111,7 @@ interface CartLineRow {
   brand_id: string;
   brand_granted: boolean;
   available: string;
+  active_freeze_id: string | null;
 }
 
 const CART_LINES_FOR_ORDER = `
@@ -120,7 +122,9 @@ const CART_LINES_FOR_ORDER = `
          GREATEST(COALESCE(
            (SELECT SUM(b.on_hand - b.reserved - b.unsellable)
             FROM inventory_balances b WHERE b.sku_id = s.id), 0
-         ), 0)::text AS available
+         ), 0)::text AS available,
+         (SELECT f.id FROM inventory_sku_freezes f
+          WHERE f.sku_id = s.id AND f.status = 'ACTIVE' LIMIT 1) AS active_freeze_id
   FROM cart_items ci
   JOIN product_skus s ON s.id = ci.sku_id
   JOIN products p ON p.id = s.product_id
@@ -140,6 +144,9 @@ function assertLineOrderable(row: CartLineRow, quantity: number): void {
   }
   if (row.sellable_status !== 'active') {
     throw new HttpError(422, 'sku_unavailable', `SKU ${row.sku_code} is discontinued.`);
+  }
+  if (row.active_freeze_id) {
+    throw frozenSkuError(row.sku_code, { freezeId: row.active_freeze_id, context: 'order_submit' });
   }
   if (!Number.isInteger(quantity) || quantity < SKU_MOQ) {
     throw new HttpError(
@@ -446,7 +453,9 @@ export async function listCustomerOrders(
 ): Promise<CustomerOrderDto[]> {
   const companyId = requireCustomerCompany(auth);
   const rows = await pool.query<OrderRow>(
-    `${ORDER_SELECT} WHERE o.company_id = $1 ORDER BY o.submitted_at DESC, o.id`,
+    `${ORDER_SELECT} WHERE o.company_id = $1
+       AND o.soft_deleted_at IS NULL AND o.archived_at IS NULL
+     ORDER BY o.submitted_at DESC, o.id`,
     [companyId]
   );
   const result: CustomerOrderDto[] = [];
@@ -462,10 +471,11 @@ export async function getCustomerOrder(
   orderId: string
 ): Promise<CustomerOrderDto> {
   const companyId = requireCustomerCompany(auth);
-  const row = await orderRow(pool, 'WHERE o.id = $1 AND o.company_id = $2', [
-    orderId,
-    companyId,
-  ]);
+  const row = await orderRow(
+    pool,
+    'WHERE o.id = $1 AND o.company_id = $2 AND o.soft_deleted_at IS NULL AND o.archived_at IS NULL',
+    [orderId, companyId]
+  );
   if (!row) throw new HttpError(404, 'order_not_found', 'Order not found.');
   return buildCustomerOrder(pool, row, auth.user.id);
 }
@@ -482,6 +492,7 @@ interface OrderSkuStateRow {
   published: boolean;
   brand_granted: boolean;
   available: string;
+  active_freeze_id?: string | null;
 }
 
 async function requireOrderLinesOrderable(
@@ -496,7 +507,9 @@ async function requireOrderLinesOrderable(
             GREATEST(COALESCE(
               (SELECT SUM(b.on_hand - b.reserved - b.unsellable)
                FROM inventory_balances b WHERE b.sku_id = s.id), 0
-            ), 0)::text AS available
+            ), 0)::text AS available,
+            (SELECT f.id FROM inventory_sku_freezes f
+             WHERE f.sku_id = s.id AND f.status = 'ACTIVE' LIMIT 1) AS active_freeze_id
      FROM product_skus s
      JOIN products p ON p.id = s.product_id
      WHERE s.id = ANY($1::uuid[])`,
@@ -514,6 +527,9 @@ async function requireOrderLinesOrderable(
     }
     if (state.sellable_status !== 'active') {
       throw new HttpError(422, 'sku_unavailable', `SKU ${state.sku_code} is discontinued.`);
+    }
+    if (state.active_freeze_id) {
+      throw frozenSkuError(state.sku_code, { freezeId: state.active_freeze_id, context: 'order_lines' });
     }
     if (!state.brand_granted) {
       throw new HttpError(
@@ -821,10 +837,25 @@ function canReadAssignedOrders(auth: AuthContext): boolean {
   return auth.user.permissions.includes('sales.read_assigned');
 }
 
+export interface ListOrdersOptions {
+  /** Include logically deleted orders (requires orders.read_all / orders.delete.approve). */
+  includeDeleted?: boolean;
+  /** Include archived orders (requires orders.read_all / orders.delete.approve). */
+  includeArchived?: boolean;
+}
+
+function canReadOrderHistory(auth: AuthContext): boolean {
+  return (
+    auth.user.permissions.includes('orders.read_all') ||
+    auth.user.permissions.includes('orders.delete.approve')
+  );
+}
+
 async function listInternalOrders(
   pool: DbPool,
   auth: AuthContext,
-  mode: 'sales' | 'admin'
+  mode: 'sales' | 'admin',
+  options: ListOrdersOptions = {}
 ): Promise<InternalOrderDto[]> {
   if (auth.user.type !== 'internal') {
     throw new HttpError(403, 'forbidden', 'An internal session is required.');
@@ -837,11 +868,27 @@ async function listInternalOrders(
   if (!readAll && !(mode === 'sales' && readAssigned)) {
     throw new HttpError(403, 'forbidden', 'You do not have access to customer orders.');
   }
+  const includeDeleted = options.includeDeleted === true;
+  const includeArchived = options.includeArchived === true;
+  if ((includeDeleted || includeArchived) && !canReadOrderHistory(auth)) {
+    throw new HttpError(
+      403,
+      'forbidden',
+      'Reading deleted or archived order history requires orders.read_all or orders.delete.approve.'
+    );
+  }
+  // Default lists hide logically deleted and archived orders; history is only
+  // visible with explicit permission and opt-in flags.
+  const filters: string[] = [];
+  if (!includeDeleted) filters.push('o.soft_deleted_at IS NULL');
+  if (!includeArchived) filters.push('o.archived_at IS NULL');
+  const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
   const rows = readAll
-    ? await pool.query<OrderRow>(`${ORDER_SELECT} ORDER BY o.submitted_at DESC, o.id`)
+    ? await pool.query<OrderRow>(`${ORDER_SELECT} ${where} ORDER BY o.submitted_at DESC, o.id`)
     : await pool.query<OrderRow>(
-        `${ORDER_SELECT} WHERE c.assigned_sales_user_id = $1
-         ORDER BY o.submitted_at DESC, o.id`,
+        `${ORDER_SELECT} WHERE c.assigned_sales_user_id = $1${
+          filters.length ? ` AND ${filters.join(' AND ')}` : ''
+        } ORDER BY o.submitted_at DESC, o.id`,
         [auth.user.id]
       );
   const result: InternalOrderDto[] = [];
@@ -851,12 +898,20 @@ async function listInternalOrders(
   return result;
 }
 
-export function listSalesOrders(pool: DbPool, auth: AuthContext): Promise<InternalOrderDto[]> {
-  return listInternalOrders(pool, auth, 'sales');
+export function listSalesOrders(
+  pool: DbPool,
+  auth: AuthContext,
+  options: ListOrdersOptions = {}
+): Promise<InternalOrderDto[]> {
+  return listInternalOrders(pool, auth, 'sales', options);
 }
 
-export function listAdminOrders(pool: DbPool, auth: AuthContext): Promise<InternalOrderDto[]> {
-  return listInternalOrders(pool, auth, 'admin');
+export function listAdminOrders(
+  pool: DbPool,
+  auth: AuthContext,
+  options: ListOrdersOptions = {}
+): Promise<InternalOrderDto[]> {
+  return listInternalOrders(pool, auth, 'admin', options);
 }
 
 async function getInternalOrder(

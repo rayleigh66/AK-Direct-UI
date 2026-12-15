@@ -24,6 +24,13 @@ import {
   revokeSessionsForInternalUser,
   type CreatedSession,
 } from './session.js';
+import {
+  loadMfaRequirement,
+  publicMfa,
+  type PublicMfaInfo,
+} from './mfaService.js';
+import { MfaCodeError, verifySecondFactor } from './mfaSecondFactor.js';
+import { writeSecurityAudit } from '../security/audit.js';
 import type { AuthConfig, AuthContext, AuthUser } from './types.js';
 
 interface CustomerRow {
@@ -53,14 +60,24 @@ interface InternalRow {
 export interface LoginInput {
   username: string;
   password: string;
+  /** Optional TOTP code for one-step internal / MFA-enabled customer login. */
+  totpCode?: string;
   ip?: string;
   userAgent?: string;
 }
 
-export interface LoginOutput {
-  user: AuthUser;
-  session: CreatedSession;
-}
+export type LoginOutput =
+  | {
+      kind: 'full';
+      user: AuthUser;
+      mfa: PublicMfaInfo;
+      session: CreatedSession;
+    }
+  | {
+      kind: 'mfa_pending';
+      mfa: PublicMfaInfo;
+      session: CreatedSession;
+    };
 
 let dummyHashPromise: Promise<string> | null = null;
 async function getDummyHash(): Promise<string> {
@@ -144,6 +161,42 @@ async function rejectLogin(pool: DbPool, key: string, config: AuthConfig): Promi
   throw invalidCredentials();
 }
 
+function mfaFailureError(): HttpError {
+  return new HttpError(
+    401,
+    'invalid_mfa_code',
+    'The authentication code is invalid or has already been used.'
+  );
+}
+
+async function rejectMfaLogin(
+  pool: DbPool,
+  attemptKey: string,
+  config: AuthConfig,
+  actor: { id: string; type: 'internal' | 'customer'; label: string },
+  state: 'verify_required' | 'enrollment_required'
+): Promise<never> {
+  const lock = await recordLoginFailure(pool, attemptKey, config);
+  await writeSecurityAudit(pool, {
+    actorType: actor.type,
+    actorId: actor.id,
+    actorLabel: actor.label,
+    action: 'LOGIN_MFA_FAILED',
+    targetType: actor.type === 'internal' ? 'internal_user' : 'customer_user',
+    targetId: actor.id,
+    details: { state },
+  }).catch(() => {});
+  if (lock.locked) {
+    throw new HttpError(
+      429,
+      'rate_limited',
+      'Too many failed sign-in attempts. Try again later.',
+      lock.retryAfterSeconds
+    );
+  }
+  throw mfaFailureError();
+}
+
 export async function login(
   pool: DbPool,
   config: AuthConfig,
@@ -198,9 +251,124 @@ export async function login(
     return rejectLogin(pool, attemptKey, config);
   }
 
+  const type: 'customer' | 'internal' = customerRow ? 'customer' : 'internal';
+  const mfaRequirement = await loadMfaRequirement(pool, type, row.id);
+  const totpCode = typeof input.totpCode === 'string' ? input.totpCode.trim() : '';
+
+  // --- Internal or MFA-enabled customer: second factor is mandatory. -------
+  if (mfaRequirement.required) {
+    // One-step login with TOTP is only possible when an ACTIVE enrollment
+    // exists. If it does not, the user still gets the enrollment flow (the
+    // supplied code is ignored rather than treated as a valid factor).
+    if (mfaRequirement.enrolled && totpCode) {
+      try {
+        return await withTransaction(pool, async client => {
+          const current = await lockCredentials(client, type, row.id, customerRow?.company_id);
+          if (!current || current.passwordHash !== passwordHash) throw invalidCredentials();
+          const now = new Date();
+          try {
+            await verifySecondFactor(client, {
+              userType: type,
+              userId: row.id,
+              key: config.securityEncryptionKey,
+              code: totpCode,
+              now,
+            });
+          } catch (error) {
+            if (error instanceof MfaCodeError) throw mfaFailureError();
+            throw error;
+          }
+          await clearLoginFailures(client, attemptKey);
+          await client.query(
+            `UPDATE ${type === 'customer' ? 'customer_users' : 'internal_users'}
+             SET last_login_at = now(), updated_at = now() WHERE id = $1`, [row.id]
+          );
+          const session = await createSession(client, config, {
+            userType: type,
+            ...(type === 'customer'
+              ? { customerUserId: row.id, companyId: customerRow!.company_id }
+              : { internalUserId: row.id }),
+            ip: input.ip,
+            userAgent: input.userAgent,
+            mfaPending: false,
+            mfaVerifiedAt: now,
+          });
+          await writeAudit(client, {
+            actorType: type, actorId: row.id, actorLabel: current.user.username,
+            action: 'LOGIN_SUCCESS', targetType: type === 'customer' ? 'customer_user' : 'internal_user', targetId: row.id,
+            details: { mfa: 'TOTP' },
+          });
+          return {
+            kind: 'full' as const,
+            user: current.user,
+            mfa: {
+              required: true,
+              enrolled: true,
+              verified: true,
+              state: 'verified' as const,
+              userType: type,
+            },
+            session,
+          };
+        });
+      } catch (error) {
+        if (error instanceof HttpError && error.code === 'invalid_mfa_code') {
+          return rejectMfaLogin(pool, attemptKey, config, {
+            id: row.id,
+            type,
+            label: customerRow ? customerRow.username : internal!.email,
+          }, 'verify_required');
+        }
+        if (error instanceof HttpError && error.code === 'invalid_credentials') {
+          return rejectLogin(pool, attemptKey, config);
+        }
+        throw error;
+      }
+    }
+
+    // Password-only login: issue a short-lived MFA-pending session. No user
+    // DTO/permissions are returned and no business API is reachable until the
+    // second factor is verified.
+    const pendingState = mfaRequirement.enrolled ? 'verify_required' : 'enrollment_required';
+    return withTransaction(pool, async client => {
+      const current = await lockCredentials(client, type, row.id, customerRow?.company_id);
+      if (!current || current.passwordHash !== passwordHash) throw invalidCredentials();
+      await clearLoginFailures(client, attemptKey);
+      const session = await createSession(client, config, {
+        userType: type,
+        ...(type === 'customer'
+          ? { customerUserId: row.id, companyId: customerRow!.company_id }
+          : { internalUserId: row.id }),
+        ip: input.ip,
+        userAgent: input.userAgent,
+        mfaPending: true,
+        mfaVerifiedAt: null,
+      });
+      await writeAudit(client, {
+        actorType: type, actorId: row.id, actorLabel: current.user.username,
+        action: 'LOGIN_MFA_PENDING',
+        targetType: type === 'customer' ? 'customer_user' : 'internal_user',
+        targetId: row.id,
+        details: { state: pendingState },
+      });
+      return {
+        kind: 'mfa_pending' as const,
+        mfa: {
+          required: true,
+          enrolled: mfaRequirement.enrolled,
+          verified: false,
+          state: pendingState,
+          userType: type,
+          expiresAt: session.absoluteExpiresAt.toISOString(),
+        },
+        session,
+      };
+    });
+  }
+
+  // --- Customer without MFA: unchanged 4B full login path. ------------------
   try {
     return await withTransaction(pool, async client => {
-      const type = customerRow ? 'customer' : 'internal';
       const current = await lockCredentials(client, type, row.id, customerRow?.company_id);
       // A verified-but-stale password or suspended account cannot issue a session.
       if (!current || current.passwordHash !== passwordHash) throw invalidCredentials();
@@ -216,12 +384,26 @@ export async function login(
           : { internalUserId: row.id }),
         ip: input.ip,
         userAgent: input.userAgent,
+        mfaPending: false,
+        mfaVerifiedAt: null,
       });
       await writeAudit(client, {
         actorType: type, actorId: row.id, actorLabel: current.user.username,
         action: 'LOGIN_SUCCESS', targetType: type === 'customer' ? 'customer_user' : 'internal_user', targetId: row.id,
+        details: { mfa: 'none' },
       });
-      return { user: current.user, session };
+      return {
+        kind: 'full' as const,
+        user: current.user,
+        mfa: {
+          required: false,
+          enrolled: false,
+          verified: false,
+          state: 'not_required' as const,
+          userType: type,
+        },
+        session,
+      };
     });
   } catch (error) {
     if (error instanceof HttpError && error.code === 'invalid_credentials') {
@@ -248,6 +430,7 @@ export async function logout(
 
 export interface ChangedPasswordOutput {
   user: AuthUser;
+  mfa: PublicMfaInfo;
   session: CreatedSession;
 }
 
@@ -266,9 +449,19 @@ export async function changePassword(
   if (currentPassword === newPassword) {
     throw new HttpError(400, 'same_password', 'The new password must differ from the current password.');
   }
-  const policy = validatePasswordPolicy(newPassword, auth.user.username);
+  // R08-Q02: verified MFA -> 12-character minimum; otherwise 15 characters.
+  const policy = validatePasswordPolicy(newPassword, auth.user.username, {
+    mfaEnabled: auth.mfa.verified,
+    email: auth.user.type === 'internal' ? auth.user.username : undefined,
+  });
   if (!policy.valid) {
-    throw new HttpError(400, 'weak_password', policy.error ?? 'Password is not strong enough.');
+    throw new HttpError(
+      400,
+      'weak_password',
+      policy.error ?? 'Password is not strong enough.',
+      undefined,
+      { requiredMinLength: policy.requiredMinLength }
+    );
   }
 
   let storedHash: string | undefined;
@@ -315,22 +508,38 @@ export async function changePassword(
       [auth.user.id, newHash]
     );
     if (auth.user.type === 'customer') {
-      await revokeSessionsForCustomerUser(client, auth.user.id);
+      await revokeSessionsForCustomerUser(client, auth.user.id, 'password_changed');
     } else {
-      await revokeSessionsForInternalUser(client, auth.user.id);
+      await revokeSessionsForInternalUser(client, auth.user.id, 'password_changed');
     }
+    // Preserve the caller's MFA verification level: a verified session stays
+    // verified after a re-authenticated password change; an MFA-pending
+    // session remains pending and cannot reach business APIs.
+    const mfaPending = auth.mfa.required && !auth.mfa.verified;
     const session = await createSession(client, config, {
       userType: auth.user.type,
       ...(auth.user.type === 'customer'
         ? { customerUserId: auth.user.id, companyId: current.user.companyId }
         : { internalUserId: auth.user.id }),
       ip: meta.ip, userAgent: meta.userAgent,
+      mfaPending,
+      mfaVerifiedAt: auth.mfa.verified ? new Date() : null,
     });
     await writeAudit(client, {
       actorType: auth.user.type, actorId: auth.user.id, actorLabel: current.user.username,
       action: 'PASSWORD_CHANGED', targetType: auth.user.type === 'customer' ? 'customer_user' : 'internal_user', targetId: auth.user.id,
     });
-    return { user: { ...current.user, mustChangePassword: false, passwordReminderDismissed: false }, session };
+    return {
+      user: { ...current.user, mustChangePassword: false, passwordReminderDismissed: false },
+      mfa: {
+        required: auth.mfa.required,
+        enrolled: auth.mfa.enrolled,
+        verified: auth.mfa.verified,
+        state: auth.mfa.verified ? 'verified' : auth.mfa.state,
+        userType: auth.user.type,
+      },
+      session,
+    };
   });
 }
 

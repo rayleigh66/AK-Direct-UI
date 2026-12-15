@@ -8,6 +8,11 @@ import type { AuthConfig, UserType } from '../../src/auth/types.js';
 import { runMigrations } from '../../src/db/migrate.js';
 import { provisionRuntimeRole } from '../../src/db/provision-runtime-role.js';
 import { assertSafeTestDatabase } from '../support/testDatabaseSafety.js';
+import {
+  TEST_SECURITY_KEY,
+  ensureInternalMfaEnrollment,
+  prepareInternalSecondFactor,
+} from '../support/internalMfa.js';
 
 const safe = process.env.TEST_DATABASE_URL ? assertSafeTestDatabase(process.env.TEST_DATABASE_URL) : null;
 const describeDb = safe ? describe : describe.skip;
@@ -16,9 +21,9 @@ const NEXT_A = 'ReplacementAlpha123!';
 const NEXT_B = 'ReplacementBravo123!';
 const config: AuthConfig = {
   cookieSecure: false, customerSessionIdleHours: 24, customerSessionAbsoluteDays: 30,
-  internalSessionIdleHours: 2, internalSessionAbsoluteHours: 12,
+  internalSessionIdleHours: 0.5, internalSessionAbsoluteHours: 12,
   loginMaxAttempts: 5, loginWindowMinutes: 15, loginLockMinutes: 15,
-  trustProxy: false, orderNumberTimeZone: 'UTC',
+  trustProxy: false, orderNumberTimeZone: 'UTC', securityEncryptionKey: TEST_SECURITY_KEY,
 };
 const APP_A = 'issue12-request-a';
 const APP_B = 'issue12-request-b';
@@ -39,7 +44,13 @@ const sessionColumn = (p: Principal) => p.type === 'customer' ? 'customer_user_i
 
 async function signIn(agent: Agent, username: string): Promise<Session> {
   const token = (await agent.get('/api/auth/csrf')).body.csrfToken as string;
-  const response = await agent.post('/api/auth/login').set('X-CSRF-Token', token).send({ username, password: OLD });
+  const totpCode = username.includes('@')
+    ? await prepareInternalSecondFactor(owner, username)
+    : undefined;
+  const response = await agent
+    .post('/api/auth/login')
+    .set('X-CSRF-Token', token)
+    .send({ username, password: OLD, ...(totpCode ? { totpCode } : {}) });
   expect(response.status).toBe(200);
   const cookie = (response.headers['set-cookie'] as unknown as string[]).find(x => x.startsWith('aoking_session='))!.split(';')[0];
   return { agent, csrf: token, cookie };
@@ -60,6 +71,7 @@ async function principal(type: UserType, mustChange = false): Promise<Principal>
     await owner.query(`INSERT INTO internal_users (id, name, email, password_hash, must_change_password)
       VALUES ($1, 'Race fixture', $2, $3, $4)`, [id, username, initialHash, mustChange]);
     await owner.query("INSERT INTO internal_user_roles VALUES ($1, 'sales')", [id]);
+    await ensureInternalMfaEnrollment(owner, id, username);
   }
   return { type, id, companyId, username,
     a: await signIn(request.agent(appA), username), b: await signIn(request.agent(appB), username) };
@@ -68,9 +80,16 @@ function change(session: Session, password: string) {
   return session.agent.post('/api/auth/change-password').set('X-CSRF-Token', session.csrf)
     .send({ currentPassword: OLD, newPassword: password }).then(response => response);
 }
-function loginAgain(p: Principal) {
+async function loginAgain(p: Principal) {
+  // P09: internal logins require a real TOTP second factor. The fixture helper
+  // clears the replay marker (simulating the next TOTP step) before each
+  // fixture login; the login/replay/concurrency path itself is real.
+  const totpCode = p.type === 'internal'
+    ? await prepareInternalSecondFactor(owner, p.username)
+    : undefined;
   return p.a.agent.post('/api/auth/login').set('X-CSRF-Token', p.a.csrf)
-    .send({ username: p.username, password: OLD }).then(response => response);
+    .send({ username: p.username, password: OLD, ...(totpCode ? { totpCode } : {}) })
+    .then(response => response);
 }
 async function activeCount(p: Principal): Promise<number> {
   const rows = await owner.query<{ count: string }>(`SELECT count(*)::text AS count FROM auth_sessions

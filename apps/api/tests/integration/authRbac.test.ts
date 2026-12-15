@@ -11,6 +11,11 @@ import { checkReadiness } from '../../src/db/readiness.js';
 import { runMigrations } from '../../src/db/migrate.js';
 import { provisionRuntimeRole } from '../../src/db/provision-runtime-role.js';
 import { assertSafeTestDatabase } from '../support/testDatabaseSafety.js';
+import {
+  TEST_SECURITY_KEY,
+  ensureInternalMfaEnrollment,
+  prepareInternalSecondFactor,
+} from '../support/internalMfa.js';
 
 const { Client, Pool } = pg;
 const safeDatabase = process.env.TEST_DATABASE_URL
@@ -25,13 +30,14 @@ const config: AuthConfig = {
   cookieSecure: false,
   customerSessionIdleHours: 24,
   customerSessionAbsoluteDays: 30,
-  internalSessionIdleHours: 2,
+  internalSessionIdleHours: 0.5,
   internalSessionAbsoluteHours: 12,
   loginMaxAttempts: 5,
   loginWindowMinutes: 15,
   loginLockMinutes: 15,
   trustProxy: false,
   orderNumberTimeZone: 'UTC',
+  securityEncryptionKey: TEST_SECURITY_KEY,
 };
 
 type TestAgent = ReturnType<typeof request.agent>;
@@ -80,6 +86,7 @@ async function createInternal(
       [id, role]
     );
   }
+  await ensureInternalMfaEnrollment(pool, id, email.toLowerCase());
   return id;
 }
 
@@ -135,10 +142,16 @@ async function login(
   token?: string
 ): Promise<{ response: SupertestResponse; csrfToken: string }> {
   const csrfToken = token ?? (await csrf(agent));
+  // P09: internal accounts require a real TOTP second factor. The fixture
+  // helper clears the replay marker (simulating the next 30s step) and returns
+  // a real RFC 6238 code; customer logins are unchanged.
+  const totpCode = username.includes('@')
+    ? await prepareInternalSecondFactor(pool, username)
+    : undefined;
   const response = await agent
     .post('/api/auth/login')
     .set('X-CSRF-Token', csrfToken)
-    .send({ username, password });
+    .send({ username, password, ...(totpCode ? { totpCode } : {}) });
   return { response, csrfToken };
 }
 
@@ -774,7 +787,7 @@ describeDb('authentication, RBAC and session isolation', () => {
     expect((await loggedInAgent('AK000106A')).response.status).toBe(401);
   });
 
-  it('expires idle customer sessions and uses 2h internal idle sessions', async () => {
+  it('expires idle customer sessions and uses the frozen 30-minute internal idle session', async () => {
     const customer = await loggedInAgent('AK000101A');
     expect(customer.response.status).toBe(200);
     await pool.query(
@@ -792,10 +805,14 @@ describeDb('authentication, RBAC and session isolation', () => {
        ORDER BY created_at DESC LIMIT 1`,
       [sales1Id]
     );
-    const idleHours =
-      (new Date(session.rows[0].idle_expires_at).getTime() - Date.now()) / 3_600_000;
-    expect(idleHours).toBeGreaterThan(1.9);
-    expect(idleHours).toBeLessThan(2.1);
+    const idleMinutes =
+      (new Date(session.rows[0].idle_expires_at).getTime() - Date.now()) / 60_000;
+    expect(idleMinutes).toBeGreaterThan(29);
+    expect(idleMinutes).toBeLessThan(31);
+    const absoluteHours =
+      (new Date(session.rows[0].absolute_expires_at).getTime() - Date.now()) / 3_600_000;
+    expect(absoluteHours).toBeGreaterThan(11.9);
+    expect(absoluteHours).toBeLessThan(12.1);
   });
 
   it('rate-limits repeated failed logins without revealing account validity', async () => {

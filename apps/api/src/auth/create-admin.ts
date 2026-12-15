@@ -30,6 +30,11 @@ async function readPassword(): Promise<string> {
   if (process.argv.includes('--password-stdin')) {
     return (await readStdin()).trim();
   }
+  // Production bootstrap must use the explicit stdin/secret channel; an
+  // ADMIN_PASSWORD environment variable is never accepted in production.
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Production bootstrap requires --password-stdin (ADMIN_PASSWORD is refused).');
+  }
   return (process.env.ADMIN_PASSWORD ?? '').trim();
 }
 
@@ -52,7 +57,12 @@ async function main() {
   if (!password) {
     throw new Error('Provide a password via --password-stdin or ADMIN_PASSWORD.');
   }
-  const policy = validatePasswordPolicy(password, email);
+  // Internal accounts are mandatory-MFA accounts; before enrollment the
+  // stricter non-MFA (15-character) policy applies (R08-Q02 / P09-G09).
+  const policy = validatePasswordPolicy(password, email, {
+    mfaEnabled: false,
+    email,
+  });
   if (!policy.valid) throw new Error(policy.error ?? 'Password is not strong enough.');
 
   const passwordHash = await hashPassword(password);

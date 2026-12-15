@@ -3,11 +3,20 @@ import type { DbPool } from '../db/pool.js';
 import { asyncHandler, HttpError } from '../http/errors.js';
 import { requireCsrfForUnsafeMethods } from '../http/csrf.js';
 import {
+  requireAnyPermission,
   requireAuth,
   requirePermission,
   requireUserType,
 } from '../auth/session.js';
 import type { AuthConfig } from '../auth/types.js';
+import { auditRequestMeta } from '../security/audit.js';
+import { STEP_UP_ACTIONS, buildStepUpTarget } from '../security/stepUp.js';
+import { runHighRiskWithStepUpAudit } from '../security/stepUpService.js';
+import {
+  decideOrderDeleteRequest,
+  executeDirectOrderDeletion,
+  requestOrderDeletion,
+} from '../admin/orderDeleteService.js';
 import {
   cancelCustomerOrder,
   getAdminOrder,
@@ -38,6 +47,15 @@ const uuidParam = (_req: Request, _res: Response, next: NextFunction, value: str
 
 function queryString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+function queryBool(value: unknown): boolean {
+  return value === true || value === 'true' || value === '1';
+}
+
+function stepUpHeader(req: Request): string | undefined {
+  const value = req.get('X-Step-Up-Token');
+  return typeof value === 'string' && value.trim() ? value : undefined;
 }
 
 function impactKind(value: unknown): ImpactKind {
@@ -154,7 +172,12 @@ export function createSalesOrderRouter(pool: DbPool, config: AuthConfig): Router
   router.get(
     '/',
     asyncHandler(async (req, res) => {
-      res.status(200).json({ orders: await listSalesOrders(pool, req.auth!) });
+      res.status(200).json({
+        orders: await listSalesOrders(pool, req.auth!, {
+          includeDeleted: queryBool(req.query.includeDeleted),
+          includeArchived: queryBool(req.query.includeArchived),
+        }),
+      });
     })
   );
 
@@ -162,6 +185,21 @@ export function createSalesOrderRouter(pool: DbPool, config: AuthConfig): Router
     '/:id',
     asyncHandler(async (req, res) => {
       res.status(200).json({ order: await getSalesOrder(pool, req.auth!, req.params.id) });
+    })
+  );
+
+  // P11: salesperson requests logical delete/archive of an order (manager/admin approves).
+  router.post(
+    '/:id/delete-requests',
+    requirePermission('orders.delete.request'),
+    asyncHandler(async (req, res) => {
+      res.status(201).json(
+        await requestOrderDeletion(pool, req.auth!, req.params.id, {
+          kind: req.body?.kind,
+          requestKind: req.body?.requestKind,
+          reason: req.body?.reason,
+        }, req)
+      );
     })
   );
 
@@ -239,7 +277,7 @@ export function createAdminOrderRouter(pool: DbPool, config: AuthConfig): Router
   router.use(
     requireAuth(pool, config),
     requireCsrfForUnsafeMethods(config.cookieSecure),
-    requirePermission('sales.read_all')
+    requireAnyPermission(['sales.read_all', 'orders.read_all'])
   );
   router.use((_req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -266,7 +304,57 @@ export function createAdminOrderRouter(pool: DbPool, config: AuthConfig): Router
   router.get(
     '/',
     asyncHandler(async (req, res) => {
-      res.status(200).json({ orders: await listAdminOrders(pool, req.auth!) });
+      res.status(200).json({
+        orders: await listAdminOrders(pool, req.auth!, {
+          includeDeleted: queryBool(req.query.includeDeleted),
+          includeArchived: queryBool(req.query.includeArchived),
+        }),
+      });
+    })
+  );
+
+  // P11: admin/manager may also submit a delete/archive request through the admin surface.
+  router.post(
+    '/:id/delete-requests',
+    requirePermission('orders.delete.request'),
+    asyncHandler(async (req, res) => {
+      res.status(201).json(
+        await requestOrderDeletion(pool, req.auth!, req.params.id, {
+          kind: req.body?.kind,
+          requestKind: req.body?.requestKind,
+          reason: req.body?.reason,
+        }, req)
+      );
+    })
+  );
+
+  // P11: highest-admin direct logical delete/archive (still requires ORDER_DELETE step-up + reason).
+  router.post(
+    '/:id/delete',
+    requirePermission('orders.delete.approve'),
+    asyncHandler(async (req, res) => {
+      const wouldBeTarget = buildStepUpTarget('order', req.params.id);
+      const result = await runHighRiskWithStepUpAudit(
+        pool,
+        req.auth!,
+        req,
+        { action: STEP_UP_ACTIONS.ORDER_DELETE, target: wouldBeTarget },
+        () =>
+          executeDirectOrderDeletion(
+            pool,
+            req.auth!,
+            config,
+            req.params.id,
+            {
+              kind: req.body?.kind,
+              requestKind: req.body?.requestKind,
+              reason: req.body?.reason,
+              stepUpToken: stepUpHeader(req),
+            },
+            req
+          )
+      );
+      res.status(200).json(result);
     })
   );
 
