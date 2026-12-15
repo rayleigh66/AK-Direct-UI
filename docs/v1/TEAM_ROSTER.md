@@ -11,13 +11,13 @@
 |---|---|---|---|---|---|
 | Engineering Director | `lead` | 团队组建、P02.2 继承与测试修复、P37/P36 基线、集成与汇报 | —（不给自己评分） | 常设 | 集成文件、Git/PR、团队与发布决策 |
 | 产品经理 | `pm-product` | task-1：Backlog + 验收矩阵 | 4.8 / 4.5 / 5.0 / 4.8 / 4.8（均 4.78） | **录用（常设）** | `docs/v1/PRODUCT_BACKLOG.md`、`ACCEPTANCE_MATRIX.md`；后续验收复核 |
-| 架构师 | `architect` | task-2：架构 + 迁移 010–014 | 待最终评测（迁移已在隔离 PG 16.4 顺序执行 + 幂等实测） | 录用（待复核） | `docs/v1/V1_ARCHITECTURE.md`、迁移 010–014、`MIGRATIONS.md`、`ADR.md` |
-| QA | `qa` | task-3：P02.2 隔离 Real 回归 + 测试栈 | 进行中 | 录用（待复核） | `tests/e2e-real`、`scripts/v1/qa-*`、`TEST_REPORT.md`、`TEST_ENV.md` |
+| 架构师 | `architect` | task-2：架构 + 迁移 010–014 | 4.9 / 4.9 / 5.0 / 4.8 / 4.8（均 4.88） | **录用（常设）** | `docs/v1/V1_ARCHITECTURE.md`、迁移 010–014、`MIGRATIONS.md`、`ADR.md` |
+| QA | `qa` | task-3：P02.2 隔离 Real 回归 + 测试栈 | 4.8 / 4.7 / 5.0 / 4.8 / 4.8（均 4.80） | **录用（常设）** | `tests/e2e-real`、`scripts/v1/qa-*`、`TEST_REPORT.md`、`TEST_ENV.md` |
 | UI/UX | `ui-ux` | task-4：P02.2 审计 + V1 设计规范 | 4.6 / 4.4 / 4.8 / 4.6 / 4.7（均 4.62） | **录用（常设）** | `docs/v1/UI_UX_V1.md`、`src/i18n/**`、客户视图（task-15） |
 | 安全审核 | `security` | task-5：威胁模型 + 基线审核 | 4.8 / 4.8 / 5.0 / 4.9 / 4.9（均 4.88） | **录用（常设）** | `docs/v1/SECURITY_THREAT_MODEL.md`、独立复核/负向测试 |
 | 后端（产品/商业） | `backend-core` | task-6：P15 定价引擎纯函数；task-9/11 进行中 | 4.9 / 4.9 / 5.0 / 4.8 / 4.8（均 4.88） | **录用（常设）** | `pricing/**`、`catalog/**`、`inventory/**`、`productImports/**`、定价集成 |
 | 后端（安全/财务/履约） | `backend-ops` | task-7：P09 安全原语；task-10 进行中 | 4.9 / 4.9 / 5.0 / 4.9 / 4.9（均 4.92） | **录用（常设）** | `security/**`、`auth/**`、`admin/**`、`companies/**`、`orders/*`、财务/履约域 |
-| 后端（通知/经营/运维） | `backend-intel` | task-8：外发安全/outbox 原语；task-12 进行中 | 待最终评测 | 录用（待复核） | `notifications/**`、`intelligence/**`、`workers/**`、经营/运维脚本 |
+| 后端（通知/经营/运维） | `backend-intel` | task-8：外发安全/outbox 原语；task-12 进行中 | 4.7 / 4.7 / 4.9 / 4.7 / 4.7（均 4.74，阶段复核） | 录用（继续复核） | `notifications/**`、`intelligence/**`、`workers/**`、经营/运维脚本 |
 | 前端（管理端产品/商业） | `frontend-admin` | task-13：P03–P08 UI + 统一 Drawer | 进行中 | 录用（待复核） | `src/real/components/v1/**`、`views/v1Admin/**`、既有产品/库存/导入/订单视图 |
 | 前端（安全/财务/履约/经营） | `frontend-ops` | task-14：P09–P11/P16 UI + 共享组件 | 进行中 | 录用（待复核） | `src/real/views/v1Ops/**`、`components/v1Ops/**`、`RealAuthGate`/`auth/api`、后续财务/履约/经营 UI |
 
@@ -63,9 +63,24 @@
 - 证据：实际测试结果与 `SECURITY_ENCRYPTION_KEY` 约定；主动提出无 bypass 的真实 2FA + 旧夹具适配方案，并列出需要 Lead 裁决/配合的 5 点（已裁决）。
 - 结论：录用。继续 task-10（P09–P11）与后续 P18–P29。
 
-### 3.6 其余成员
-- architect、qa、backend-intel、frontend-admin、frontend-ops 的试岗/阶段交付在完成后由 Lead 按同一标准补记；若发现证据失实、越权修改共享文件或安全阻断问题，将暂停相关写权限并重做试岗。
-- Lead 的初步观察（待复核）：architect 的 010–014 已在隔离 PG 16.4 顺序执行 + 幂等实测，发现并修复了前向引用；qa 建立了独占隔离的 Real 栈与破坏性测试库，未触碰 8087/8088；backend-intel 的 security/outbox 原语与 014 对齐；前端两人按互斥作用域推进。
+### 3.6 architect（task-2）
+- 产物：`V1_ARCHITECTURE.md`（1164 行，§0–§15，覆盖权限矩阵、API 路由、96 张新表、状态机/33 条不变量、价格/财务/履约/安全、provision 列级授权清单）、迁移 010–014、`MIGRATIONS.md`、`ADR.md`。
+- 证据：隔离 PG 16.4 全新库 001–014 顺序执行 + 幂等；函数级场景（dispatch/reverse/release/correction/after-sales）逐步验证；provision 授权 SQL 独立角色实测；主动发现并修正 010–014 的前向引用与 provision 5 类故障/越权点；明确未执行 api:test/DB 集成/Real E2E。
+- 结论：录用。后续用于后端实现审核与集成把关。
+
+### 3.7 QA（task-3）
+- 产物：隔离 Real 栈 `akdv1-p022-qa`（18090/55490）与破坏性测试库（55491），`TEST_ENV.md`，P02.2 真实浏览器规格与 `TEST_REPORT.md` 追加章节。
+- 证据：全量 49 项（40 通过 + 9 视口跳过 + 0 非预期失败，10 行为 `test.fail` 预期失败）；真实验证账户语言持久化/隔离、预览不写偏好/购物车、购物车/订单状态保留；如实列出 5 个缺陷与 7 项未浏览器复现缺口；未触碰 8087/8088/18889/55489。发现 010 授权后的旧断言并交回实现者，不掩盖失败。
+- 结论：录用。后续负责 P03–P40 回归、P09 2FA E2E 适配与 RC 验收。
+
+### 3.8 backend-intel（task-8 阶段复核）
+- 产物：`notifications/{security,messages,outboxPolicy}.ts` + 219 项单测；`api:test` 阶段 393 通过（当时含 WIP）。
+- 证据：与 014 模板/状态/错误枚举对齐；明确未发送真实消息、未运行 DB 集成；主动提出契约/语言/授权问题并给出答案。
+- 结论：继续录用；task-12/task-16 完成后复核。
+
+### 3.9 其余成员
+- frontend-admin、frontend-ops、backend-finance、frontend-finance 的试岗/阶段交付在完成后由 Lead 按同一标准补记；若发现证据失实、越权修改共享文件或安全阻断问题，将暂停相关写权限并重做试岗。
+- Lead 初步观察：架构师迁移与评估、QA 隔离纪律、Security 负向发现质量较高；后续重点复核前后端契约一致性与测试真实性。
 
 ## 4. 持续评测与调整
 
