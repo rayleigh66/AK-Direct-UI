@@ -323,7 +323,7 @@ describeDb('password and session atomicity with independent PostgreSQL transacti
     }
 
     for (const stage of ['revoke', 'session', 'audit']) {
-      it(`${type}: failed password change at ${stage} rolls back password, forced-change flag, sessions and audit`, async () => {
+      it(`${type}: failed password change at ${stage} rolls back password, initial-password flag, sessions and audit`, async () => {
         const p = await principal(type, true);
         const before = await userState(p);
         await owner.query('INSERT INTO issue12_faults VALUES ($1)', [stage]);
@@ -350,13 +350,27 @@ describeDb('password and session atomicity with independent PostgreSQL transacti
         expect((response.headers['set-cookie'] as unknown as string[] | undefined ?? []).some(cookie => cookie.startsWith('aoking_session='))).toBe(false);
       });
     }
-    it(`${type}: successful forced change retains CSRF, RBAC, expiry and secret-safe audit`, async () => {
+    it(`${type}: optional first change retains CSRF, RBAC, expiry and secret-safe audit`, async () => {
       const p = await principal(type, true);
-      const blocked = await p.a.agent.get('/api/companies');
-      expect(blocked.status).toBe(403);
+      // R08-Q02 permits normal scoped access on an initial password, never elevation.
+      expect((await p.a.agent.get('/api/companies')).status).toBe(200);
+      expect((await p.a.agent.get('/api/admin/orders')).status).toBe(403);
+      expect((await p.a.agent.post('/api/auth/dismiss-password-reminder').send({})).status).toBe(403);
+      const dismiss = (session: Session) => session.agent.post('/api/auth/dismiss-password-reminder')
+        .set('X-CSRF-Token', session.csrf).send({});
+      const results = await Promise.all([dismiss(p.a), dismiss(p.b)]);
+      for (const result of results) {
+        expect(result.status).toBe(200);
+        expect(result.body.user).toMatchObject({ mustChangePassword: true, passwordReminderDismissed: true });
+      }
+      expect(await auditCount(p, 'PASSWORD_REMINDER_DISMISSED')).toBe(1);
+      expect(await activeCount(p)).toBe(2);
+      expect((await userState(p)).password_hash).toBe(initialHash);
+      expect((await p.a.agent.get('/api/admin/orders')).status).toBe(403);
       expect((await p.a.agent.post('/api/auth/change-password').send({ currentPassword: OLD, newPassword: NEXT_A })).status).toBe(403);
       const changed = await change(p.a, NEXT_A);
       expect(changed.status).toBe(200); expect(changed.body.user.mustChangePassword).toBe(false);
+      expect(changed.body.user.passwordReminderDismissed).toBe(false);
       expect((await p.a.agent.get('/api/admin/orders')).status).toBe(403);
       expect((await p.a.agent.get('/api/companies')).status).toBe(200);
       expect((await p.b.agent.get('/api/auth/session')).status).toBe(401);
