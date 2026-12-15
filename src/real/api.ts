@@ -684,6 +684,18 @@ export async function listCataloguePreviewCompanies(): Promise<CataloguePreviewC
 }
 
 export async function getCataloguePreview(companyId: string): Promise<CataloguePreviewData> {
-  return apiJson<CataloguePreviewData>('GET',
-    `/api/admin/catalog/preview/companies/${encodeURIComponent(companyId)}`);
+  const id = encodeURIComponent(companyId);
+  const data = await apiJson<CataloguePreviewData>('GET',
+    `/api/admin/catalog/preview/companies/${id}`);
+  // Images are fetched separately. Keep the preview tenant attached even
+  // when an internal user also has permission to view the full catalogue.
+  const media = (url: string) => `${url}?previewCompanyId=${id}`;
+  return {
+    ...data,
+    products: data.products.map(product => ({
+      ...product,
+      images: product.images.map(image => ({ ...image, url: media(image.url) })),
+      skus: product.skus.map(sku => ({ ...sku, imageUrl: sku.imageUrl ? media(sku.imageUrl) : null })),
+    })),
+  };
 }

@@ -1,3 +1,4 @@
+import { brandAccess } from '../catalog/visibility.js';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { DbPool } from '../db/pool.js';
@@ -115,10 +116,7 @@ const CART_LINES_FOR_ORDER = `
   SELECT ci.sku_id, ci.quantity, s.sku_code, s.color_name, s.color_name_en,
          s.color_hex, s.base_price_cents, s.sellable_status, s.product_id,
          p.product_code, p.title, p.title_en, p.published, p.brand_id,
-         EXISTS (
-           SELECT 1 FROM brand_grants g
-           WHERE g.company_id = ci.company_id AND g.brand_id = p.brand_id
-         ) AS brand_granted,
+         ${brandAccess('ci.company_id')} AS brand_granted,
          GREATEST(COALESCE(
            (SELECT SUM(b.on_hand - b.reserved - b.unsellable)
             FROM inventory_balances b WHERE b.sku_id = s.id), 0
@@ -494,10 +492,7 @@ async function requireOrderLinesOrderable(
 ): Promise<Map<string, OrderSkuStateRow>> {
   const result = await client.query<OrderSkuStateRow>(
     `SELECT s.id, s.sku_code, s.sellable_status, p.published,
-            EXISTS (
-              SELECT 1 FROM brand_grants g
-              WHERE g.company_id = $2 AND g.brand_id = p.brand_id
-            ) AS brand_granted,
+            ${brandAccess('$2')} AS brand_granted,
             GREATEST(COALESCE(
               (SELECT SUM(b.on_hand - b.reserved - b.unsellable)
                FROM inventory_balances b WHERE b.sku_id = s.id), 0

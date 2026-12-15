@@ -13,12 +13,12 @@ export function createMediaRouter(pool: DbPool, config: AuthConfig, mediaRoot: s
   router.get(
     '/:id',
     asyncHandler(async (req, res) => {
-      const media = await getMediaForAuth(pool, req.auth!, req.params.id);
+      const media = await getMediaForAuth(pool, req.auth!, req.params.id, req.query.previewCompanyId);
       const buffer = await readStoredImage(mediaRoot, media.storageKey);
       res.setHeader('Content-Type', media.mimeType);
       res.setHeader('Content-Length', String(buffer.length));
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.setHeader('Cache-Control', 'private, no-store');
       res.setHeader('Content-Disposition', 'inline');
       res.status(200).end(buffer);
     })

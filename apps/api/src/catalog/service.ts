@@ -1,3 +1,4 @@
+import { visibleProduct } from './visibility.js';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { DbPool } from '../db/pool.js';
@@ -1211,7 +1212,17 @@ export interface CustomerCatalogQuery {
 }
 
 interface CustomerProductRow extends ProductRow {
-  company_granted?: boolean;
+  active_series: string | null;
+  tags: string[];
+  images: ImageRow[];
+  skus: (SkuRow & { available: number })[];
+}
+
+function customerCompany(auth: AuthContext) {
+  if (auth.user.type !== 'customer' || !auth.user.companyId) {
+    throw new HttpError(403, 'forbidden', 'A customer company is required.');
+  }
+  return auth.user.companyId;
 }
 
 export async function listCustomerProducts(
@@ -1219,22 +1230,16 @@ export async function listCustomerProducts(
   auth: AuthContext,
   query: CustomerCatalogQuery
 ): Promise<CustomerProductDto[]> {
-  const companyId = auth.user.companyId;
-  if (!companyId) throw new HttpError(403, 'forbidden', 'A customer company is required.');
-  return listCompanyCatalogue(pool, companyId, query);
+  return listCompanyCatalogue(pool, customerCompany(auth), query);
 }
 
 // Shared customer projection, NOT an authentication context. The preview
 // router authorizes the actor and the active company before calling this.
 async function listCompanyCatalogue(
-  pool: DbPool, companyId: string, query: CustomerCatalogQuery
+  pool: Queryable, companyId: string, query: CustomerCatalogQuery
 ): Promise<CustomerProductDto[]> {
   const values: unknown[] = [companyId];
-  const filters: string[] = [
-    'p.published = true',
-    'EXISTS (SELECT 1 FROM brand_grants g WHERE g.company_id = $1 AND g.brand_id = p.brand_id)',
-    `EXISTS (SELECT 1 FROM product_skus s WHERE s.product_id = p.id AND s.sellable_status = 'active')`,
-  ];
+  const filters = [visibleProduct];
   let index = 2;
   if (query.productId) {
     filters.push(`p.id = $${index++}`);
@@ -1245,12 +1250,12 @@ async function listCompanyCatalogue(
     values.push(query.brandId);
   }
   if (query.seriesId) {
-    filters.push(`p.series_id = $${index++}`);
+    filters.push(`p.series_id = $${index++} AND EXISTS (SELECT 1 FROM series_definitions sd WHERE sd.id = p.series_id AND sd.active)`);
     values.push(query.seriesId);
   }
   if (query.tagId) {
     filters.push(
-      `EXISTS (SELECT 1 FROM product_feature_tags pt WHERE pt.product_id = p.id AND pt.tag_id = $${index++})`
+      `EXISTS (SELECT 1 FROM product_feature_tags pt JOIN feature_tags t ON t.id = pt.tag_id AND t.active WHERE pt.product_id = p.id AND pt.tag_id = $${index++})`
     );
     values.push(query.tagId);
   }
@@ -1266,35 +1271,37 @@ async function listCompanyCatalogue(
     index++;
   }
 
+  // Keep grants, publication, stock and image metadata in one PG snapshot.
+  // Only the existing public DTO fields are exposed to the client.
   const rows = await queryRows<CustomerProductRow>(
     pool,
-    `${PRODUCT_SELECT} WHERE ${filters.join(' AND ')} ORDER BY p.created_at DESC, p.id`,
+    `WITH scoped AS (
+       ${PRODUCT_SELECT} WHERE ${filters.join(' AND ')}
+     )
+     SELECT p.*, sd.id AS active_series,
+       ARRAY(SELECT t.id FROM product_feature_tags pt
+             JOIN feature_tags t ON t.id = pt.tag_id AND t.active
+             WHERE pt.product_id = p.id ORDER BY t.id) AS tags,
+       COALESCE((SELECT json_agg(i ORDER BY i.sort_order, i.created_at, i.id)
+                 FROM product_images i WHERE i.product_id = p.id AND i.removed_at IS NULL), '[]') AS images,
+       (SELECT json_agg(sku ORDER BY sku.created_at, sku.id) FROM (
+         SELECT s.*, GREATEST(COALESCE((
+           SELECT SUM(b.on_hand - b.reserved - b.unsellable)
+           FROM inventory_balances b WHERE b.sku_id = s.id
+         ), 0), 0) AS available
+         FROM product_skus s WHERE s.product_id = p.id AND s.sellable_status = 'active'
+       ) sku) AS skus
+     FROM scoped p
+     LEFT JOIN series_definitions sd ON sd.id = p.series_id AND sd.active
+     ORDER BY p.created_at DESC, p.id`,
     values
   );
 
-  const products: CustomerProductDto[] = [];
-  for (const row of rows) {
-    const [skus, images, tags] = await Promise.all([
-      loadSkus(pool, row.id),
-      loadImages(pool, row.id),
-      loadTagIds(pool, row.id),
-    ]);
-    const activeSkus = skus.filter(sku => sku.sellable_status === 'active');
-    const available = await queryRows<{ sku_id: string; available: string }>(
-      pool,
-      `SELECT sku_id, GREATEST(COALESCE(SUM(on_hand - reserved - unsellable), 0), 0)::text AS available
-       FROM inventory_balances WHERE sku_id = ANY($1::uuid[]) GROUP BY sku_id`,
-      [activeSkus.map(sku => sku.id)]
-    );
-    const availability = new Map(available.map(item => [item.sku_id, Number(item.available)]));
-    const dto = productDto(row, activeSkus, images, tags) as CustomerProductDto;
-    dto.skus = activeSkus.map(sku => ({
-      ...skuDto(sku),
-      available: availability.get(sku.id) ?? 0,
-    }));
-    products.push(dto);
-  }
-  return products;
+  return rows.map(row => ({
+    ...productDto(row, row.skus, row.images, row.tags),
+    seriesId: row.active_series,
+    skus: row.skus.map(sku => ({ ...skuDto(sku), available: sku.available })),
+  }));
 }
 
 export async function getCustomerProduct(
@@ -1307,14 +1314,39 @@ export async function getCustomerProduct(
   return products[0];
 }
 
-export async function listCustomerSeries(pool: DbPool): Promise<SeriesDto[]> {
-  const all = await listSeries(pool);
-  return all.filter(series => series.active);
+// Global taxonomy counts include drafts and other companies' brands. Derive
+// the customer filters solely from products visible to the requested tenant.
+async function companySeries(db: Queryable, companyId: string): Promise<SeriesDto[]> {
+  const rows = await queryRows<SeriesRow>(db,
+    `SELECT sd.*, count(*)::text AS product_count
+     FROM series_definitions sd JOIN products p ON p.series_id = sd.id
+     WHERE sd.active AND ${visibleProduct}
+     GROUP BY sd.id ORDER BY sd.sort_order, sd.id`, [companyId]);
+  return rows.map(row => ({
+    id: row.id, nameZh: row.name_zh, nameEn: row.name_en,
+    sortOrder: row.sort_order, active: row.active, productCount: Number(row.product_count),
+  }));
 }
 
-export async function listCustomerTags(pool: DbPool): Promise<TagDto[]> {
-  const all = await listTags(pool);
-  return all.filter(tag => tag.active);
+async function companyTags(db: Queryable, companyId: string): Promise<TagDto[]> {
+  const rows = await queryRows<TagRow>(db,
+    `SELECT t.*, count(*)::text AS product_count
+     FROM feature_tags t JOIN product_feature_tags pt ON pt.tag_id = t.id
+     JOIN products p ON p.id = pt.product_id
+     WHERE t.active AND ${visibleProduct}
+     GROUP BY t.id ORDER BY t.sort_order, t.id`, [companyId]);
+  return rows.map(row => ({
+    id: row.id, nameZh: row.name_zh, nameEn: row.name_en, tone: row.tone,
+    sortOrder: row.sort_order, active: row.active, productCount: Number(row.product_count),
+  }));
+}
+
+export function listCustomerSeries(pool: DbPool, auth: AuthContext) {
+  return companySeries(pool, customerCompany(auth));
+}
+
+export function listCustomerTags(pool: DbPool, auth: AuthContext) {
+  return companyTags(pool, customerCompany(auth));
 }
 
 export async function listBrands(pool: DbPool) {
@@ -1332,16 +1364,15 @@ export async function listBrands(pool: DbPool) {
 }
 
 export async function listCustomerBrands(pool: DbPool, auth: AuthContext) {
-  const companyId = auth.user.companyId;
-  if (!companyId) throw new HttpError(403, 'forbidden', 'A customer company is required.');
-  return listCompanyCatalogueBrands(pool, companyId);
+  return listCompanyCatalogueBrands(pool, customerCompany(auth));
 }
 
-async function listCompanyCatalogueBrands(pool: DbPool, companyId: string) {
+async function listCompanyCatalogueBrands(pool: Queryable, companyId: string) {
   const rows = await queryRows<{ id: string; code: string; name: string; name_en: string | null }>(
     pool,
     `SELECT b.id, b.code, b.name, b.name_en
      FROM brands b JOIN brand_grants g ON g.brand_id = b.id
+     JOIN customer_companies c ON c.id = g.company_id AND c.status = 'active'
      WHERE g.company_id = $1 AND b.active = true ORDER BY b.code`,
     [companyId]
   );
@@ -1367,21 +1398,25 @@ export async function listCataloguePreviewCompanies(pool: DbPool, auth: AuthCont
   return rows.map(row => ({ id: row.id, code: row.customer_code, name: row.short_name }));
 }
 
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function getCataloguePreview(pool: DbPool, auth: AuthContext, companyId: string) {
   requireCataloguePreview(auth);
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(companyId)) {
+  if (!uuid.test(companyId)) {
     throw new HttpError(404, 'company_not_found', 'Active customer company not found.');
   }
-  const active = await queryRows(pool,
-    `SELECT id FROM customer_companies WHERE id = $1 AND status = 'active'`, [companyId]);
-  if (!active.length) throw new HttpError(404, 'company_not_found', 'Active customer company not found.');
-  const [products, brands, series, tags] = await Promise.all([
-    listCompanyCatalogue(pool, companyId, {}),
-    listCompanyCatalogueBrands(pool, companyId),
-    listCustomerSeries(pool),
-    listCustomerTags(pool),
-  ]);
-  return { products, brands, series, tags };
+  // A concurrent brand revocation cannot mix old products with new filters.
+  return withTransaction(pool, async client => {
+    await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+    const active = await queryRows(client,
+      `SELECT id FROM customer_companies WHERE id = $1 AND status = 'active'`, [companyId]);
+    if (!active.length) throw new HttpError(404, 'company_not_found', 'Active customer company not found.');
+    const products = await listCompanyCatalogue(client, companyId, {});
+    const brands = await listCompanyCatalogueBrands(client, companyId);
+    const series = await companySeries(client, companyId);
+    const tags = await companyTags(client, companyId);
+    return { products, brands, series, tags };
+  });
 }
 
 // --- Media access -----------------------------------------------------------
@@ -1396,36 +1431,32 @@ export interface MediaAccessResult {
 export async function getMediaForAuth(
   pool: DbPool,
   auth: AuthContext,
-  imageId: string
+  imageId: string,
+  previewCompanyId?: unknown
 ): Promise<MediaAccessResult> {
-  const rows = await queryRows<{
-    product_id: string;
-    storage_key: string;
-    mime_type: string;
-    removed_at: Date | null;
-    published: boolean;
-    brand_id: string;
-  }>(
+  let companyId: string | undefined;
+  if (previewCompanyId !== undefined) {
+    requireCataloguePreview(auth);
+    if (typeof previewCompanyId !== 'string' || !uuid.test(previewCompanyId)) {
+      throw new HttpError(404, 'image_not_found', 'Image not found.');
+    }
+    companyId = previewCompanyId;
+  } else if (auth.user.type === 'customer') {
+    companyId = customerCompany(auth);
+  } else if (!auth.user.permissions.includes('catalog.read')) {
+    throw new HttpError(403, 'forbidden', 'Catalogue access is required.');
+  }
+
+  if (!uuid.test(imageId)) throw new HttpError(404, 'image_not_found', 'Image not found.');
+  const rows = await queryRows<Pick<ImageRow, 'product_id' | 'storage_key' | 'mime_type' | 'removed_at'>>(
     pool,
-    `SELECT i.product_id, i.storage_key, i.mime_type, i.removed_at, p.published, p.brand_id
-     FROM product_images i JOIN products p ON p.id = i.product_id WHERE i.id = $1`,
-    [imageId]
+    `SELECT i.product_id, i.storage_key, i.mime_type, i.removed_at
+     FROM product_images i JOIN products p ON p.id = i.product_id
+     WHERE i.removed_at IS NULL AND ${companyId ? `i.id = $2 AND ${visibleProduct}` : 'i.id = $1'}`,
+    companyId ? [companyId, imageId] : [imageId]
   );
   const image = rows[0];
-  if (!image || image.removed_at) throw new HttpError(404, 'image_not_found', 'Image not found.');
-
-  if (auth.user.type === 'customer') {
-    if (!image.published) throw new HttpError(404, 'image_not_found', 'Image not found.');
-    const companyId = auth.user.companyId;
-    const access = await queryRows(
-      pool,
-      `SELECT 1 FROM brand_grants g
-       WHERE g.company_id = $1 AND g.brand_id = $2
-         AND EXISTS (SELECT 1 FROM product_skus s WHERE s.product_id = $3 AND s.sellable_status = 'active')`,
-      [companyId, image.brand_id, image.product_id]
-    );
-    if (!access[0]) throw new HttpError(404, 'image_not_found', 'Image not found.');
-  }
+  if (!image) throw new HttpError(404, 'image_not_found', 'Image not found.');
 
   return {
     productId: image.product_id,

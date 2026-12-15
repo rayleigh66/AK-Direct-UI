@@ -1,3 +1,4 @@
+import { brandAccess } from '../catalog/visibility.js';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { DbPool } from '../db/pool.js';
@@ -202,10 +203,7 @@ async function assertLinesEligible(
     brand_granted: boolean;
   }>(
     `SELECT s.id, s.sku_code, s.sellable_status, p.published,
-            EXISTS (
-              SELECT 1 FROM brand_grants g
-              WHERE g.company_id = $2 AND g.brand_id = p.brand_id
-            ) AS brand_granted
+            ${brandAccess('$2')} AS brand_granted
      FROM product_skus s
      JOIN products p ON p.id = s.product_id
      WHERE s.id = ANY($1::uuid[])

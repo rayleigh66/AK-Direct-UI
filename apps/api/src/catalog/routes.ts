@@ -339,6 +339,10 @@ export function createAdminCatalogRouter(
 export function createCustomerCatalogRouter(pool: DbPool, config: AuthConfig): Router {
   const router = Router();
   router.use(requireAuth(pool, config), requireUserType('customer'));
+  router.use((_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
 
   router.get(
     '/products',
@@ -371,15 +375,15 @@ export function createCustomerCatalogRouter(pool: DbPool, config: AuthConfig): R
 
   router.get(
     '/series',
-    asyncHandler(async (_req, res) => {
-      res.status(200).json({ series: await listCustomerSeries(pool) });
+    asyncHandler(async (req, res) => {
+      res.status(200).json({ series: await listCustomerSeries(pool, req.auth!) });
     })
   );
 
   router.get(
     '/tags',
-    asyncHandler(async (_req, res) => {
-      res.status(200).json({ tags: await listCustomerTags(pool) });
+    asyncHandler(async (req, res) => {
+      res.status(200).json({ tags: await listCustomerTags(pool, req.auth!) });
     })
   );
 
