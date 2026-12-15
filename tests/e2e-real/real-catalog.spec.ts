@@ -1,7 +1,7 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
-import { openInternalTab, waitForInternalWorkspace } from './internalNav';
+import { openInternalSidebar, openInternalTab, waitForInternalWorkspace } from './internalNav';
 
 const ADMIN_EMAIL = process.env.REAL_E2E_ADMIN_EMAIL ?? '';
 const ADMIN_PASSWORD = process.env.REAL_E2E_ADMIN_PASSWORD ?? '';
@@ -48,6 +48,11 @@ test('admin creates catalogue and stock, customer browses authorised products', 
   await page.getByRole('button', { name: /Sign in/ }).click();
 
   await waitForInternalWorkspace(page);
+  await openInternalTab(page, 'setup');
+  // Internal brand navigation is available only when the Products tab is authorised.
+  await openInternalSidebar(page);
+  await page.getByTestId('brand-lockup-sidebar').click();
+  await expect(page.getByTestId('product-new')).toBeVisible();
   await openInternalTab(page, 'setup');
 
   await page.getByTestId('warehouse-code').fill(warehouseCode);
@@ -313,7 +318,7 @@ test('admin creates catalogue and stock, customer browses authorised products', 
   await qty1.fill('12');
   await row1.getByTestId('catalog-add-submit').click();
   await expect(row1).toContainText('Added to the company shared cart');
-  await expect(page.getByTestId('cart-badge-count')).toHaveText('12');
+  await expect(page.getByTestId('cart-badge-count')).toHaveText('1');
 
   // The second colour has its own draft and does not change the first.
   await expect(qty2).toHaveValue('10');
@@ -321,7 +326,7 @@ test('admin creates catalogue and stock, customer browses authorised products', 
   await expect(qty2).toHaveValue('11');
   await qty2.fill('10');
   await row2.getByTestId('catalog-add-submit').click();
-  await expect(page.getByTestId('cart-badge-count')).toHaveText('22');
+  await expect(page.getByTestId('cart-badge-count')).toHaveText('2');
   await expect(qty1).toHaveValue('12');
 
   await page.getByRole('button', { name: 'Shared cart and reservation details help' }).click();
@@ -364,4 +369,35 @@ test('admin creates catalogue and stock, customer browses authorised products', 
   }
   await page.getByTestId('catalog-detail-close').click();
   await expect(drawer).toBeHidden();
+  // Logo from the gallery returns to the full catalogue (Back preserves filters).
+  await page.getByTestId('brand-lockup').click();
+  await expect(gallery).toHaveCount(0);
+  await expect(search).toHaveValue('');
+  await expect(seriesFilter).toHaveValue('');
+  await expect(productCard).toBeVisible();
+  await expect(page.getByTestId('cart-badge-count')).toHaveText('2');
+
+  // The badge is line count, not PCS: editing quantities and deleting lines
+  // update the shared-cart totals without changing the counting unit.
+  await page.getByTestId('cart-badge').click();
+  await expect(page.getByTestId('cart-pieces')).toHaveText('2 lines · 22 PCS');
+  const firstCartItem = page.getByTestId('cart-item').filter({ hasText: skuCode });
+  await firstCartItem.getByTestId('cart-quantity-input').fill('13');
+  await firstCartItem.getByTestId('cart-quantity-save').click();
+  await expect(page.getByTestId('cart-pieces')).toHaveText('2 lines · 23 PCS');
+  await expect(page.getByTestId('cart-badge-count')).toHaveText('2');
+  await page.getByTestId('brand-lockup').click();
+  await expect(search).toBeVisible();
+  await expect(page.getByTestId('real-tab-catalog')).toHaveAttribute('aria-current', 'page');
+  await page.getByTestId('real-tab-orders').click();
+  await page.getByTestId('brand-lockup').click();
+  await expect(search).toBeVisible();
+  await page.getByTestId('cart-badge').click();
+  await expect(page.getByTestId('cart-pieces')).toHaveText('2 lines · 23 PCS');
+  await firstCartItem.getByTestId('cart-remove').click();
+  await expect(page.getByTestId('cart-badge-count')).toHaveText('1');
+  await expect(page.getByTestId('cart-pieces')).toHaveText('1 lines · 10 PCS');
+  await page.getByTestId('cart-item').filter({ hasText: skuCode2 }).getByTestId('cart-remove').click();
+  await expect(page.getByTestId('cart-badge-count')).toHaveCount(0);
+  await expect(page.getByTestId('cart-pieces')).toHaveText('0 lines · 0 PCS');
 });

@@ -31,6 +31,7 @@ export const RealSidebar: React.FC<RealSidebarProps> = ({
   onClose,
 }) => {
   const firstLinkRef = useRef<HTMLButtonElement>(null);
+  const canOpenProducts = groups.some(group => group.items.some(item => item.key === 'products'));
 
   useEffect(() => {
     if (open) firstLinkRef.current?.focus();
@@ -57,7 +58,15 @@ export const RealSidebar: React.FC<RealSidebarProps> = ({
         }`}
       >
         <div className="flex h-[76px] shrink-0 items-center justify-between border-b border-[var(--line)] px-5">
-          <BrandLockup size="sm" testId="brand-lockup-sidebar" />
+          <BrandLockup
+            size="sm"
+            testId="brand-lockup-sidebar"
+            onClick={canOpenProducts ? () => {
+              onSelect('products');
+              requestAnimationFrame(() => window.scrollTo(0, 0));
+            } : undefined}
+            actionLabel={language === 'zh' ? 'AOKING Direct — 返回商品管理' : 'AOKING Direct — Return to products'}
+          />
           <button
             type="button"
             onClick={onClose}

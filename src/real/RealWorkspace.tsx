@@ -61,7 +61,7 @@ const TAB_LABELS: Record<TabKey, { en: string; zh: string; icon: React.ReactNode
 
 const CartBadge: React.FC<{ onOpen: () => void }> = ({ onOpen }) => {
   const { cart } = useRealCart();
-  const count = cart?.totalQuantity ?? 0;
+  const count = cart?.itemCount ?? 0;
   const badge = formatCartBadge(count);
   if (!cart) return null;
   return (
@@ -69,7 +69,7 @@ const CartBadge: React.FC<{ onOpen: () => void }> = ({ onOpen }) => {
       type="button"
       onClick={onOpen}
       data-testid="cart-badge"
-      aria-label={`Cart, ${count} PCS`}
+      aria-label={`Cart, ${count} ${count === 1 ? 'SKU line' : 'SKU lines'}`}
       className="fo-btn flex min-h-[42px] items-center gap-2 border-[var(--line)] bg-white text-[var(--ink)]"
     >
       <span className="relative">
@@ -106,12 +106,17 @@ const CustomerWorkspaceShell: React.FC<{
   activeTab: TabKey;
   setActiveTab: (tab: TabKey) => void;
   renderTab: () => React.ReactNode;
-}> = ({ user, onSignOut, tabs, activeTab, setActiveTab, renderTab }) => (
+  onBrowseCatalogue: () => void;
+}> = ({ user, onSignOut, tabs, activeTab, setActiveTab, renderTab, onBrowseCatalogue }) => (
   <div className="flex min-h-screen flex-col bg-[var(--bg)] text-[var(--ink)]">
     <header className="sticky top-0 z-40 border-b border-[var(--line)] bg-white/95 backdrop-blur">
       <div className="mx-auto flex w-full max-w-[1660px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-10">
         <div className="flex min-w-0 items-center gap-3">
-          <BrandLockup testId="brand-lockup" />
+          <BrandLockup
+            testId="brand-lockup"
+            onClick={onBrowseCatalogue}
+            actionLabel="AOKING Direct — Return to catalogue"
+          />
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <CartBadge onOpen={() => setActiveTab('cart')} />
@@ -325,10 +330,20 @@ const WorkspaceShell: React.FC<{
   }, [isCustomer, user.permissions, canApprove]);
 
   const [activeTab, setActiveTab] = useState<TabKey>(tabs[0]);
+  const [catalogHomeRevision, setCatalogHomeRevision] = useState(0);
+
+  // Explicit brand-home navigation resets only the catalogue view, not the
+  // company cart provider or authenticated session. The gallery Back button
+  // still preserves the previous filters and scroll position.
+  const browseCatalogueHome = () => {
+    setCatalogHomeRevision(revision => revision + 1);
+    setActiveTab('catalog');
+    requestAnimationFrame(() => window.scrollTo(0, 0));
+  };
 
   const renderTab = () => (
     <>
-      {activeTab === 'catalog' && <CustomerCatalogView />}
+      {activeTab === 'catalog' && <CustomerCatalogView key={catalogHomeRevision} />}
       {activeTab === 'cart' && isCustomer && (
         <CartView
           user={user}
@@ -372,6 +387,7 @@ const WorkspaceShell: React.FC<{
   if (isCustomer) {
     return (
       <CustomerWorkspaceShell
+        onBrowseCatalogue={browseCatalogueHome}
         user={user}
         onSignOut={onSignOut}
         tabs={tabs}

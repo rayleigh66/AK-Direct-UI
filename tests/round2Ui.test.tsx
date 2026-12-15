@@ -205,7 +205,7 @@ describe('destination combobox selection integrity', () => {
 });
 
 describe('cart badge count', () => {
-  it('shows total PCS and abbreviates above 99 without changing the cart total', () => {
+  it('shows SKU lines and abbreviates above 99 without changing the cart total', () => {
     expect(formatCartBadge(0)).toBe('0');
     expect(formatCartBadge(10)).toBe('10');
     expect(formatCartBadge(40)).toBe('40');

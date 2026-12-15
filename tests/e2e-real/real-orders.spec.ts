@@ -158,7 +158,7 @@ test('customer A and B share a cart, submit a real order and the salesperson see
   await cartItem.getByTestId('cart-quantity-input').fill('12');
   await cartItem.getByTestId('cart-quantity-save').click();
   await expect(page.getByTestId('cart-pieces')).toContainText('12 PCS');
-  await expect(page.getByTestId('cart-badge-count')).toHaveText('12');
+  await expect(page.getByTestId('cart-badge-count')).toHaveText('1');
   await expect(page.getByTestId('real-user-meta')).toContainText(customerB);
   await expect(page.getByTestId('real-user-meta')).not.toContainText(/C\d{6}/);
   await expectNoHorizontalOverflow(page);

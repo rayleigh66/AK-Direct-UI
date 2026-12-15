@@ -30,36 +30,42 @@ export const BrandLockup: React.FC<{
   size?: BrandSize;
   testId?: string;
   className?: string;
-}> = ({ size = 'md', testId, className = '' }) => (
-  <div
-    data-testid={testId}
-    className={`flex shrink-0 items-center ${GAP[size]} ${className}`}
-  >
-    <svg
-      viewBox="0 0 48 48"
-      className={`${MARK_SIZE[size]} shrink-0`}
-      aria-hidden="true"
-      focusable="false"
+  onClick?: () => void;
+  actionLabel?: string;
+}> = ({ size = 'md', testId, className = '', onClick, actionLabel }) => {
+  const Root = onClick ? 'button' : 'div';
+  return (
+    <Root
+      data-testid={testId}
+      {...(onClick ? { type: 'button' as const, onClick, 'aria-label': actionLabel ?? 'AOKING Direct' } : {})}
+      className={`flex shrink-0 items-center ${GAP[size]} ${onClick ? 'cursor-pointer rounded-lg text-left transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF681E]' : ''} ${className}`}
     >
-      <rect width="48" height="48" rx="12" fill="#151515" />
-      <rect
-        x="13.5"
-        y="13"
-        width="21"
-        height="21"
-        rx="5"
-        transform="rotate(45 24 23.5)"
-        fill="none"
-        stroke="#FFFFFF"
-        strokeWidth="2.6"
-      />
-      <rect x="29.5" y="29.5" width="12.5" height="12.5" rx="3.2" fill="#FF681E" />
-    </svg>
-    <span
-      className={`whitespace-nowrap font-black leading-none tracking-[-0.055em] ${TEXT_SIZE[size]}`}
-    >
-      <span className="text-[#151515]">AOKING</span>
-      <span className="text-[#FF681E]">Direct</span>
-    </span>
-  </div>
-);
+      <svg
+        viewBox="0 0 48 48"
+        className={`${MARK_SIZE[size]} shrink-0`}
+        aria-hidden="true"
+        focusable="false"
+      >
+        <rect width="48" height="48" rx="12" fill="#151515" />
+        <rect
+          x="13.5"
+          y="13"
+          width="21"
+          height="21"
+          rx="5"
+          transform="rotate(45 24 23.5)"
+          fill="none"
+          stroke="#FFFFFF"
+          strokeWidth="2.6"
+        />
+        <rect x="29.5" y="29.5" width="12.5" height="12.5" rx="3.2" fill="#FF681E" />
+      </svg>
+      <span
+        className={`whitespace-nowrap font-black leading-none tracking-[-0.055em] ${TEXT_SIZE[size]}`}
+      >
+        <span className="text-[#151515]">AOKING</span>
+        <span className="text-[#FF681E]">Direct</span>
+      </span>
+    </Root>
+  );
+};
