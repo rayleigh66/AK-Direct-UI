@@ -340,10 +340,13 @@ test('admin creates catalogue and stock, customer browses authorised products', 
   await expect(page.getByTestId('catalog-gallery-counter')).toHaveText('2 / 2');
   await page.getByTestId('catalog-gallery-prev').click();
   await expect(page.getByTestId('catalog-gallery-counter')).toHaveText('1 / 2');
+  // P04/P06: every active SKU now has its own bound image (SKU1 -> image 2,
+  // SKU2 -> image 1), so colour selection switches the gallery image instead
+  // of falling back with a "No colour-specific image" notice.
   await page.locator(`[data-testid="catalog-gallery-colour"][data-sku-code="${skuCode}"]`).click();
   await expect(page.getByTestId('catalog-gallery-counter')).toHaveText('2 / 2');
   await page.locator(`[data-testid="catalog-gallery-colour"][data-sku-code="${skuCode2}"]`).click();
-  await expect(gallery.getByRole('status')).toContainText('No colour-specific image');
+  await expect(page.getByTestId('catalog-gallery-counter')).toHaveText('1 / 2');
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
   await page.getByTestId('catalog-gallery-order').click();
   await expect(drawer).toBeVisible();
