@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ChevronLeft, ChevronRight, ImageOff, ShoppingBag } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, ImageOff, ShoppingBag, ZoomIn, X } from 'lucide-react';
 import type { CustomerProductDto } from '../types';
 import { usdFromCents } from '../cart';
 
@@ -19,6 +19,7 @@ export const ProductGallery: React.FC<{
   const [colourId, setColourId] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const swipeStart = useRef<{ x: number; y: number } | null>(null);
+  const zoom = useRef<HTMLDialogElement>(null);
   const current = images[index];
   const selectedSku = active.find(sku => sku.id === colourId);
   const minPrice = Math.min(...active.map(sku => sku.basePriceCents));
@@ -58,6 +59,22 @@ export const ProductGallery: React.FC<{
               <img src={current.url} alt={`${product.titleEn} – image ${index + 1} of ${images.length}`}
                 className="h-full w-full object-contain" draggable={false} />
             ) : <div className="flex flex-col items-center gap-2 text-sm text-slate-500"><ImageOff className="h-8 w-8" /> No product image</div>}
+            {current && <>
+              <button type="button" aria-label="Enlarge image" data-testid="gallery-zoom"
+                className="absolute right-3 top-3 grid h-11 w-11 place-items-center rounded-full bg-white shadow-sm"
+                onClick={() => zoom.current?.showModal()}><ZoomIn className="h-5 w-5" /></button>
+              <dialog ref={zoom} aria-label="Enlarged product image" data-testid="gallery-zoom-dialog"
+                onTouchStart={event => event.stopPropagation()} onTouchEnd={event => event.stopPropagation()}
+                className="fixed inset-0 m-auto h-[90dvh] w-[94vw] overflow-hidden rounded-2xl bg-white backdrop:bg-black/70">
+                <div className="h-full overflow-auto" tabIndex={0}>
+                  <img src={current.url} alt={product.titleEn} className="w-[180%] max-w-none" />
+                </div>
+                <button type="button" aria-label="Close" onClick={() => zoom.current?.close()}
+                  className="absolute right-3 top-3 grid h-11 w-11 place-items-center rounded-full bg-white shadow">
+                  <X className="h-5 w-5" />
+                </button>
+              </dialog>
+            </>}
             {images.length > 1 && <>
               <button type="button" onClick={() => step(-1)} aria-label="Previous image" data-testid="catalog-gallery-prev" className="absolute left-2 top-1/2 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full border border-slate-200 bg-white/95 shadow-sm"><ChevronLeft className="h-5 w-5" /></button>
               <button type="button" onClick={() => step(1)} aria-label="Next image" data-testid="catalog-gallery-next" className="absolute right-2 top-1/2 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full border border-slate-200 bg-white/95 shadow-sm"><ChevronRight className="h-5 w-5" /></button>

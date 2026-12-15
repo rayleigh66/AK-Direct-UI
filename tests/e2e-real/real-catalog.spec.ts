@@ -278,6 +278,8 @@ test('admin creates catalogue and stock, customer browses authorised products', 
   const columns = await page.getByTestId('catalog-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
   expect(columns).toBe(mobileProject ? 2 : 5);
   if (!mobileProject) {
+    await page.setViewportSize({ width: 768, height: 960 });
+    expect(await page.getByTestId('catalog-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(3);
     await page.setViewportSize({ width: 1200, height: 900 });
     expect(await page.getByTestId('catalog-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(4);
     await page.setViewportSize({ width: 1440, height: 1000 });
@@ -303,6 +305,21 @@ test('admin creates catalogue and stock, customer browses authorised products', 
   await expect(gallery).toBeVisible();
   await expect(drawer).toHaveCount(0);
   await expect(page.getByTestId('catalog-gallery-counter')).toHaveText('1 / 2');
+  await page.getByTestId('gallery-zoom').press('Enter');
+  await expect(page.getByTestId('gallery-zoom-dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('gallery-zoom-dialog')).not.toBeVisible();
+  await expect(page.getByTestId('gallery-zoom')).toBeFocused();
+  if (mobileProject) {
+    const photo = page.getByTestId('catalog-gallery-image');
+    await photo.evaluate(el => {
+      const touch = (clientX: number) => new Touch({ identifier: 1, target: el, clientX, clientY: 80 });
+      el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [touch(180)] }));
+      el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, changedTouches: [touch(70)] }));
+    });
+    await expect(page.getByTestId('catalog-gallery-counter')).toHaveText('2 / 2');
+    await page.getByTestId('catalog-gallery-prev').click();
+  }
   await page.getByTestId('catalog-gallery-next').click();
   await expect(page.getByTestId('catalog-gallery-counter')).toHaveText('2 / 2');
   await page.getByTestId('catalog-gallery-prev').click();

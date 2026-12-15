@@ -37,7 +37,7 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
   const [drawerOpen, setDrawerOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const returnTo = useRef<{ id: string; scroll: number } | null>(null);
-  const transitioning = useRef(false);
+  const transitionId = useRef(0);
   const { cart, setItem } = useRealCart();
   const [skuQuantities, setSkuQuantities] = useState<Record<string, string>>({});
   const [addError, setAddError] = useState('');
@@ -122,7 +122,7 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
     to: () => HTMLElement | null | undefined,
     update: () => void,
   ) => {
-    if (transitioning.current) return;
+    const currentId = ++transitionId.current;
     const doc = document as unknown as {
       startViewTransition?: (callback: () => void) => {
         ready: Promise<void>; finished: Promise<void>; updateCallbackDone: Promise<void>;
@@ -134,15 +134,14 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
     }
     const name = 'aoking-catalog-product-image';
     const clear = () => {
+      if (transitionId.current !== currentId) return;
       from.style.removeProperty('view-transition-name');
       to()?.style.removeProperty('view-transition-name');
-      transitioning.current = false;
     };
     from.style.setProperty('view-transition-name', name);
-    transitioning.current = true;
     try {
       const transition = doc.startViewTransition(() => {
-        if (!rootRef.current) return;
+        if (!rootRef.current || transitionId.current !== currentId) return;
         flushSync(update);
         to()?.style.setProperty('view-transition-name', name);
       });
@@ -169,7 +168,6 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
   }, [selected]);
 
   const openProduct = (product: CustomerProductDto, card: HTMLButtonElement) => {
-    if (transitioning.current) return;
     returnTo.current = { id: product.id, scroll: window.scrollY };
     changeView(
       card.querySelector<HTMLElement>('[data-catalog-shared-image]'),
@@ -179,7 +177,7 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
   };
 
   const closeGallery = () => {
-    if (!selected || drawerOpen || transitioning.current) return;
+    if (!selected || drawerOpen) return;
     const id = selected.id;
     changeView(
       rootRef.current?.querySelector<HTMLElement>('[data-testid="catalog-gallery-image"]'),
@@ -331,7 +329,7 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
               </div>
               <div className="p-2.5 sm:p-3 space-y-1.5">
                 <div className="break-all text-[10px] font-mono text-slate-400">{product.productCode}</div>
-                <div className="break-words text-sm font-bold leading-snug">{product.titleEn}</div>
+                <div className="break-words line-clamp-2 text-sm font-bold leading-snug">{product.titleEn}</div>
                 <div className="text-xs text-slate-500 line-clamp-2">{product.descriptionEn}</div>
                 <div className="flex flex-wrap items-center justify-between gap-1 pt-1">
                   <span className="text-sm font-extrabold text-[#ff681e]">
