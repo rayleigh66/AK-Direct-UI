@@ -78,6 +78,16 @@ if [ -z "$SMOKE_RUNTIME_DB_PASSWORD" ]; then
     SMOKE_RUNTIME_DB_PASSWORD="smoke-runtime-$(date +%s)-$$"
   fi
 fi
+SMOKE_SECURITY_KEY="${SMOKE_SECURITY_KEY:-}"
+if [ -z "$SMOKE_SECURITY_KEY" ]; then
+  if command -v openssl >/dev/null 2>&1; then
+    SMOKE_SECURITY_KEY="$(openssl rand -hex 32)"
+  elif command -v python3 >/dev/null 2>&1; then
+    SMOKE_SECURITY_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+  else
+    echo "OpenSSL or Python is required to generate the isolated smoke security key." >&2; exit 1
+  fi
+fi
 SMOKE_API_IMAGE="aoking-direct-api-smoke:${RUN_ID}"
 SMOKE_MIGRATE_IMAGE="aoking-direct-migrate-smoke:${RUN_ID}"
 SMOKE_WEB_IMAGE="aoking-direct-web-smoke:${RUN_ID}"
@@ -99,6 +109,7 @@ BACKUP_RETENTION_DAYS=30
 DOMAIN=
 COOKIE_SECURE=false
 API_NODE_ENV=development
+SECURITY_ENCRYPTION_KEY=${SMOKE_SECURITY_KEY}
 CUSTOMER_SESSION_IDLE_HOURS=24
 CUSTOMER_SESSION_ABSOLUTE_DAYS=30
 INTERNAL_SESSION_IDLE_HOURS=2

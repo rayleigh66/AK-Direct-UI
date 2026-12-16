@@ -176,7 +176,9 @@ jobs:
           WEB_PORT: '18080'
         run: |
           cp .env.example .env
-          sed -i 's/^WEB_PORT=.*/WEB_PORT=18080/; s/^VITE_REAL_AUTH=.*/VITE_REAL_AUTH=true/' .env
+          SECURITY_KEY="$(openssl rand -hex 32)"
+          sed -i "s/^WEB_PORT=.*/WEB_PORT=18080/; s/^VITE_REAL_AUTH=.*/VITE_REAL_AUTH=true/; s/^API_NODE_ENV=.*/API_NODE_ENV=development/" .env
+          printf '\nSECURITY_ENCRYPTION_KEY=%s\nAPI_NODE_ENV=development\n' "$SECURITY_KEY" >> .env
           docker compose up -d --build --wait
 
       - name: Real-auth catalogue, shared cart, order and sales E2E
