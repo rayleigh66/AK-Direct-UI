@@ -1,0 +1,8 @@
+
+== Test Kit v2 · retire (safe deactivation/archive; no physical deletion of transactions) ==
+  ok  suspended internal users=13, customer companies=5, customer accounts=8; revoked their sessions
+  ok  products unpublished=8 (drafts remain); promotions disabled=3; floor exceptions revoked=1
+  ok  preserved transactions: orders=6 receipts=6 settlements=3 refunds=1 reversals=1 dispatches=2 after-sales=1 corrections=1
+  ok  non-kit data unchanged (products=0, users=0, companies=0, orders=0)
+  ok  audit marker TESTKIT_V2_RETIRE appended (audit rows preserved: 509); state retired; credentials guide kept 0600 (accounts are disabled)
+  re-installing on a retired batch is refused; use a fresh isolated stack for a new batch.

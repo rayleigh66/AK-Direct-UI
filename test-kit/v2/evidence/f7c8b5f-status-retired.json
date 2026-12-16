@@ -1,0 +1,459 @@
+{
+  "kitVersion": "2.0.0",
+  "target": {
+    "project": "akdv1-testkit-v2",
+    "baseUrl": "http://127.0.0.1:18092",
+    "db": "akdv1_testkit_v2",
+    "pgPort": 55493
+  },
+  "guards": {
+    "ownership": "own-testkit",
+    "blocked": false,
+    "reasons": []
+  },
+  "http": {
+    "health": "ok",
+    "ready": "ready",
+    "anonymousSession": 401
+  },
+  "schema": {
+    "ok": true,
+    "migrations": 16,
+    "schemaVersion": "v1.0",
+    "issues": []
+  },
+  "install": {
+    "batchId": "TK2-20261216-D3B23E",
+    "installId": "3f2066f8-7bd9-409b-9782-8dd13cde5dba",
+    "status": "retired",
+    "createdAt": "2026-12-16T17:29:38.842Z",
+    "installedAt": "2026-12-16T17:34:31.635Z",
+    "retiredAt": "2026-12-16T17:36:01.791Z",
+    "uninstalledAt": null
+  },
+  "credentialsFile": "/Users/hermes/Desktop/work/aoking-v1/.testkit-f7c8b5f-run/test-kit/v2/.state/credentials-akdv1-testkit-v2.json",
+  "credentialsPresent": true,
+  "loginGuide": "/Users/hermes/Desktop/work/aoking-v1/.testkit-f7c8b5f-run/test-kit/v2/.state/LOGIN_GUIDE-akdv1-testkit-v2.md",
+  "counts": {
+    "internalAccounts": 13,
+    "internalMfaEnrolled": 13,
+    "customerCompanies": 5,
+    "customerAccounts": 8,
+    "customerAccountsSuspended": 8,
+    "products": 10,
+    "publishedProducts": 0,
+    "images": 71,
+    "imagesMatchedManifest": 71,
+    "skus": 21,
+    "orders": 6,
+    "ordersByStatus": {
+      "COMPLETED": 2,
+      "CONFIRMED": 3,
+      "PENDING_CONFIRMATION": 1
+    },
+    "finance": 6,
+    "settlements": 3,
+    "refunds": 1,
+    "reversals": 1,
+    "dispatches": 2,
+    "afterSalesCases": 1,
+    "corrections": 1,
+    "freezes": 2,
+    "discrepancies": 3,
+    "notifications": 119
+  },
+  "inventorySnapshot": [
+    {
+      "product_code": "TK2-COOLER-09",
+      "sku_code": "TK2-COOLER-09-CREAM",
+      "warehouse_code": "TK2-WH-EAST",
+      "on_hand": 10,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 5400,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-COOLER-09",
+      "sku_code": "TK2-COOLER-09-FOREST",
+      "warehouse_code": "TK2-WH-EAST",
+      "on_hand": 16,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 5400,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-COOLER-09",
+      "sku_code": "TK2-COOLER-09-FOREST",
+      "warehouse_code": "TK2-WH-WEST",
+      "on_hand": 4,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 5400,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-DUFFEL-06",
+      "sku_code": "TK2-DUFFEL-06-BLACK",
+      "warehouse_code": "TK2-WH-EAST",
+      "on_hand": 26,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 7800,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-DUFFEL-06",
+      "sku_code": "TK2-DUFFEL-06-BLACK",
+      "warehouse_code": "TK2-WH-WEST",
+      "on_hand": 14,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 7800,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-DUFFEL-06",
+      "sku_code": "TK2-DUFFEL-06-OLIVE",
+      "warehouse_code": "TK2-WH-EAST",
+      "on_hand": 20,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": 6200,
+      "base_price_cents": 7800,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-DUFFEL-06",
+      "sku_code": "TK2-DUFFEL-06-OLIVE",
+      "warehouse_code": "TK2-WH-WEST",
+      "on_hand": 18,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": 6200,
+      "base_price_cents": 7800,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-MEET-05",
+      "sku_code": "TK2-MEET-05-CHARCOAL",
+      "warehouse_code": "TK2-WH-EAST",
+      "on_hand": 30,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 6900,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-MEET-05",
+      "sku_code": "TK2-MEET-05-CHARCOAL",
+      "warehouse_code": "TK2-WH-WEST",
+      "on_hand": 12,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 6900,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-MEET-05",
+      "sku_code": "TK2-MEET-05-ESPRESSO",
+      "warehouse_code": "TK2-WH-EAST",
+      "on_hand": 45,
+      "reserved": 10,
+      "unsellable": 0,
+      "floor_price_cents": 5900,
+      "base_price_cents": 6900,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-MEET-05",
+      "sku_code": "TK2-MEET-05-ESPRESSO",
+      "warehouse_code": "TK2-WH-WEST",
+      "on_hand": 15,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": 5900,
+      "base_price_cents": 6900,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-ORGANIZER-08",
+      "sku_code": "TK2-ORGANIZER-08-GRAPHITE",
+      "warehouse_code": "TK2-WH-EAST",
+      "on_hand": 12,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 2200,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-ORGANIZER-08",
+      "sku_code": "TK2-ORGANIZER-08-GRAPHITE",
+      "warehouse_code": "TK2-WH-WEST",
+      "on_hand": 6,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 2200,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-ORGANIZER-08",
+      "sku_code": "TK2-ORGANIZER-08-SLATEBLUE",
+      "warehouse_code": "TK2-WH-EAST",
+      "on_hand": 24,
+      "reserved": 10,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 2200,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-ORGANIZER-08",
+      "sku_code": "TK2-ORGANIZER-08-SLATEBLUE",
+      "warehouse_code": "TK2-WH-WEST",
+      "on_hand": 8,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 2200,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-SLING-07",
+      "sku_code": "TK2-SLING-07-JET",
+      "warehouse_code": "TK2-WH-EAST",
+      "on_hand": 7,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 3400,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-SLING-07",
+      "sku_code": "TK2-SLING-07-SIGNAL",
+      "warehouse_code": "TK2-WH-EAST",
+      "on_hand": 9,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": 2900,
+      "base_price_cents": 3200,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-TREK-02",
+      "sku_code": "TK2-TREK-02-MOSS",
+      "warehouse_code": "TK2-WH-EAST",
+      "on_hand": 8,
+      "reserved": 8,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 7900,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-TREK-02",
+      "sku_code": "TK2-TREK-02-MOSS",
+      "warehouse_code": "TK2-WH-WEST",
+      "on_hand": 3,
+      "reserved": 2,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 7900,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-TREK-02",
+      "sku_code": "TK2-TREK-02-SAND",
+      "warehouse_code": "TK2-WH-EAST",
+      "on_hand": 6,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 7900,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-TREK-02",
+      "sku_code": "TK2-TREK-02-SAND",
+      "warehouse_code": "TK2-WH-WEST",
+      "on_hand": 2,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 7900,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-URBAN-01",
+      "sku_code": "TK2-URBAN-01-NAVY",
+      "warehouse_code": "TK2-WH-EAST",
+      "on_hand": 60,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 5100,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-URBAN-01",
+      "sku_code": "TK2-URBAN-01-NAVY",
+      "warehouse_code": "TK2-WH-WEST",
+      "on_hand": 20,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 5100,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-URBAN-01",
+      "sku_code": "TK2-URBAN-01-OBSIDIAN",
+      "warehouse_code": "TK2-WH-EAST",
+      "on_hand": 110,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 4900,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-URBAN-01",
+      "sku_code": "TK2-URBAN-01-OBSIDIAN",
+      "warehouse_code": "TK2-WH-WEST",
+      "on_hand": 40,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 4900,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-URBAN-01",
+      "sku_code": "TK2-URBAN-01-SLATE",
+      "warehouse_code": "TK2-WH-EAST",
+      "on_hand": 80,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 4900,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-URBAN-01",
+      "sku_code": "TK2-URBAN-01-SLATE",
+      "warehouse_code": "TK2-WH-WEST",
+      "on_hand": 30,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 4900,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-VOYAGE-03",
+      "sku_code": "TK2-VOYAGE-03-CHAMPAGNE",
+      "warehouse_code": "TK2-WH-EAST",
+      "on_hand": 14,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 13500,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-VOYAGE-03",
+      "sku_code": "TK2-VOYAGE-03-CHAMPAGNE",
+      "warehouse_code": "TK2-WH-WEST",
+      "on_hand": 6,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 13500,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-VOYAGE-03",
+      "sku_code": "TK2-VOYAGE-03-SILVER",
+      "warehouse_code": "TK2-WH-EAST",
+      "on_hand": 18,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 12900,
+      "sellable_status": "active"
+    },
+    {
+      "product_code": "TK2-VOYAGE-03",
+      "sku_code": "TK2-VOYAGE-03-SILVER",
+      "warehouse_code": "TK2-WH-WEST",
+      "on_hand": 14,
+      "reserved": 0,
+      "unsellable": 0,
+      "floor_price_cents": null,
+      "base_price_cents": 12900,
+      "sellable_status": "active"
+    }
+  ],
+  "mediaFiles": {
+    "ok": true,
+    "kitFound": 71,
+    "volumeFiles": 72
+  },
+  "physicalDeleteAllowed": false,
+  "nonKit": {
+    "products": 0,
+    "internalUsers": 0,
+    "customerCompanies": 0,
+    "orders": 0,
+    "auditLogs": 509
+  },
+  "orderRows": [
+    {
+      "order_no": "OD-261216-0001",
+      "status": "COMPLETED",
+      "financial_state": "SETTLED",
+      "fulfillment_state": "COMPLETED"
+    },
+    {
+      "order_no": "OD-261216-0002",
+      "status": "CONFIRMED",
+      "financial_state": "SETTLED",
+      "fulfillment_state": "READY"
+    },
+    {
+      "order_no": "OD-261216-0003",
+      "status": "COMPLETED",
+      "financial_state": "SETTLED",
+      "fulfillment_state": "COMPLETED"
+    },
+    {
+      "order_no": "OD-261216-0004",
+      "status": "CONFIRMED",
+      "financial_state": "UNPAID",
+      "fulfillment_state": "NOT_STARTED"
+    },
+    {
+      "order_no": "OD-261216-0005",
+      "status": "CONFIRMED",
+      "financial_state": "UNPAID",
+      "fulfillment_state": "NOT_STARTED"
+    },
+    {
+      "order_no": "OD-261216-0006",
+      "status": "PENDING_CONFIRMATION",
+      "financial_state": "UNPAID",
+      "fulfillment_state": "NOT_STARTED"
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 import pg from 'pg';
-import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -56,6 +56,15 @@ describeDb('PostgreSQL migrations and readiness', () => {
       '005_cart_orders.sql',
       '006_sales_reassignment.sql',
       '007_order_confirmation.sql',
+      '008_password_reminder.sql',
+      '009_customer_locale.sql',
+      '010_v1_catalog.sql',
+      '011_v1_commercial.sql',
+      '012_v1_finance.sql',
+      '013_v1_fulfillment.sql',
+      '014_v1_intelligence_ops.sql',
+      '015_security_hardening.sql',
+      '016_release_risk_guard.sql',
     ]);
     expect(first.skipped).toEqual([]);
 
@@ -69,6 +78,15 @@ describeDb('PostgreSQL migrations and readiness', () => {
       '005_cart_orders.sql',
       '006_sales_reassignment.sql',
       '007_order_confirmation.sql',
+      '008_password_reminder.sql',
+      '009_customer_locale.sql',
+      '010_v1_catalog.sql',
+      '011_v1_commercial.sql',
+      '012_v1_finance.sql',
+      '013_v1_fulfillment.sql',
+      '014_v1_intelligence_ops.sql',
+      '015_security_hardening.sql',
+      '016_release_risk_guard.sql',
     ]);
 
     const client = new Client({ connectionString: databaseUrl() });
@@ -81,42 +99,19 @@ describeDb('PostgreSQL migrations and readiness', () => {
     );
     await client.end();
 
-    expect(migrations.rowCount).toBe(7);
+    expect(migrations.rowCount).toBe(16);
     expect(migrations.rows[0]?.checksum).toMatch(/^[a-f0-9]{64}$/);
-    expect(metadata.rows[0]?.value).toBe('4b05');
+    expect(metadata.rows[0]?.value).toBe('v1.0');
   }, 20_000);
 
   it('detects drift if an applied migration file is edited', async () => {
     const tempDir = await mkdtemp(join(tmpdir(), 'aoking-migrations-'));
     try {
-      await copyFile(
-        join(realMigrationsDir, '001_infrastructure.sql'),
-        join(tempDir, '001_infrastructure.sql')
-      );
-      await copyFile(
-        join(realMigrationsDir, '002_auth_rbac.sql'),
-        join(tempDir, '002_auth_rbac.sql')
-      );
-      await copyFile(
-        join(realMigrationsDir, '003_sales_write_scope.sql'),
-        join(tempDir, '003_sales_write_scope.sql')
-      );
-      await copyFile(
-        join(realMigrationsDir, '004_catalog_inventory.sql'),
-        join(tempDir, '004_catalog_inventory.sql')
-      );
-      await copyFile(
-        join(realMigrationsDir, '005_cart_orders.sql'),
-        join(tempDir, '005_cart_orders.sql')
-      );
-      await copyFile(
-        join(realMigrationsDir, '006_sales_reassignment.sql'),
-        join(tempDir, '006_sales_reassignment.sql')
-      );
-      await copyFile(
-        join(realMigrationsDir, '007_order_confirmation.sql'),
-        join(tempDir, '007_order_confirmation.sql')
-      );
+      // Copy every current migration into the isolated directory so the drift
+      // probe always exercises the real migration set.
+      for (const name of (await readdir(realMigrationsDir)).filter(file => /^\d{3}_.*\.sql$/.test(file)).sort()) {
+        await copyFile(join(realMigrationsDir, name), join(tempDir, name));
+      }
       const probe = join(tempDir, '999_checksum_probe.sql');
       await writeFile(probe, 'CREATE TABLE checksum_probe (id integer PRIMARY KEY);');
       const first = await runMigrations(databaseUrl(), tempDir);
@@ -149,7 +144,7 @@ describeDb('PostgreSQL migrations and readiness', () => {
     const stale = await checkReadiness(pool);
     expect(stale.ok).toBe(false);
     expect(stale.checks.migrations).toBe('version_mismatch');
-    await pool.query("UPDATE system_metadata SET value = '4b05' WHERE key = 'schema_version'");
+    await pool.query("UPDATE system_metadata SET value = 'v1.0' WHERE key = 'schema_version'");
     await pool.end();
   }, 20_000);
 

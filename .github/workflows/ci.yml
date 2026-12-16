@@ -34,7 +34,10 @@ jobs:
       - name: Unit tests
         run: npm test
 
-      - name: Production build
+      - name: Production build (Real-only deployment guard)
+        env:
+          VITE_REAL_AUTH: 'true'
+          VITE_DEPLOYMENT_ENV: 'production'
         run: npm run build
 
       - name: Verify hashed production assets
@@ -95,11 +98,73 @@ jobs:
           TEST_DATABASE_URL: postgres://aoking_test:aoking_test_password@127.0.0.1:5432/aoking_direct_test
         run: npm run api:test:db
 
+      - name: Security regression tests
+        env:
+          NODE_ENV: test
+          TEST_DATABASE_DESTRUCTIVE: 'yes'
+          TEST_DATABASE_URL: postgres://aoking_test:aoking_test_password@127.0.0.1:5432/aoking_direct_test
+        run: npx vitest run --config apps/api/tests/security/vitest.security.config.ts
+
       - name: Compose configuration
         run: |
           cp .env.example .env
           docker compose config --quiet
           rm .env
+
+      - name: Production configuration preflight (synthetic non-secret values)
+        run: |
+          KEY="$(python3 -c 'import base64,secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())')"
+          API_DIGEST="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          WEB_DIGEST="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          MIGRATE_DIGEST="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          API_IMAGE="aoking-direct-api@sha256:${API_DIGEST}"
+          WEB_IMAGE="aoking-direct-web@sha256:${WEB_DIGEST}"
+          MIGRATE_IMAGE="aoking-direct-migrate@sha256:${MIGRATE_DIGEST}"
+          MANIFEST="$(mktemp)"
+          VITE_REAL_AUTH=true VITE_DEPLOYMENT_ENV=production \
+            API_IMAGE="$API_IMAGE" WEB_IMAGE="$WEB_IMAGE" MIGRATE_IMAGE="$MIGRATE_IMAGE" \
+            API_IMAGE_DIGEST="$API_DIGEST" WEB_IMAGE_DIGEST="$WEB_DIGEST" \
+            node scripts/v1/release-manifest.mjs --out "$MANIFEST"
+          ENV_FILE="$(mktemp)"
+          cat > "$ENV_FILE" <<EOF
+          DOMAIN=ci-preflight.aoking.com
+          NODE_ENV=production
+          COOKIE_SECURE=true
+          VITE_REAL_AUTH=true
+          VITE_DEPLOYMENT_ENV=production
+          POSTGRES_DB=aoking_direct
+          POSTGRES_USER=aoking_owner_ci
+          POSTGRES_PASSWORD=CiOwnerStrongPass_7f3a9c2e41
+          RUNTIME_DB_USER=aoking_runtime_ci
+          RUNTIME_DB_PASSWORD=CiRuntimeStrongPass_2b8d6e1a93
+          MIGRATION_DATABASE_URL=postgres://aoking_owner_ci:CiOwnerStrongPass_7f3a9c2e41@db:5432/aoking_direct
+          DATABASE_URL=postgres://aoking_runtime_ci:CiRuntimeStrongPass_2b8d6e1a93@db:5432/aoking_direct
+          INTERNAL_SESSION_IDLE_HOURS=0.5
+          INTERNAL_SESSION_ABSOLUTE_HOURS=12
+          CUSTOMER_SESSION_IDLE_HOURS=24
+          CUSTOMER_SESSION_ABSOLUTE_DAYS=30
+          TRUST_PROXY=1
+          SECURITY_ENCRYPTION_KEY=${KEY}
+          BACKUP_HOST_DIR=/var/lib/aoking-backups
+          API_IMAGE=${API_IMAGE}
+          WEB_IMAGE=${WEB_IMAGE}
+          MIGRATE_IMAGE=${MIGRATE_IMAGE}
+          API_IMAGE_DIGEST=${API_DIGEST}
+          WEB_IMAGE_DIGEST=${WEB_DIGEST}
+          RELEASE_MANIFEST=${MANIFEST}
+          EOF
+          node scripts/v1/prod-preflight.mjs "$ENV_FILE"
+          rm -f "$ENV_FILE" "$MANIFEST"
+          DOMAIN=ci-preflight.aoking.com \
+            POSTGRES_DB=aoking_direct POSTGRES_USER=aoking_owner_ci \
+            POSTGRES_PASSWORD=CiOwnerStrongPass_7f3a9c2e41 \
+            RUNTIME_DB_USER=aoking_runtime_ci RUNTIME_DB_PASSWORD=CiRuntimeStrongPass_2b8d6e1a93 \
+            MIGRATION_DATABASE_URL='postgres://aoking_owner_ci:CiOwnerStrongPass_7f3a9c2e41@db:5432/aoking_direct' \
+            DATABASE_URL='postgres://aoking_runtime_ci:CiRuntimeStrongPass_2b8d6e1a93@db:5432/aoking_direct' \
+            TRUST_PROXY=1 \
+            SECURITY_ENCRYPTION_KEY="${KEY}" \
+            API_IMAGE="${API_IMAGE}" WEB_IMAGE="${WEB_IMAGE}" MIGRATE_IMAGE="${MIGRATE_IMAGE}" \
+            docker compose -f docker-compose.yml -f deploy/docker-compose.production.yml config --quiet
 
   docker-smoke:
     runs-on: ubuntu-latest
@@ -138,7 +203,8 @@ jobs:
           WEB_PORT: '18080'
         run: |
           cp .env.example .env
-          sed -i 's/^WEB_PORT=.*/WEB_PORT=18080/; s/^VITE_REAL_AUTH=.*/VITE_REAL_AUTH=true/' .env
+          SECURITY_KEY="$(openssl rand -hex 32)"
+          sed -i "s/^WEB_PORT=.*/WEB_PORT=18080/; s/^VITE_REAL_AUTH=.*/VITE_REAL_AUTH=true/; s/^API_NODE_ENV=.*/API_NODE_ENV=development/; s/^SECURITY_ENCRYPTION_KEY=.*/SECURITY_ENCRYPTION_KEY=${SECURITY_KEY}/" .env
           docker compose up -d --build --wait
 
       - name: Real-auth catalogue, shared cart, order and sales E2E

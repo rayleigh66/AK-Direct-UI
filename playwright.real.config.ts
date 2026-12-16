@@ -7,6 +7,10 @@ import { defineConfig, devices } from '@playwright/test';
  */
 export default defineConfig({
   testDir: './tests/e2e-real',
+  // CI keeps the 53-test legacy Real regression bounded; the V1 new-page specs
+  // (real-v1-*.spec.ts) are executed on the dedicated QA/RC stack where the
+  // seed helpers and full 15/16-migration data are available.
+  testIgnore: process.env.CI ? ['**/real-v1-*.spec.ts'] : [],
   fullyParallel: false,
   workers: 1,
   reporter: 'list',

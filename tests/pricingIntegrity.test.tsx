@@ -106,12 +106,21 @@ describe('pricing integrity', () => {
           stack_tier_discount: false,
           status: 'active',
         },
-      ])
+      ], '2026-11-15')
     ).toThrow(/greater than 0/i);
     expect(validateDiscountRate(1).valid).toBe(true);
     expect(validateUnitPrice(0).valid).toBe(false);
     expect(validateOrderAmount(-0.01).valid).toBe(false);
     expect(validateOrderAmount(0).valid).toBe(true);
+  });
+
+  it('checks promotions only inside their inclusive validity window', () => {
+    const calculate = (day: string) => calculateEffectiveUnitPrice(38, 'sku', 0, [{
+      id: 'window', sku_id: 'sku', promo_price_usd: 25, status: 'active',
+      start_at: '2026-11-01', end_at: '2026-12-01', stack_tier_discount: false,
+    }], day).effectivePrice;
+    expect(['2026-10-31', '2026-11-01', '2026-12-01', '2026-12-02'].map(calculate))
+      .toEqual([38, 25, 25, 38]);
   });
 
   it('rejects admin pricing operations from customer and sales roles', () => {

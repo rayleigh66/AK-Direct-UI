@@ -42,6 +42,9 @@ export interface ApprovalSummary {
   status: ApprovalStatus;
   requestedAt: string;
   requestedByLabel: string;
+  /** P15 price approvals: PRICE_CHANGE (manager/admin) vs BELOW_FLOOR (top admin + step-up). */
+  kind?: 'PRICE_CHANGE' | 'BELOW_FLOOR';
+  belowFloorSkuIds?: string[];
   summary: string;
 }
 
@@ -64,10 +67,13 @@ export async function listOrderApprovals(
       short_name: string;
       requested_plan_version: number;
       plan_total_cents: string | null;
+      approval_kind: 'PRICE_CHANGE' | 'BELOW_FLOOR';
+      below_floor_sku_ids: string[];
     }>(
       `SELECT a.id, a.order_id, a.status, a.requested_at, a.requested_by_label,
               o.order_no, c.customer_code, c.short_name,
-              a.requested_plan_version, p.total_cents AS plan_total_cents
+              a.requested_plan_version, p.total_cents AS plan_total_cents,
+              a.approval_kind, a.below_floor_sku_ids
        FROM order_price_approvals a
        JOIN orders o ON o.id = a.order_id
        JOIN customer_companies c ON c.id = o.company_id
@@ -76,19 +82,26 @@ export async function listOrderApprovals(
        ORDER BY a.requested_at, a.id`,
       [status]
     );
-    return rows.rows.map(row => ({
-      id: row.id,
-      type,
-      orderId: row.order_id,
-      orderNo: row.order_no,
-      companyCode: row.customer_code,
-      companyShortName: row.short_name,
-      status: row.status,
-      requestedAt: new Date(row.requested_at).toISOString(),
-      requestedByLabel: row.requested_by_label,
-      summary: `Plan v${row.requested_plan_version} · ` +
-        (row.plan_total_cents ? `USD ${(Number(row.plan_total_cents) / 100).toFixed(2)}` : 'changed price'),
-    }));
+    return rows.rows.map(row => {
+      const kind = row.approval_kind ?? 'PRICE_CHANGE';
+      const planSummary =
+        `Plan v${row.requested_plan_version} · ` +
+        (row.plan_total_cents ? `USD ${(Number(row.plan_total_cents) / 100).toFixed(2)}` : 'changed price');
+      return {
+        id: row.id,
+        type,
+        orderId: row.order_id,
+        orderNo: row.order_no,
+        companyCode: row.customer_code,
+        companyShortName: row.short_name,
+        status: row.status,
+        requestedAt: new Date(row.requested_at).toISOString(),
+        requestedByLabel: row.requested_by_label,
+        kind,
+        belowFloorSkuIds: row.below_floor_sku_ids ?? [],
+        summary: kind === 'BELOW_FLOOR' ? `Below-floor · ${planSummary}` : planSummary,
+      };
+    });
   }
   if (type === 'extension') {
     const rows = await pool.query<{
@@ -185,6 +198,10 @@ async function priceRequest(
     decided_plan_version: number | null;
     decision_note: string | null;
     reason: string;
+    approval_kind: 'PRICE_CHANGE' | 'BELOW_FLOOR';
+    below_floor_sku_ids: string[];
+    pricing_snapshot_id: string | null;
+    floor_snapshot: Record<string, unknown>;
   }>('SELECT * FROM order_price_approvals WHERE id = $1', [id]);
   const row = result.rows[0];
   if (!row) return null;
@@ -206,6 +223,11 @@ async function priceRequest(
       decidedPlanVersion: row.decided_plan_version,
       decisionNote: row.decision_note,
       reason: row.reason,
+      kind: row.approval_kind ?? 'PRICE_CHANGE',
+      belowFloorSkuIds: row.below_floor_sku_ids ?? [],
+      pricingSnapshotId: row.pricing_snapshot_id ?? null,
+      floorSnapshot: row.floor_snapshot ?? {},
+      stepUpRequiredForDecision: (row.approval_kind ?? 'PRICE_CHANGE') === 'BELOW_FLOOR',
     },
   };
 }
@@ -337,11 +359,15 @@ export async function getOrderApproval(
       total_cents: string;
       quantity_total: number;
       requires_price_approval: boolean;
+      pricing_mode: 'base_reference' | 'v1_engine';
+      pricing_snapshot_id: string | null;
+      below_floor: boolean;
     }>('SELECT * FROM order_plans WHERE id = $1', [planId]);
     const lines = await pool.query(
       `SELECT line_number, sku_id, sku_code, product_code, quantity,
               reference_unit_price_cents, unit_price_cents, line_total_cents,
-              price_changed
+              price_changed, base_unit_price_cents, price_source, promotion_id,
+              floor_price_cents, below_floor, floor_exception_id, pricing_breakdown
        FROM order_plan_lines WHERE plan_id = $1 ORDER BY line_number`,
       [planId]
     );
@@ -360,6 +386,31 @@ export async function getOrderApproval(
           unitPriceCents: line.unit_price_cents,
           lineTotalCents: Number(line.line_total_cents),
           priceChanged: line.price_changed,
+          baseUnitPriceCents: line.base_unit_price_cents ?? line.reference_unit_price_cents,
+          priceSource: line.price_source ?? (line.price_changed ? 'manual_override' : 'base_price'),
+          manualOverride:
+            (line.price_source ?? (line.price_changed ? 'manual_override' : 'base_price')) ===
+            'manual_override',
+          belowFloor: line.below_floor ?? false,
+          floorPriceCents:
+            line.floor_price_cents ??
+            (typeof line.pricing_breakdown?.floor?.floorPriceCents === 'number'
+              ? line.pricing_breakdown.floor.floorPriceCents
+              : null),
+          floorExceptionId: line.floor_exception_id ?? null,
+          promotionId: line.promotion_id ?? null,
+          tierDiscountBps:
+            typeof line.pricing_breakdown?.reference?.tierDiscountBps === 'number'
+              ? line.pricing_breakdown.reference.tierDiscountBps
+              : null,
+          tierUnitPriceCents:
+            typeof line.pricing_breakdown?.reference?.tierUnitPriceCents === 'number'
+              ? line.pricing_breakdown.reference.tierUnitPriceCents
+              : null,
+          promotionUnitPriceCents:
+            typeof line.pricing_breakdown?.reference?.promotionUnitPriceCents === 'number'
+              ? line.pricing_breakdown.reference.promotionUnitPriceCents
+              : null,
         })),
       };
     }

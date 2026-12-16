@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DbPool } from '../db/pool.js';
 import type { UserType } from '../auth/types.js';
+import { redactAuditActorLabel, redactAuditRecord } from '../security/audit.js';
 
 export interface AuditInput {
   actorType: UserType | 'system';
@@ -17,6 +18,8 @@ export interface AuditInput {
 export type AuditSink = Pick<DbPool, 'query'>;
 
 export async function writeAudit(pool: AuditSink, input: AuditInput): Promise<void> {
+  // RC hardening: the legacy 4B writer shares the central redactor so every
+  // audit row (legacy + V1 callers) is scrubbed before storage.
   await pool.query(
     `INSERT INTO audit_logs
       (id, actor_type, actor_id, actor_label, action, target_type, target_id, details)
@@ -25,11 +28,11 @@ export async function writeAudit(pool: AuditSink, input: AuditInput): Promise<vo
       randomUUID(),
       input.actorType,
       input.actorId ?? null,
-      input.actorLabel,
+      redactAuditActorLabel(input.actorLabel, input.actorType),
       input.action,
       input.targetType ?? null,
       input.targetId ?? null,
-      input.details ?? {},
+      redactAuditRecord(input.details ?? {}),
     ]
   );
 }

@@ -1,0 +1,31 @@
+# Dedicated destructive-test PostgreSQL for API integration tests (P03-P40).
+# Separate Compose project/port/volume from the Real QA stack; only
+# scripts/v1/qa-testdb.sh supplies these values. Never load the Real stack DB.
+x-qa-labels: &qa-labels
+  com.aoking.direct.qa: ${QA_INSTANCE:?Use scripts/v1/qa-testdb.sh}
+
+services:
+  db-test:
+    image: postgres:16.4-alpine
+    labels: *qa-labels
+    environment:
+      POSTGRES_DB: aoking_direct_test
+      POSTGRES_USER: aoking_test
+      POSTGRES_PASSWORD: ${QA_TESTDB_PASSWORD:?Use scripts/v1/qa-testdb.sh}
+    ports:
+      - "127.0.0.1:55491:5432"
+    volumes:
+      - postgres_test_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aoking_test -d aoking_direct_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    mem_limit: 512m
+    cpus: 0.5
+    restart: unless-stopped
+
+volumes:
+  postgres_test_data:
+    labels: *qa-labels

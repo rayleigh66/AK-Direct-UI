@@ -31,11 +31,18 @@ RUNTIME_DB_USER=aoking_media_runtime
 RUNTIME_DB_PASSWORD=media_restore_runtime_password
 DATABASE_URL=postgres://aoking_media_runtime:media_restore_runtime_password@db:5432/aoking_media_test
 WEB_PORT=18999
+COOKIE_SECURE=false
+API_NODE_ENV=development
+SECURITY_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+INTERNAL_SESSION_IDLE_HOURS=0.5
+INTERNAL_SESSION_ABSOLUTE_HOURS=12
+CUSTOMER_SESSION_IDLE_HOURS=24
+CUSTOMER_SESSION_ABSOLUTE_DAYS=30
 BACKUP_RETENTION_DAYS=30
 BACKUP_HOST_DIR=$BACKUP_ROOT
-API_IMAGE=aoking-direct-api:4b04
-MIGRATE_IMAGE=aoking-direct-migrate:4b04
-WEB_IMAGE=aoking-direct-web:4b04
+API_IMAGE=aoking-direct-api:v1-dev
+MIGRATE_IMAGE=aoking-direct-migrate:v1-dev
+WEB_IMAGE=aoking-direct-web:v1-dev
 EOF
 
 compose() {
@@ -93,8 +100,8 @@ reset_media() {
 }
 
 echo "=== Isolated Compose project: $PROJECT ==="
-if ! docker image inspect aoking-direct-api:4b04 >/dev/null 2>&1; then
-  echo "NOT RUN: build the stack first so aoking-direct-api:4b04 exists." >&2
+if ! docker image inspect aoking-direct-api:v1-dev >/dev/null 2>&1; then
+  echo "NOT RUN: build the stack first so aoking-direct-api:v1-dev exists." >&2
   exit 2
 fi
 compose create api >/dev/null

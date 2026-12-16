@@ -14,6 +14,11 @@ import { checkReadiness } from '../../src/db/readiness.js';
 import { runMigrations } from '../../src/db/migrate.js';
 import { provisionRuntimeRole } from '../../src/db/provision-runtime-role.js';
 import { assertSafeTestDatabase } from '../support/testDatabaseSafety.js';
+import {
+  TEST_SECURITY_KEY,
+  ensureInternalMfaEnrollment,
+  prepareInternalSecondFactor,
+} from '../support/internalMfa.js';
 
 const { Client, Pool } = pg;
 const safeDatabase = process.env.TEST_DATABASE_URL
@@ -32,13 +37,14 @@ const config: AuthConfig = {
   cookieSecure: false,
   customerSessionIdleHours: 24,
   customerSessionAbsoluteDays: 30,
-  internalSessionIdleHours: 2,
+  internalSessionIdleHours: 0.5,
   internalSessionAbsoluteHours: 12,
   loginMaxAttempts: 5,
   loginWindowMinutes: 15,
   loginLockMinutes: 15,
   trustProxy: false,
   orderNumberTimeZone: 'UTC',
+  securityEncryptionKey: TEST_SECURITY_KEY,
 };
 
 type TestAgent = ReturnType<typeof request.agent>;
@@ -81,6 +87,7 @@ async function createInternal(name: string, email: string, roles: string[]): Pro
       [id, role]
     );
   }
+  await ensureInternalMfaEnrollment(pool, id, email.toLowerCase());
   return id;
 }
 
@@ -128,10 +135,13 @@ async function csrf(agent: TestAgent): Promise<string> {
 async function login(username: string, targetApp: Express = app): Promise<LoggedIn> {
   const agent = request.agent(targetApp);
   const token = await csrf(agent);
+  const totpCode = username.includes('@')
+    ? await prepareInternalSecondFactor(pool, username)
+    : undefined;
   const response = await agent
     .post('/api/auth/login')
     .set('X-CSRF-Token', token)
-    .send({ username, password: PASSWORD });
+    .send({ username, password: PASSWORD, ...(totpCode ? { totpCode } : {}) });
   expect(response.status).toBe(200);
   return { agent, csrf: token, userId: response.body.user.id };
 }
@@ -182,6 +192,8 @@ async function createPublishedProduct(
       colorNameEn: 'Matte Black',
       colorHex: '#1c1c1e',
       basePriceCents: options.priceCents ?? 4200,
+      // V1 publish condition: every active SKU must bind an active image.
+      imageId: image.body.image.id,
       initialInventory: {
         warehouseId: warehouse1Id,
         onHand: options.w1 ?? 1000,

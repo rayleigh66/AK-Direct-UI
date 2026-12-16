@@ -1,0 +1,26 @@
+
+== Test Kit v2 · preview (read-only, no changes, no secrets printed) ==
+  target: http://127.0.0.1:18092 · project akdv1-testkit-v2 · db akdv1_testkit_v2 · pg 127.0.0.1:55493
+  env file: /Users/hermes/Desktop/work/aoking-v1/.testkit-02d118a-run/.env.v1-testkit-akdv1-testkit-v2 (0600)
+  guards: ownership=own-testkit · productionBlocked=false · writeAllowed=true
+  guard note: own Test Kit stack (instance tk2-6e77434a710e)
+  http: health=ok ready=ready anonymous session=401 web=200
+  schema: compatible · migrations=14 (001_infrastructure.sql … 014_v1_intelligence_ops.sql) · schema_version=v1.0
+
+== Current kit ownership ==
+  state file: status=installed batch=TK2-20261216-DCD3FD install=51bd6508-3fb7-444c-98d9-0b4a3f2f123f · credentials: present (0600, not shown)
+  audit markers: TESTKIT_V2_INSTALL@2026-12-16T14:32:30, TESTKIT_V2_INSTALL_VERIFIED@2026-12-16T14:32:30
+  kit entities: internal users=13 · customer companies=5 · customer users=8 · products=10 · images=71 · SKUs=21 · orders=0
+  non-kit data (never touched): products=0 · internal users=0 · customer companies=0 · orders=0 · audit rows=512
+
+== Planned actions for --install ==
+  kit batch already installed → idempotent reconcile/verify only (no duplicate rows; existing credentials reused)
+
+== Impact of --uninstall (physical cleanup) ==
+  business dependencies: orders=0 receipts=0 settlements=0 refunds=0 reversals=0 dispatches=0 documents=0 POD=0 after-sales=0 corrections=0
+  NO business transactions → --uninstall may physically remove kit-owned rows (never tables/volumes/audit/non-kit data).
+
+== Impact of --retire (safe deactivation/archive) ==
+  suspend 13 internal users + revoke their sessions; suspend 5 customer companies / 8 accounts; unpublish 8/10 products; disable 3 promotions; revoke 1 floor exception(s); keep all 0 orders + finance/fulfilment/after-sales/audit rows.
+  audit rows are never deleted; retire/uninstall append TESTKIT_V2_* audit markers.
+  ok  preview complete (no writes were made)

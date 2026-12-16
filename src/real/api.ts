@@ -664,3 +664,38 @@ export async function listAdminWarehousesForAllocation(): Promise<WarehouseDto[]
 export async function listSalesWarehouses(): Promise<WarehouseDto[]> {
   return (await apiJson<{ warehouses: WarehouseDto[] }>('GET', '/api/sales/warehouses')).warehouses;
 }
+
+export interface CataloguePreviewCompany {
+  id: string;
+  code: string;
+  name: string;
+}
+
+export interface CataloguePreviewData {
+  products: CustomerProductDto[];
+  brands: CustomerBrandDto[];
+  series: SeriesDto[];
+  tags: TagDto[];
+}
+
+export async function listCataloguePreviewCompanies(): Promise<CataloguePreviewCompany[]> {
+  return (await apiJson<{ companies: CataloguePreviewCompany[] }>('GET',
+    '/api/admin/catalog/preview/companies')).companies;
+}
+
+export async function getCataloguePreview(companyId: string): Promise<CataloguePreviewData> {
+  const id = encodeURIComponent(companyId);
+  const data = await apiJson<CataloguePreviewData>('GET',
+    `/api/admin/catalog/preview/companies/${id}`);
+  // Images are fetched separately. Keep the preview tenant attached even
+  // when an internal user also has permission to view the full catalogue.
+  const media = (url: string) => `${url}?previewCompanyId=${id}`;
+  return {
+    ...data,
+    products: data.products.map(product => ({
+      ...product,
+      images: product.images.map(image => ({ ...image, url: media(image.url) })),
+      skus: product.skus.map(sku => ({ ...sku, imageUrl: sku.imageUrl ? media(sku.imageUrl) : null })),
+    })),
+  };
+}

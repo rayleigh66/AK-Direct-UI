@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { InternalLanguageProvider } from '../src/real/internalLanguage';
 import type { CustomerOrderDto, InternalOrderDto } from '../src/real/types';
 
@@ -160,6 +160,7 @@ function renderOrders(scope: 'customer' | 'sales' | 'admin') {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  window.history.replaceState({}, '', '/');
   window.localStorage.clear();
   document.body.style.overflow = '';
   document.body.style.position = '';
@@ -215,7 +216,7 @@ describe('internal order details', () => {
     await waitFor(() => expect(scrollTo).toHaveBeenCalledWith(0, 420), { timeout: 2_000 });
   });
 
-  it('keeps customer order details inline with no drawer', async () => {
+  it('opens customer order details in the same unified drawer (P08/U01)', async () => {
     const order = customerOrder();
     vi.mocked(api.listCustomerOrders).mockResolvedValue([order]);
     vi.mocked(api.getCustomerOrder).mockResolvedValue(order);
@@ -224,10 +225,34 @@ describe('internal order details', () => {
     const card = await screen.findByTestId('customer-order-card');
     fireEvent.click(card);
 
-    const detail = await screen.findByTestId('order-detail');
+    // The detail is no longer stacked under the list: it lives in the shared
+    // right-side OrderDrawer with the legacy `order-detail` anchor preserved.
+    const drawer = await screen.findByTestId('order-detail-drawer');
+    expect(drawer.getAttribute('role')).toBe('dialog');
+    expect(drawer.getAttribute('aria-modal')).toBe('true');
+    expect(drawer.className).toContain('w-full');
+    await waitFor(() => expect(within(drawer).getByTestId('order-detail')).toBeTruthy());
+    const detail = within(drawer).getByTestId('order-detail');
     expect(detail.textContent).toContain(order.orderNo);
-    expect(screen.queryByTestId('order-detail-drawer')).toBeNull();
-    expect(screen.getByTestId('order-modify-save')).toBeTruthy();
+    expect(screen.getAllByTestId('order-detail')).toHaveLength(1);
+    expect(within(drawer).getByTestId('order-modify-save')).toBeTruthy();
+    expect(within(drawer).getByTestId('order-cancel-open')).toBeTruthy();
+    // Fixed status header stays visible. Customers only see section tabs once a
+    // localized panel is supplied (no English "not connected" placeholders);
+    // internal staff see the full tab slot set (covered in v1OrderDrawer tests).
+    expect(within(drawer).getByTestId('order-drawer-header').textContent).toContain(order.orderNo);
+    expect(within(drawer).queryByTestId('order-drawer-tabs')).toBeNull();
+    expect(within(drawer).queryByTestId('order-drawer-tab-finance')).toBeNull();
+    expect(drawer.getAttribute('data-order-drawer-kind')).toBe('order');
+
+    // Closing restores the list and removes the deep-link query parameters.
+    fireEvent.click(screen.getByTestId('order-drawer-close'));
+    await waitFor(() => expect(screen.queryByTestId('order-detail-drawer')).toBeNull(), {
+      timeout: 2_000,
+    });
+    expect(screen.queryByTestId('order-detail')).toBeNull();
+    expect(window.location.search).not.toContain('order=');
+    expect(window.location.search).not.toContain('section=');
   });
 
   it('keeps administrator order details in the shared drawer', async () => {

@@ -14,6 +14,11 @@ import { checkReadiness } from '../../src/db/readiness.js';
 import { runMigrations } from '../../src/db/migrate.js';
 import { provisionRuntimeRole } from '../../src/db/provision-runtime-role.js';
 import { assertSafeTestDatabase } from '../support/testDatabaseSafety.js';
+import {
+  TEST_SECURITY_KEY,
+  ensureInternalMfaEnrollment,
+  prepareInternalSecondFactor,
+} from '../support/internalMfa.js';
 
 const { Client, Pool } = pg;
 const safeDatabase = process.env.TEST_DATABASE_URL
@@ -32,13 +37,14 @@ const config: AuthConfig = {
   cookieSecure: false,
   customerSessionIdleHours: 24,
   customerSessionAbsoluteDays: 30,
-  internalSessionIdleHours: 2,
+  internalSessionIdleHours: 0.5,
   internalSessionAbsoluteHours: 12,
   loginMaxAttempts: 5,
   loginWindowMinutes: 15,
   loginLockMinutes: 15,
   trustProxy: false,
   orderNumberTimeZone: 'UTC',
+  securityEncryptionKey: TEST_SECURITY_KEY,
 };
 
 type TestAgent = ReturnType<typeof request.agent>;
@@ -79,6 +85,7 @@ async function createInternal(name: string, email: string, roles: string[]): Pro
       [id, role]
     );
   }
+  await ensureInternalMfaEnrollment(pool, id, email.toLowerCase());
   return id;
 }
 
@@ -129,10 +136,13 @@ async function csrf(agent: TestAgent): Promise<string> {
 async function login(username: string, targetApp: Express = app): Promise<{ agent: TestAgent; csrf: string }> {
   const agent = request.agent(targetApp);
   const token = await csrf(agent);
+  const totpCode = username.includes('@')
+    ? await prepareInternalSecondFactor(pool, username)
+    : undefined;
   const response = await agent
     .post('/api/auth/login')
     .set('X-CSRF-Token', token)
-    .send({ username, password: PASSWORD });
+    .send({ username, password: PASSWORD, ...(totpCode ? { totpCode } : {}) });
   expect(response.status).toBe(200);
   return { agent, csrf: token };
 }
@@ -191,6 +201,8 @@ async function createPublishedProduct(
       colorNameEn: 'Matte Black',
       colorHex: '#1c1c1e',
       basePriceCents: options.priceCents ?? 3800,
+      // V1 publish condition: every active SKU binds an active image.
+      imageId: image.body.image.id,
       initialInventory: {
         warehouseId,
         onHand: options.onHand ?? 1000,
@@ -201,6 +213,12 @@ async function createPublishedProduct(
   );
   expect(sku.status).toBe(201);
   if (options.altSku) {
+    const altImage = await admin.agent
+      .post(`/api/admin/catalog/products/${productId}/images`)
+      .set('X-CSRF-Token', admin.csrf)
+      .set('Content-Type', 'image/png')
+      .send(PNG);
+    expect(altImage.status).toBe(201);
     const alt = await post(
       admin.agent,
       `/api/admin/catalog/products/${productId}/skus`,
@@ -210,6 +228,7 @@ async function createPublishedProduct(
         colorNameEn: 'Grey',
         colorHex: '#888888',
         basePriceCents: (options.priceCents ?? 3800) + 100,
+        imageId: altImage.body.image.id,
       },
       admin.csrf
     );
@@ -1040,6 +1059,14 @@ describeDb('company shared cart and customer orders', () => {
     // SKU discontinuation. A second active SKU keeps the product published so
     // the last-active-SKU rule does not mask the pending-order impact rule.
     const skuItem = await createPublishedProduct(admin);
+    // V1 publish condition: an added active SKU on a published product must
+    // bind an active image (upload it before creating the SKU).
+    const altImage = await admin.agent
+      .post(`/api/admin/catalog/products/${skuItem.productId}/images`)
+      .set('X-CSRF-Token', admin.csrf)
+      .set('Content-Type', 'image/png')
+      .send(PNG);
+    expect(altImage.status).toBe(201);
     const altSku = await post(
       admin.agent,
       `/api/admin/catalog/products/${skuItem.productId}/skus`,
@@ -1049,6 +1076,7 @@ describeDb('company shared cart and customer orders', () => {
         colorNameEn: 'Grey',
         colorHex: '#888888',
         basePriceCents: 3900,
+        imageId: altImage.body.image.id,
       },
       admin.csrf
     );
@@ -1783,10 +1811,11 @@ describeDb('company shared cart and customer orders', () => {
 
       const all = request.agent(runtimeApp);
       const adminToken = await csrf(all);
+      const adminTotp = await prepareInternalSecondFactor(pool, 'order.admin@example.test');
       const adminLogin = await all
         .post('/api/auth/login')
         .set('X-CSRF-Token', adminToken)
-        .send({ username: 'order.admin@example.test', password: PASSWORD });
+        .send({ username: 'order.admin@example.test', password: PASSWORD, totpCode: adminTotp });
       expect(adminLogin.status).toBe(200);
       expect((await all.get('/api/admin/orders')).status).toBe(200);
       const reassigned = await patch(

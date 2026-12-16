@@ -11,6 +11,11 @@ import { checkReadiness } from '../../src/db/readiness.js';
 import { runMigrations } from '../../src/db/migrate.js';
 import { provisionRuntimeRole } from '../../src/db/provision-runtime-role.js';
 import { assertSafeTestDatabase } from '../support/testDatabaseSafety.js';
+import {
+  TEST_SECURITY_KEY,
+  ensureInternalMfaEnrollment,
+  prepareInternalSecondFactor,
+} from '../support/internalMfa.js';
 
 const { Client, Pool } = pg;
 const safeDatabase = process.env.TEST_DATABASE_URL
@@ -25,13 +30,14 @@ const config: AuthConfig = {
   cookieSecure: false,
   customerSessionIdleHours: 24,
   customerSessionAbsoluteDays: 30,
-  internalSessionIdleHours: 2,
+  internalSessionIdleHours: 0.5,
   internalSessionAbsoluteHours: 12,
   loginMaxAttempts: 5,
   loginWindowMinutes: 15,
   loginLockMinutes: 15,
   trustProxy: false,
   orderNumberTimeZone: 'UTC',
+  securityEncryptionKey: TEST_SECURITY_KEY,
 };
 
 type TestAgent = ReturnType<typeof request.agent>;
@@ -80,6 +86,7 @@ async function createInternal(
       [id, role]
     );
   }
+  await ensureInternalMfaEnrollment(pool, id, email.toLowerCase());
   return id;
 }
 
@@ -135,10 +142,16 @@ async function login(
   token?: string
 ): Promise<{ response: SupertestResponse; csrfToken: string }> {
   const csrfToken = token ?? (await csrf(agent));
+  // P09: internal accounts require a real TOTP second factor. The fixture
+  // helper clears the replay marker (simulating the next 30s step) and returns
+  // a real RFC 6238 code; customer logins are unchanged.
+  const totpCode = username.includes('@')
+    ? await prepareInternalSecondFactor(pool, username)
+    : undefined;
   const response = await agent
     .post('/api/auth/login')
     .set('X-CSRF-Token', csrfToken)
-    .send({ username, password });
+    .send({ username, password, ...(totpCode ? { totpCode } : {}) });
   return { response, csrfToken };
 }
 
@@ -640,11 +653,59 @@ describeDb('authentication, RBAC and session isolation', () => {
     expect((await sales1.agent.get('/api/admin/audit-logs')).status).toBe(403);
   });
 
-  it('forces first-login password change before business access', async () => {
+  it('persists language per account across devices without granting preview or stale-tab writes', async () => {
+    const route = '/api/auth/locale';
+    const account = await loggedInAgent('AK000101A');
+    const id = account.response.body.user.id;
+    expect(account.response.body.user.preferredLocale).toBeNull();
+    const siblingId = randomUUID();
+    await pool.query(
+      `INSERT INTO customer_users (id, company_id, username, account_letter, password_hash, must_change_password)
+       VALUES ($1, $2, 'AK000101Z', 'Z', $3, false)`, [siblingId, companyAId, await hashPassword(PASSWORD)]
+    );
+    const sibling = await loggedInAgent('AK000101Z');
+    const admin = await loggedInAgent('admin.one@example.test');
+    const body = { expectedAccountId: id, locale: 'fr' };
+    expect((await request(app).put(route).send(body)).status).toBe(401);
+    expect((await account.agent.put(route).send(body)).status).toBe(403);
+    expect((await put(admin.agent, route, body, admin.csrfToken)).status).toBe(403);
+    expect((await put(sibling.agent, route, body, sibling.csrfToken)).status).toBe(409);
+    for (const locale of ['zh', 'de', '', null, {}, 5]) {
+      expect((await put(account.agent, route, { ...body, locale }, account.csrfToken)).status).toBe(400);
+    }
+    expect((await put(account.agent, route, { ...body, userId: siblingId }, account.csrfToken)).status).toBe(400);
+    for (const locale of ['zh-CN', 'en', 'es', 'fr', 'fr']) {
+      const response = await put(account.agent, route, { ...body, locale }, account.csrfToken);
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({ locale });
+      expect((await account.agent.get('/api/auth/session')).body.user.preferredLocale).toBe(locale);
+      expect((await sibling.agent.get('/api/auth/session')).body.user.preferredLocale).toBeNull();
+    }
+    const fresh = await loggedInAgent('AK000101A');
+    expect(fresh.response.body.user.preferredLocale).toBe('fr');
+    const audit = await pool.query("SELECT details FROM audit_logs WHERE actor_id=$1 AND action='LANGUAGE_CHANGED'", [id]);
+    expect(audit.rowCount).toBe(4);
+    await expect(pool.query("UPDATE customer_users SET preferred_locale = 'xx' WHERE id=$1", [id]))
+      .rejects.toMatchObject({ code: '23514' });
+    // Remove the synthetic sibling so later account-listing assertions still
+    // describe the seeded company exactly.
+    await pool.query('DELETE FROM customer_users WHERE id = $1', [siblingId]);
+  });
+
+  it('allows first-login reminder dismissal without changing the password and persists it across logins', async () => {
     const first = await loggedInAgent('AK000103A', TEMP_PASSWORD);
     expect(first.response.status).toBe(200);
     expect(first.response.body.user.mustChangePassword).toBe(true);
-    expect((await first.agent.get('/api/companies')).status).toBe(403);
+    expect(first.response.body.user.passwordReminderDismissed).toBe(false);
+    expect((await first.agent.get('/api/companies')).status).toBe(200);
+    const refused = await first.agent.post('/api/auth/dismiss-password-reminder').send({});
+    expect(refused.status).toBe(403);
+    const skipped = await post(first.agent, '/api/auth/dismiss-password-reminder', {}, first.csrfToken);
+    expect(skipped.status).toBe(200);
+    expect(skipped.body.user).toMatchObject({ mustChangePassword: true, passwordReminderDismissed: true });
+    const again = await loggedInAgent('AK000103A', TEMP_PASSWORD);
+    expect(again.response.status).toBe(200);
+    expect(again.response.body.user).toMatchObject({ mustChangePassword: true, passwordReminderDismissed: true });
     expect((await first.agent.get('/api/auth/session')).status).toBe(200);
 
     const changed = await post(
@@ -655,6 +716,7 @@ describeDb('authentication, RBAC and session isolation', () => {
     );
     expect(changed.status).toBe(200);
     expect(changed.body.user.mustChangePassword).toBe(false);
+    expect(changed.body.user.passwordReminderDismissed).toBe(false);
     expect((await first.agent.get('/api/companies')).status).toBe(200);
 
     const stored = await pool.query<{ password_hash: string; must_change_password: boolean }>(
@@ -664,6 +726,25 @@ describeDb('authentication, RBAC and session isolation', () => {
     expect(stored.rows[0]?.password_hash).not.toBe(TEMP_PASSWORD);
     expect(stored.rows[0]?.password_hash).toMatch(/^scrypt\$/);
     expect(stored.rows[0]?.must_change_password).toBe(false);
+  });
+
+  it('persists a dismissal only for the authenticated internal account and does not grant privileges', async () => {
+    const id = await createInternal('Reminder fixture', 'reminder.fixture@example.test', ['sales']);
+    await pool.query('UPDATE internal_users SET must_change_password = true WHERE id = $1', [id]);
+    const first = await loggedInAgent('reminder.fixture@example.test');
+    expect(first.response.body.user).toMatchObject({ mustChangePassword: true, passwordReminderDismissed: false });
+    const skipped = await post(first.agent, '/api/auth/dismiss-password-reminder', { userId: adminId }, first.csrfToken);
+    expect(skipped.status).toBe(200);
+    expect(skipped.body.user).toMatchObject({ id, mustChangePassword: true, passwordReminderDismissed: true });
+    expect((await first.agent.get('/api/admin/audit-logs')).status).toBe(403);
+    const second = await loggedInAgent('reminder.fixture@example.test');
+    expect(second.response.body.user.passwordReminderDismissed).toBe(true);
+    const untouched = await pool.query('SELECT password_reminder_dismissed_at FROM internal_users WHERE id = $1', [adminId]);
+    expect(untouched.rows[0]?.password_reminder_dismissed_at).toBeNull();
+    const retry = await post(second.agent, '/api/auth/dismiss-password-reminder', {}, second.csrfToken);
+    expect(retry.status).toBe(200);
+    const audit = await pool.query("SELECT count(*)::int AS n FROM audit_logs WHERE action = 'PASSWORD_REMINDER_DISMISSED' AND target_id = $1", [id]);
+    expect(audit.rows[0]?.n).toBe(1);
   });
 
   it('rejects suspended users and companies and revokes active sessions', async () => {
@@ -706,7 +787,7 @@ describeDb('authentication, RBAC and session isolation', () => {
     expect((await loggedInAgent('AK000106A')).response.status).toBe(401);
   });
 
-  it('expires idle customer sessions and uses 2h internal idle sessions', async () => {
+  it('expires idle customer sessions and uses the frozen 30-minute internal idle session', async () => {
     const customer = await loggedInAgent('AK000101A');
     expect(customer.response.status).toBe(200);
     await pool.query(
@@ -724,10 +805,14 @@ describeDb('authentication, RBAC and session isolation', () => {
        ORDER BY created_at DESC LIMIT 1`,
       [sales1Id]
     );
-    const idleHours =
-      (new Date(session.rows[0].idle_expires_at).getTime() - Date.now()) / 3_600_000;
-    expect(idleHours).toBeGreaterThan(1.9);
-    expect(idleHours).toBeLessThan(2.1);
+    const idleMinutes =
+      (new Date(session.rows[0].idle_expires_at).getTime() - Date.now()) / 60_000;
+    expect(idleMinutes).toBeGreaterThan(29);
+    expect(idleMinutes).toBeLessThan(31);
+    const absoluteHours =
+      (new Date(session.rows[0].absolute_expires_at).getTime() - Date.now()) / 3_600_000;
+    expect(absoluteHours).toBeGreaterThan(11.9);
+    expect(absoluteHours).toBeLessThan(12.1);
   });
 
   it('rate-limits repeated failed logins without revealing account validity', async () => {

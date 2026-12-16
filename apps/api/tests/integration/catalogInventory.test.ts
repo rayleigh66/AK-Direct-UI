@@ -14,6 +14,11 @@ import { checkReadiness } from '../../src/db/readiness.js';
 import { runMigrations } from '../../src/db/migrate.js';
 import { provisionRuntimeRole } from '../../src/db/provision-runtime-role.js';
 import { assertSafeTestDatabase } from '../support/testDatabaseSafety.js';
+import {
+  TEST_SECURITY_KEY,
+  ensureInternalMfaEnrollment,
+  prepareInternalSecondFactor,
+} from '../support/internalMfa.js';
 
 const { Client, Pool } = pg;
 const safeDatabase = process.env.TEST_DATABASE_URL
@@ -32,13 +37,14 @@ const config: AuthConfig = {
   cookieSecure: false,
   customerSessionIdleHours: 24,
   customerSessionAbsoluteDays: 30,
-  internalSessionIdleHours: 2,
+  internalSessionIdleHours: 0.5,
   internalSessionAbsoluteHours: 12,
   loginMaxAttempts: 5,
   loginWindowMinutes: 15,
   loginLockMinutes: 15,
   trustProxy: false,
   orderNumberTimeZone: 'UTC',
+  securityEncryptionKey: TEST_SECURITY_KEY,
 };
 
 type TestAgent = ReturnType<typeof request.agent>;
@@ -80,6 +86,7 @@ async function createInternal(name: string, email: string, roles: string[]): Pro
       [id, role]
     );
   }
+  await ensureInternalMfaEnrollment(pool, id, email.toLowerCase());
   return id;
 }
 
@@ -117,10 +124,13 @@ async function login(
   username: string
 ): Promise<{ response: SupertestResponse; csrfToken: string }> {
   const csrfToken = await csrf(agent);
+  const totpCode = username.includes('@')
+    ? await prepareInternalSecondFactor(pool, username)
+    : undefined;
   const response = await agent
     .post('/api/auth/login')
     .set('X-CSRF-Token', csrfToken)
-    .send({ username, password: PASSWORD });
+    .send({ username, password: PASSWORD, ...(totpCode ? { totpCode } : {}) });
   return { response, csrfToken };
 }
 
@@ -483,7 +493,7 @@ describeDb('catalog, media and inventory persistence', () => {
         .body.error.code
     ).toBe('publish_requires_sku');
 
-    await createSku(admin.agent, admin.csrfToken, product.id, { skuCode: 'AKT-PUB-1' });
+    const pubSku = await createSku(admin.agent, admin.csrfToken, product.id, { skuCode: 'AKT-PUB-1' });
     expect(
       (await post(admin.agent, `/api/admin/catalog/products/${product.id}/publish`, {}, admin.csrfToken))
         .body.error.code
@@ -496,6 +506,14 @@ describeDb('catalog, media and inventory persistence', () => {
     expect(upload.status).toBe(201);
     expect(upload.body.image.isPrimary).toBe(true);
     expect(upload.body.image.url).toBe(`/api/media/${upload.body.image.id}`);
+    // V1 publish condition: every active SKU must bind an active image.
+    const boundPub = await patch(
+      admin.agent,
+      `/api/admin/catalog/skus/${pubSku.id}`,
+      { imageId: upload.body.image.id },
+      admin.csrfToken
+    );
+    expect(boundPub.status).toBe(200);
 
     const publish = await post(
       admin.agent,
@@ -518,9 +536,12 @@ describeDb('catalog, media and inventory persistence', () => {
   it('serves media only to authorized customers for published products', async () => {
     const admin = await loggedInAgent('catalog.admin@example.test');
     const product = await createProduct(admin.agent, admin.csrfToken, { productCode: 'AKT-MEDIA' });
-    await createSku(admin.agent, admin.csrfToken, product.id, { skuCode: 'AKT-MEDIA-SKU' });
+    const mediaSku = await createSku(admin.agent, admin.csrfToken, product.id, { skuCode: 'AKT-MEDIA-SKU' });
     const upload = await uploadImage(admin.agent, admin.csrfToken, product.id);
     const imageId = upload.body.image.id as string;
+    expect(
+      (await patch(admin.agent, `/api/admin/catalog/skus/${mediaSku.id}`, { imageId }, admin.csrfToken)).status
+    ).toBe(200);
 
     const customerA = await loggedInAgent('AK000201A');
     const customerB = await loggedInAgent('AK000202A');
@@ -541,7 +562,10 @@ describeDb('catalog, media and inventory persistence', () => {
     const product = await createProduct(admin.agent, admin.csrfToken, { productCode: 'AKT-LASTSKU' });
     const first = await createSku(admin.agent, admin.csrfToken, product.id, { skuCode: 'AKT-LASTSKU-1' });
     const second = await createSku(admin.agent, admin.csrfToken, product.id, { skuCode: 'AKT-LASTSKU-2' });
-    await uploadImage(admin.agent, admin.csrfToken, product.id);
+    const firstImage = (await uploadImage(admin.agent, admin.csrfToken, product.id)).body.image;
+    const secondImage = (await uploadImage(admin.agent, admin.csrfToken, product.id)).body.image;
+    expect((await patch(admin.agent, `/api/admin/catalog/skus/${first.id}`, { imageId: firstImage.id }, admin.csrfToken)).status).toBe(200);
+    expect((await patch(admin.agent, `/api/admin/catalog/skus/${second.id}`, { imageId: secondImage.id }, admin.csrfToken)).status).toBe(200);
     expect(
       (await post(admin.agent, `/api/admin/catalog/products/${product.id}/publish`, {}, admin.csrfToken))
         .status
@@ -579,7 +603,10 @@ describeDb('catalog, media and inventory persistence', () => {
     const product = await createProduct(admin.agent, admin.csrfToken, { productCode: 'AKT-RACE-SKU' });
     const first = await createSku(admin.agent, admin.csrfToken, product.id, { skuCode: 'AKT-RACE-SKU-1' });
     const second = await createSku(admin.agent, admin.csrfToken, product.id, { skuCode: 'AKT-RACE-SKU-2' });
-    await uploadImage(admin.agent, admin.csrfToken, product.id);
+    const firstImage = (await uploadImage(admin.agent, admin.csrfToken, product.id)).body.image;
+    const secondImage = (await uploadImage(admin.agent, admin.csrfToken, product.id)).body.image;
+    expect((await patch(admin.agent, `/api/admin/catalog/skus/${first.id}`, { imageId: firstImage.id }, admin.csrfToken)).status).toBe(200);
+    expect((await patch(admin.agent, `/api/admin/catalog/skus/${second.id}`, { imageId: secondImage.id }, admin.csrfToken)).status).toBe(200);
     expect(
       (await post(admin.agent, `/api/admin/catalog/products/${product.id}/publish`, {}, admin.csrfToken))
         .status
@@ -635,7 +662,8 @@ describeDb('catalog, media and inventory persistence', () => {
       const sku = await createSku(admin.agent, admin.csrfToken, product.id, {
         skuCode: `AKT-PUBRACE-${round}-SKU`,
       });
-      await uploadImage(admin.agent, admin.csrfToken, product.id);
+      const raceImage = (await uploadImage(admin.agent, admin.csrfToken, product.id)).body.image;
+      expect((await patch(admin.agent, `/api/admin/catalog/skus/${sku.id}`, { imageId: raceImage.id }, admin.csrfToken)).status).toBe(200);
 
       const [publish, discontinue] = await Promise.all([
         post(admin.agent, `/api/admin/catalog/products/${product.id}/publish`, {}, admin.csrfToken),
@@ -744,7 +772,8 @@ describeDb('catalog, media and inventory persistence', () => {
     const admin = await loggedInAgent('catalog.admin@example.test');
     const product = await createProduct(admin.agent, admin.csrfToken, { productCode: 'AKT-CUSTOMER' });
     const sku = await createSku(admin.agent, admin.csrfToken, product.id, { skuCode: 'AKT-CUSTOMER-SKU' });
-    await uploadImage(admin.agent, admin.csrfToken, product.id);
+    const customerImage = (await uploadImage(admin.agent, admin.csrfToken, product.id)).body.image;
+    expect((await patch(admin.agent, `/api/admin/catalog/skus/${sku.id}`, { imageId: customerImage.id }, admin.csrfToken)).status).toBe(200);
     await post(admin.agent, `/api/admin/catalog/products/${product.id}/publish`, {}, admin.csrfToken);
     await post(
       admin.agent,
@@ -761,7 +790,9 @@ describeDb('catalog, media and inventory persistence', () => {
     const found = listA.body.products.find((item: { id: string }) => item.id === product.id);
     expect(found).toBeTruthy();
     expect(found.skus[0]).toMatchObject({ id: sku.id, basePriceCents: 3800, available: 15 });
-    expect(found.skus[0].imageId).toBeNull();
+    // V1: the active SKU is bound to its colour image (customer-safe projection).
+    expect(found.skus[0].imageId).toBe(customerImage.id);
+    expect(found.skus[0].imageUrl).toBe(`/api/media/${customerImage.id}`);
     expect(JSON.stringify(listA.body)).not.toContain('createdBy');
 
     const filtered = await customerA.agent.get(`/api/catalog/products?tagId=${tagId}&brandId=brand-aoking`);
@@ -779,6 +810,166 @@ describeDb('catalog, media and inventory persistence', () => {
     const afterUnpublish = await customerA.agent.get('/api/catalog/products');
     expect(afterUnpublish.body.products.some((item: { id: string }) => item.id === product.id)).toBe(false);
     expect((await customerA.agent.get(`/api/catalog/products/${product.id}`)).status).toBe(404);
+  });
+
+  it('previews the selected active company without impersonating or mutating business data', async () => {
+    const admin = await loggedInAgent('catalog.admin@example.test');
+    const managerEmail = 'catalog.manager@example.test';
+    await createInternal('Catalogue Manager', managerEmail, ['business_admin']);
+    const manager = await loggedInAgent(managerEmail);
+    const sales = await loggedInAgent('sales.one@example.test');
+    const customer = await loggedInAgent('AK000201A');
+    const customerB = await loggedInAgent('AK000202A');
+    const base = '/api/admin/catalog/preview/companies';
+    const product = await createProduct(admin.agent, admin.csrfToken, { productCode: 'AKT-PREVIEW' });
+    const sku = await createSku(admin.agent, admin.csrfToken, product.id, { skuCode: 'AKT-PREVIEW-SKU' });
+    const previewImage = (await uploadImage(admin.agent, admin.csrfToken, product.id)).body.image;
+    expect((await patch(admin.agent, `/api/admin/catalog/skus/${sku.id}`, { imageId: previewImage.id }, admin.csrfToken)).status).toBe(200);
+    expect((await post(admin.agent, `/api/admin/catalog/products/${product.id}/publish`, {}, admin.csrfToken)).status).toBe(200);
+    expect((await post(admin.agent, '/api/admin/inventory/register',
+      { skuId: sku.id, warehouseId, onHand: 20, unsellable: 0, reason: 'preview test' }, admin.csrfToken)).status).toBe(201);
+    const snapshot = async () => (await pool.query(`SELECT
+      (SELECT jsonb_agg(to_jsonb(t) ORDER BY company_id) FROM company_carts t) AS carts,
+      (SELECT jsonb_agg(to_jsonb(t) ORDER BY company_id, sku_id) FROM cart_items t) AS items,
+      (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM orders t) AS orders,
+      (SELECT jsonb_agg(to_jsonb(t) ORDER BY sku_id, warehouse_id) FROM inventory_balances t) AS inventory`)).rows[0];
+    const before = await snapshot();
+    expect((await request(app).get(base)).status).toBe(401);
+    for (const denied of [sales, customer]) {
+      expect((await denied.agent.get(base)).status).toBe(403);
+      expect((await denied.agent.get(`${base}/${companyAId}`)).status).toBe(403);
+    }
+    const actualA = await customer.agent.get('/api/catalog/products');
+    const actualB = await customerB.agent.get('/api/catalog/products');
+    for (const allowed of [admin, manager]) {
+      const companies = await allowed.agent.get(base);
+      expect(companies.status).toBe(200);
+      expect(companies.body.companies).toContainEqual({ id: companyAId, code: 'C000201', name: 'Granted Customer' });
+      expect(Object.keys(companies.body.companies[0]).sort()).toEqual(['code', 'id', 'name']);
+      const a = await allowed.agent.get(`${base}/${companyAId}`);
+      const b = await allowed.agent.get(`${base}/${companyBId}`);
+      expect(a.status).toBe(200);
+      expect(b.status).toBe(200);
+      expect(a.headers['cache-control']).toBe('no-store');
+      expect(a.body.products).toEqual(actualA.body.products);
+      expect(b.body.products).toEqual(actualB.body.products);
+      expect(a.body.products.some((row: { id: string }) => row.id === product.id)).toBe(true);
+      expect(b.body.products.some((row: { id: string }) => row.id === product.id)).toBe(false);
+      expect((await allowed.agent.get(`${base}/not-a-company`)).status).toBe(404);
+      expect((await allowed.agent.get(`${base}/${randomUUID()}`)).status).toBe(404);
+      expect((await allowed.agent.get('/api/cart')).status).toBe(403);
+      expect((await allowed.agent.get('/api/auth/session')).body.user.type).toBe('internal');
+    }
+    await pool.query("UPDATE customer_companies SET status = 'suspended' WHERE id = $1", [companyBId]);
+    try {
+      expect((await admin.agent.get(`${base}/${companyBId}`)).status).toBe(404);
+      expect((await admin.agent.get(base)).body.companies.some((row: { id: string }) => row.id === companyBId)).toBe(false);
+    } finally {
+      await pool.query("UPDATE customer_companies SET status = 'active' WHERE id = $1", [companyBId]);
+    }
+    expect(await snapshot()).toEqual(before);
+    await post(admin.agent, `/api/admin/catalog/products/${product.id}/unpublish`, {}, admin.csrfToken);
+  });
+
+  it('scopes filters and preview images to the selected company and rechecks a disabled brand', async () => {
+    const admin = await loggedInAgent('catalog.admin@example.test');
+    const managerEmail = 'preview.images@example.test';
+    await createInternal('Preview manager', managerEmail, ['business_admin']);
+    const manager = await loggedInAgent(managerEmail);
+    const sales = await loggedInAgent('sales.one@example.test');
+    const customerA = await loggedInAgent('AK000201A');
+    const customerB = await loggedInAgent('AK000202A');
+    const series = await post(admin.agent, '/api/admin/catalog/series',
+      { nameZh: '专属系列', nameEn: 'Granted series' }, admin.csrfToken);
+    const tag = await post(admin.agent, '/api/admin/catalog/tags',
+      { code: 'PREVIEW_ONLY', nameZh: '专属标签', nameEn: 'Granted tag' }, admin.csrfToken);
+    const fields = {
+      brandId: 'brand-voyager',
+      seriesId: series.body.series.id,
+      tagIds: [tag.body.tag.id],
+    };
+    const product = await createProduct(admin.agent, admin.csrfToken, fields);
+    await createProduct(admin.agent, admin.csrfToken, fields); // Draft must not inflate counts.
+    const image = (await uploadImage(admin.agent, admin.csrfToken, product.id)).body.image;
+    const sku = await createSku(admin.agent, admin.csrfToken, product.id, { imageId: image.id });
+    const url = image.url;
+    const asA = `${url}?previewCompanyId=${companyAId}`;
+    const asB = `${url}?previewCompanyId=${companyBId}`;
+    expect((await manager.agent.get(asB)).status).toBe(404);
+    expect((await admin.agent.get(url)).status).toBe(200);
+    expect((await post(admin.agent, `/api/admin/catalog/products/${product.id}/publish`, {}, admin.csrfToken)).status).toBe(200);
+    expect((await post(admin.agent, '/api/admin/inventory/register',
+      { skuId: sku.id, warehouseId, onHand: 25, reason: 'catalogue scope' }, admin.csrfToken)).status).toBe(201);
+
+    const base = '/api/admin/catalog/preview/companies';
+    const preview = await manager.agent.get(`${base}/${companyBId}`);
+    expect(preview.status).toBe(200);
+    for (const [name, id] of [['tags', fields.tagIds[0]], ['series', fields.seriesId]]) {
+      const hidden = await customerA.agent.get(`/api/catalog/${name}`);
+      const visible = await customerB.agent.get(`/api/catalog/${name}`);
+      expect(hidden.status).toBe(200);
+      expect(visible.status).toBe(200);
+      expect(visible.headers['cache-control']).toBe('no-store');
+      expect(hidden.body[name]).not.toContainEqual(expect.objectContaining({ id }));
+      expect(visible.body[name]).toContainEqual(expect.objectContaining({ id, productCount: 1 }));
+      expect(preview.body[name]).toEqual(visible.body[name]);
+    }
+    expect((await sales.agent.get(url)).status).toBe(200); // existing catalog.read
+    expect((await sales.agent.get(asB)).status).toBe(403);
+    // 010 grants business_admin catalog.read: internal media reads are allowed,
+    // while the cross-company preview path still requires previewCompanyId and
+    // stays limited to the selected active company.
+    expect((await manager.agent.get(url)).status).toBe(200);
+    expect((await manager.agent.get(asA)).status).toBe(404);
+    expect((await manager.agent.get(asB)).status).toBe(200);
+    expect((await manager.agent.get(`${url}?previewCompanyId=invalid`)).status).toBe(404);
+    expect((await customerA.agent.get(asB)).status).toBe(403);
+    expect((await customerA.agent.get(url)).status).toBe(404);
+    const download = await customerB.agent.get(url);
+    expect(download.status).toBe(200);
+    expect(download.headers['cache-control']).toContain('no-store');
+    const cartPath = `/api/cart/items/${sku.id}`;
+    const revision = (await customerB.agent.get('/api/cart')).body.cart.revision;
+    const added = await put(customerB.agent, cartPath, { expectedRevision: revision, quantity: 10 }, customerB.csrfToken);
+    expect(added.status).toBe(200);
+    const expectedRevision = added.body.cart.revision;
+    await pool.query("UPDATE brands SET active = false WHERE id = 'brand-voyager'");
+    try {
+      expect((await manager.agent.get(asB)).status).toBe(404);
+      expect((await customerB.agent.get(url)).status).toBe(404);
+      expect((await customerB.agent.get(`/api/catalog/products/${product.id}`)).status).toBe(404);
+      const refreshed = await manager.agent.get(`${base}/${companyBId}`);
+      expect(refreshed.status).toBe(200);
+      expect(refreshed.body).toMatchObject({ products: [], series: [], tags: [], brands: [] });
+      // P13: catalogue preview also carries the company's tier progress panel.
+      expect(refreshed.body.tier).toMatchObject({
+        tier: null,
+        discountBps: 0,
+        rollingPurchaseCents: 0,
+        nextTier: null,
+        isHighestTier: false,
+        downgrade: null,
+        noHistory: true,
+      });
+      const cart = (await customerB.agent.get('/api/cart')).body.cart;
+      const line = cart.items.find((item: { skuId: string }) => item.skuId === sku.id);
+      expect(line.detailsRestricted).toBe(true);
+      expect(line).not.toHaveProperty('unitPriceCents');
+      expect(cart.referenceTotalCents).toBe(0);
+      const denied = await put(customerB.agent, cartPath, { expectedRevision, quantity: 11 }, customerB.csrfToken);
+      expect(denied.status).toBe(409);
+      expect(denied.body.error.code).toBe('brand_not_authorized');
+      const submit = await post(customerB.agent, '/api/orders', {
+        expectedCartRevision: expectedRevision, idempotencyKey: randomUUID(), shippingMethod: 'Air',
+        destinationCountryAlpha3: 'USA', expectedShipDate: '2030-01-01',
+      }, customerB.csrfToken);
+      expect(submit.status).toBe(422);
+      expect(submit.body.error.code).toBe('brand_not_authorized');
+      expect((await customerB.agent.get('/api/cart')).body.cart.revision).toBe(expectedRevision);
+      expect((await del(customerB.agent, cartPath, customerB.csrfToken).send({ expectedRevision })).status).toBe(200);
+    } finally {
+      await pool.query("UPDATE brands SET active = true WHERE id = 'brand-voyager'");
+    }
   });
 
   it('blocks customers and sales from privileged writes', async () => {
@@ -1425,6 +1616,9 @@ describeDb('catalog, media and inventory persistence', () => {
 
       const upload = await uploadImage(adminAgent, token, productId);
       expect(upload.status).toBe(201);
+      expect(
+        (await patch(adminAgent, `/api/admin/catalog/skus/${skuId}`, { imageId: upload.body.image.id }, token)).status
+      ).toBe(200);
       expect(
         (await post(adminAgent, `/api/admin/catalog/products/${productId}/publish`, {}, token)).status
       ).toBe(200);

@@ -1,0 +1,158 @@
+
+== Phase 1 · Target verification (schema 001–014, ownership, guards) ==
+  ok  database akdv1_testkit_v2 · owner akdv1_tk2_owner · PostgreSQL 16.4 · 14 migrations (001–014) · schema_version=v1.0
+  ok  resuming existing batch TK2-20261216-269EAF (status=installed); idempotent reconcile
+
+== Phase 2 · Internal accounts (bootstrap CLI + real TOTP enrollment + RBAC grants) ==
+  ok  admin: TK2 Admin (Bootstrap) · roles=[admin] · MFA enrolled · login verified
+  ok  bizadmin: TK2 Business Admin A (Default) · roles=[business_admin] · MFA enrolled · login verified
+  ok  bizadmin_ops: TK2 Business Admin B (Catalog + Stock) · roles=[business_admin] · MFA enrolled · login verified
+  ok  customer_approver: TK2 Customer Approver (Onboarding) · roles=[auditor] · MFA enrolled · login verified
+  ok  sales_a: TK2 Sales A (Read-only, Onboarding) · roles=[sales] · MFA enrolled · login verified
+  ok  sales_b: TK2 Sales B (Sales Writer role) · roles=[sales, sales_writer] · MFA enrolled · login verified
+  ok  sales_c: TK2 Sales C (Direct sales.write) · roles=[sales] · MFA enrolled · login verified
+  ok  sales_writer: TK2 Sales Writer (Role only) · roles=[sales_writer] · MFA enrolled · login verified
+  ok  auditor: TK2 Auditor · roles=[auditor] · MFA enrolled · login verified
+  ok  finance: TK2 Finance Operator (Independent Finance Grants) · roles=[sales] · MFA enrolled · login verified
+  ok  warehouse: TK2 Warehouse Operator (Pack / Docs / Logistics) · roles=[sales] · MFA enrolled · login verified
+  ok  dispatcher: TK2 Dispatch Operator (Independent Dispatch + Correction Request) · roles=[sales] · MFA enrolled · login verified
+  ok  corrections: TK2 Correction Approver / Executor · roles=[sales] · MFA enrolled · login verified
+
+== Phase 3 · Customer companies, accounts, buyer confirmations, onboarding requests ==
+  ok  cust_a: C719801 · 3 account(s) · buyer confirmations: a1, a2 (not authorized: a3)
+  ok  cust_b: C630287 · 1 account(s) · buyer confirmations: b1
+  ok  cust_c: C452759 · 1 account(s) · buyer confirmations: c1
+  ok  cust_d: C465265 · 1 account(s) · buyer confirmations: none
+  ok  cust_e: profile created by sales_a; request A approved, request B rejected then resubmitted+approved by customer_approver
+  ok  cust_d: company + account suspended (login must be rejected)
+
+== Phase 4 · Catalogue: 10 synthetic products × 6 studio angles + colour views, SKUs, stock, publish ==
+  TK2-URBAN-01: product already present
+  TK2-URBAN-01: image front.jpg already present
+  TK2-URBAN-01: image angle45.jpg already present
+  TK2-URBAN-01: image side.jpg already present
+  TK2-URBAN-01: image back.jpg already present
+  TK2-URBAN-01: image detail-material.jpg already present
+  TK2-URBAN-01: image detail-function.jpg already present
+  TK2-URBAN-01: image front-slate.jpg already present
+  TK2-URBAN-01: image front-navy.jpg already present
+  TK2-TREK-02: product already present
+  TK2-TREK-02: image front.jpg already present
+  TK2-TREK-02: image angle45.jpg already present
+  TK2-TREK-02: image side.jpg already present
+  TK2-TREK-02: image back.jpg already present
+  TK2-TREK-02: image detail-material.jpg already present
+  TK2-TREK-02: image detail-function.jpg already present
+  TK2-TREK-02: image front-sand.jpg already present
+  TK2-VOYAGE-03: product already present
+  TK2-VOYAGE-03: image front.jpg already present
+  TK2-VOYAGE-03: image angle45.jpg already present
+  TK2-VOYAGE-03: image side.jpg already present
+  TK2-VOYAGE-03: image back.jpg already present
+  TK2-VOYAGE-03: image detail-material.jpg already present
+  TK2-VOYAGE-03: image detail-function.jpg already present
+  TK2-VOYAGE-03: image front-champagne.jpg already present
+  TK2-EXPAND-04: product already present
+  TK2-EXPAND-04: image front.jpg already present
+  TK2-EXPAND-04: image angle45.jpg already present
+  TK2-EXPAND-04: image side.jpg already present
+  TK2-EXPAND-04: image back.jpg already present
+  TK2-EXPAND-04: image detail-material.jpg already present
+  TK2-EXPAND-04: image detail-function.jpg already present
+  TK2-EXPAND-04: image front-ivory.jpg already present
+  TK2-MEET-05: product already present
+  TK2-MEET-05: image front.jpg already present
+  TK2-MEET-05: image angle45.jpg already present
+  TK2-MEET-05: image side.jpg already present
+  TK2-MEET-05: image back.jpg already present
+  TK2-MEET-05: image detail-material.jpg already present
+  TK2-MEET-05: image detail-function.jpg already present
+  TK2-MEET-05: image front-charcoal.jpg already present
+  TK2-DUFFEL-06: product already present
+  TK2-DUFFEL-06: image front.jpg already present
+  TK2-DUFFEL-06: image angle45.jpg already present
+  TK2-DUFFEL-06: image side.jpg already present
+  TK2-DUFFEL-06: image back.jpg already present
+  TK2-DUFFEL-06: image detail-material.jpg already present
+  TK2-DUFFEL-06: image detail-function.jpg already present
+  TK2-DUFFEL-06: image front-black.jpg already present
+  TK2-SLING-07: product already present
+  TK2-SLING-07: image front.jpg already present
+  TK2-SLING-07: image angle45.jpg already present
+  TK2-SLING-07: image side.jpg already present
+  TK2-SLING-07: image back.jpg already present
+  TK2-SLING-07: image detail-material.jpg already present
+  TK2-SLING-07: image detail-function.jpg already present
+  TK2-SLING-07: image front-jet.jpg already present
+  TK2-ORGANIZER-08: product already present
+  TK2-ORGANIZER-08: image front.jpg already present
+  TK2-ORGANIZER-08: image angle45.jpg already present
+  TK2-ORGANIZER-08: image side.jpg already present
+  TK2-ORGANIZER-08: image back.jpg already present
+  TK2-ORGANIZER-08: image detail-material.jpg already present
+  TK2-ORGANIZER-08: image detail-function.jpg already present
+  TK2-ORGANIZER-08: image front-graphite.jpg already present
+  TK2-COOLER-09: product already present
+  TK2-COOLER-09: image front.jpg already present
+  TK2-COOLER-09: image angle45.jpg already present
+  TK2-COOLER-09: image side.jpg already present
+  TK2-COOLER-09: image back.jpg already present
+  TK2-COOLER-09: image detail-material.jpg already present
+  TK2-COOLER-09: image detail-function.jpg already present
+  TK2-COOLER-09: image front-cream.jpg already present
+  TK2-COOLER-09: kept as unpublished draft (unpublished_draft, publish_ready, multi_warehouse)
+  TK2-KIDS-10: product already present
+  TK2-KIDS-10: image front.jpg already present
+  TK2-KIDS-10: image angle45.jpg already present
+  TK2-KIDS-10: image side.jpg already present
+  TK2-KIDS-10: image back.jpg already present
+  TK2-KIDS-10: image detail-material.jpg already present
+  TK2-KIDS-10: image detail-function.jpg already present
+  TK2-KIDS-10: image front-coral.jpg already present
+  TK2-KIDS-10: kept as unpublished draft (unpublished_abnormal, discontinued_sku, out_of_stock, multi_colour)
+  ok  10 products, 71 uploaded images, 21 SKUs
+
+== Phase 5 · Pricing: tiers, promotions, floor prices, scoped BELOW_FLOOR exception, engine quotes ==
+  promotion promo_duffel: TK2 Weekender 15% Off (30 days) · ACTIVE
+  promotion promo_sling: TK2 Sling Fixed $26.00 (below floor, exception required) · ACTIVE
+  promotion promo_expired: TK2 Expired Hiking Promo (ended 2 days ago) · DRAFT
+  TK2-SLING-07-SIGNAL: floor already $29.00
+  TK2-DUFFEL-06-OLIVE: floor already $62.00
+  TK2-MEET-05-ESPRESSO: floor already $59.00
+  TK2-VOYAGE-03-SILVER: floor already $115.00
+  floor exception already ACTIVE (ee687543-df49-4b5b-a427-04d4fc6f5f2d)
+  ok  pricing quote: Customer A sling → ok via scoped floor exception (BELOW_FLOOR allowed); Customer B/C → blocked below_floor_price
+  pricing quote: Customer A tier 8% + duffel 15% promo → TK2-DUFFEL-06-OLIVE=ok:6630(promotion), TK2-MEET-05-ESPRESSO=ok:6348(tier), TK2-URBAN-01-OBSIDIAN=ok:4508(tier), TK2-VOYAGE-03-SILVER=ok:11868(tier)
+
+== Phase 6 · Business scenarios (real API: orders, pricing outcome, finance, fulfilment, after-sales, inventory, notifications, audit) ==
+  document rules matrix saved through the admin API (Air/PI required)
+  o1: already fulfilled (OD-261216-0001); skipping
+  o2: already exists; skipping
+  o3: order already exists; reconciling after-sales/correction stage only
+  o4: order already exists; reconciling no-freeze discrepancy stage only
+  o6: order already exists; reconciling freeze/release stage only
+  o7: already exists; skipping
+  ok  in-app notifications after worker: admin=17, sales_b=19, finance=1, customer_a1=9
+  warn  analytics admin_orders: not_found
+  ok  analytics: admin_overview=ok, admin_orders=FAIL(not_found), bizadmin_performance=ok, sales_b_overview=ok
+  ok  audit: 641 audit rows since kit install; kit markers [TESTKIT_V2_INSTALL×1, TESTKIT_V2_INSTALL_VERIFIED×2, TESTKIT_V2_SCENARIOS_SEEDED×2]
+
+== Phase 7 · Scenario evidence snapshot (DB) ==
+  ok  orders=6 (COMPLETED:2, CONFIRMED:3, PENDING_CONFIRMATION:1)
+  ok  finance: receipts=6 settlements=3 fees=1 refunds=1 reversals=1
+  ok  fulfilment: dispatches=2 cartons=5 docs=2 POD=2
+  ok  after-sales: cases=1 corrections=1 executed=1
+  ok  inventory: freezes ACTIVE=1 RELEASED=1 open discrepancies=2
+  ok  onboarding: account requests=3 buyer authorizations=4
+  ok  notifications=105 outbox=44 audit rows since install=641
+
+== Phase 8 · Finalize: verification summary, audit markers, 0600 credentials + 2FA guide ==
+  ok  products=10 (published 8, drafts 2) · images=71 · SKUs=21
+  ok  internal accounts=13 · customer companies=5 · customer accounts=8
+  ok  audit markers TESTKIT_V2_INSTALL + TESTKIT_V2_INSTALL_VERIFIED written (install 90baa213-aec1-4823-a390-2572bc320430)
+  ok  credentials + 2FA guide (0600, contents not printed): /Users/hermes/Desktop/work/aoking-v1/.testkit-02d118a-run/test-kit/v2/.state/LOGIN_GUIDE-akdv1-testkit-v2.md
+  ok  credentials JSON (0600, contents not printed): /Users/hermes/Desktop/work/aoking-v1/.testkit-02d118a-run/test-kit/v2/.state/credentials-akdv1-testkit-v2.json
+  ok  state (0600): /Users/hermes/Desktop/work/aoking-v1/.testkit-02d118a-run/test-kit/v2/.state/install-akdv1-testkit-v2.json
+  batch TK2-20261216-269EAF · install 90baa213-aec1-4823-a390-2572bc320430 · kit v2.0.0
+  ok  login guide length 14754 chars; secrets never printed to stdout
+exit=0

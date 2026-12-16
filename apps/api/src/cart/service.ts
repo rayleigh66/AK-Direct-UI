@@ -1,3 +1,4 @@
+import { brandAccess } from '../catalog/visibility.js';
 import type { PoolClient } from 'pg';
 import type { DbPool } from '../db/pool.js';
 import { withTransaction } from '../db/transaction.js';
@@ -5,10 +6,21 @@ import { writeAudit } from '../audit/audit.js';
 import { HttpError } from '../http/errors.js';
 import type { AuthContext } from '../auth/types.js';
 import {
-  PRICING_MODE,
+  PRICING_VERSION,
   REFERENCE_PRICE_NOTE,
   validateOrderQuantity,
 } from '../orders/validation.js';
+import { frozenSkuError } from '../inventory/freeze.js';
+import { computeCompanyQuotes, loadPromotionDisplayInfo } from '../pricing/service.js';
+import {
+  CUSTOMER_PRICING_VERSION_V1,
+  V1_REFERENCE_PRICE_NOTE,
+  buildCustomerSkuPricing,
+  pricingModeFromQuotes,
+  type CustomerPriceSource,
+  type CustomerPromotionPricing,
+  type CustomerPricingMode,
+} from '../pricing/customerPricing.js';
 
 export interface VisibleCartItemDto {
   detailsRestricted?: false;
@@ -24,10 +36,20 @@ export interface VisibleCartItemDto {
   colorHex: string;
   imageUrl: string | null;
   quantity: number;
+  /** Effective unit price at the cart instant (engine price or base fallback). */
   unitPriceCents: number;
   lineTotalCents: number;
+  /** P15 customer-safe pricing breakdown (same semantics as catalogue SKUs). */
+  baseUnitPriceCents: number;
+  effectiveUnitPriceCents: number;
+  priceSource: CustomerPriceSource;
+  tierDiscountBps: number | null;
+  tierUnitPriceCents: number | null;
+  promotion: CustomerPromotionPricing | null;
+  blockedPolicy: boolean;
   available: number;
   isAvailable: boolean;
+  frozen: boolean;
   issues: string[];
   updatedAt: string;
 }
@@ -52,8 +74,10 @@ export interface CartDto {
   totalQuantity: number;
   referenceTotalCents: number;
   hasUnavailableItems: boolean;
-  pricingMode: 'base_reference';
-  isReferenceQuote: true;
+  pricingMode: CustomerPricingMode;
+  pricingVersion: string;
+  isReferenceQuote: boolean;
+  /** Kept for 4B compatibility; the frontend should use pricingMode + i18n. */
   priceNote: string;
 }
 
@@ -76,6 +100,7 @@ interface CartItemRow {
   brand_granted: boolean;
   available: string;
   display_image_id: string | null;
+  active_freeze_id: string | null;
 }
 
 export function requireCustomerCompany(auth: AuthContext): string {
@@ -94,7 +119,7 @@ async function assertCompanyAndUserActive(client: PoolClient, auth: AuthContext)
     `SELECT c.status AS company_status, u.status AS user_status
      FROM customer_companies c
      JOIN customer_users u ON u.id = $2 AND u.company_id = c.id
-     WHERE c.id = $1`,
+     WHERE c.id = $1 FOR SHARE OF c, u`,
     [companyId, auth.user.id]
   );
   const row = result.rows[0];
@@ -112,10 +137,7 @@ const CART_ITEMS_SELECT = `
          s.sku_code, s.color_name, s.color_name_en, s.color_hex, s.base_price_cents,
          s.sellable_status, s.product_id,
          p.product_code, p.title, p.title_en, p.published, p.brand_id,
-         EXISTS (
-           SELECT 1 FROM brand_grants g
-           WHERE g.company_id = ci.company_id AND g.brand_id = p.brand_id
-         ) AS brand_granted,
+         ${brandAccess('ci.company_id')} AS brand_granted,
          GREATEST(COALESCE(
            (SELECT SUM(b.on_hand - b.reserved - b.unsellable)
             FROM inventory_balances b WHERE b.sku_id = s.id), 0
@@ -125,7 +147,9 @@ const CART_ITEMS_SELECT = `
            (SELECT i.id FROM product_images i
             WHERE i.product_id = p.id AND i.is_primary AND i.removed_at IS NULL
             LIMIT 1)
-         ) AS display_image_id
+         ) AS display_image_id,
+         (SELECT f.id FROM inventory_sku_freezes f
+          WHERE f.sku_id = s.id AND f.status = 'ACTIVE' LIMIT 1) AS active_freeze_id
   FROM cart_items ci
   JOIN product_skus s ON s.id = ci.sku_id
   JOIN products p ON p.id = s.product_id
@@ -135,6 +159,9 @@ const CART_ITEMS_SELECT = `
 
 function itemIssues(row: CartItemRow): string[] {
   const issues: string[] = [];
+  if (row.active_freeze_id) {
+    issues.push('This SKU is temporarily frozen pending a stock-count review.');
+  }
   if (!row.published) issues.push('This product is no longer published.');
   if (row.sellable_status !== 'active') issues.push('This SKU is discontinued.');
   if (!row.brand_granted) issues.push('Your company is no longer authorized for this brand.');
@@ -151,6 +178,23 @@ async function loadCart(db: Pick<DbPool, 'query'> | PoolClient, companyId: strin
     [companyId]
   );
   const items = await db.query<CartItemRow>(CART_ITEMS_SELECT, [companyId]);
+  // P15: price every visible line with the unified engine at the cart instant.
+  // Restricted lines never receive price fields and are excluded from the
+  // engine pass so a withdrawn brand's pricing is not loaded for display.
+  const visibleRows = items.rows.filter(row => row.brand_granted && row.published);
+  const quoteResult = await computeCompanyQuotes(
+    db,
+    companyId,
+    visibleRows.map(row => row.sku_id)
+  );
+  const quoteBySku = new Map(quoteResult.quotes.map(entry => [entry.skuId, entry.quote]));
+  const promotionInfo = await loadPromotionDisplayInfo(
+    db,
+    quoteResult.quotes
+      .map(entry => entry.quote.promotion?.id)
+      .filter((id): id is string => Boolean(id))
+  );
+  const cartPricingMode = pricingModeFromQuotes(visibleRows.map(row => quoteBySku.get(row.sku_id)!));
   const dtos: CartItemDto[] = items.rows.map(row => {
     // Explicit allowlist: never serialize catalogue/price/stock metadata when
     // catalogue access has been withdrawn. Do not derive issues from stock or
@@ -168,7 +212,9 @@ async function loadCart(db: Pick<DbPool, 'query'> | PoolClient, companyId: strin
       };
     }
     const issues = itemIssues(row);
-    const lineTotalCents = row.base_price_cents * row.quantity;
+    const quote = quoteBySku.get(row.sku_id)!;
+    const pricing = buildCustomerSkuPricing(quote, promotionInfo);
+    const lineTotalCents = pricing.effectiveUnitPriceCents * row.quantity;
     return {
       skuId: row.sku_id,
       productId: row.product_id,
@@ -182,10 +228,18 @@ async function loadCart(db: Pick<DbPool, 'query'> | PoolClient, companyId: strin
       colorHex: row.color_hex,
       imageUrl: row.display_image_id ? `/api/media/${row.display_image_id}` : null,
       quantity: row.quantity,
-      unitPriceCents: row.base_price_cents,
+      unitPriceCents: pricing.effectiveUnitPriceCents,
       lineTotalCents,
+      baseUnitPriceCents: pricing.baseUnitPriceCents,
+      effectiveUnitPriceCents: pricing.effectiveUnitPriceCents,
+      priceSource: pricing.priceSource,
+      tierDiscountBps: pricing.tierDiscountBps,
+      tierUnitPriceCents: pricing.tierUnitPriceCents,
+      promotion: pricing.promotion,
+      blockedPolicy: pricing.blockedPolicy,
       available: Number(row.available),
       isAvailable: issues.length === 0,
+      frozen: row.active_freeze_id !== null,
       issues,
       updatedAt: new Date(row.updated_at).toISOString(),
     };
@@ -199,9 +253,10 @@ async function loadCart(db: Pick<DbPool, 'query'> | PoolClient, companyId: strin
     totalQuantity: dtos.reduce((sum, item) => sum + item.quantity, 0),
     referenceTotalCents: availableItems.reduce((sum, item) => sum + item.lineTotalCents, 0),
     hasUnavailableItems: dtos.some(item => !item.isAvailable),
-    pricingMode: PRICING_MODE,
+    pricingMode: cartPricingMode,
+    pricingVersion: cartPricingMode === 'v1_engine' ? CUSTOMER_PRICING_VERSION_V1 : PRICING_VERSION,
     isReferenceQuote: true,
-    priceNote: REFERENCE_PRICE_NOTE,
+    priceNote: cartPricingMode === 'v1_engine' ? V1_REFERENCE_PRICE_NOTE : REFERENCE_PRICE_NOTE,
   };
 }
 
@@ -274,6 +329,7 @@ interface SkuForCartRow {
   published: boolean;
   brand_granted: boolean;
   available: string;
+  active_freeze_id: string | null;
 }
 
 async function requireSellableSku(
@@ -284,14 +340,13 @@ async function requireSellableSku(
 ): Promise<SkuForCartRow> {
   const result = await client.query<SkuForCartRow>(
     `SELECT s.id, s.sku_code, s.base_price_cents, s.sellable_status, p.published,
-            EXISTS (
-              SELECT 1 FROM brand_grants g
-              WHERE g.company_id = $2 AND g.brand_id = p.brand_id
-            ) AS brand_granted,
+            ${brandAccess('$2')} AS brand_granted,
             GREATEST(COALESCE(
               (SELECT SUM(b.on_hand - b.reserved - b.unsellable)
                FROM inventory_balances b WHERE b.sku_id = s.id), 0
-            ), 0)::text AS available
+            ), 0)::text AS available,
+            (SELECT f.id FROM inventory_sku_freezes f
+             WHERE f.sku_id = s.id AND f.status = 'ACTIVE' LIMIT 1) AS active_freeze_id
      FROM product_skus s
      JOIN products p ON p.id = s.product_id
      WHERE s.id = $1`,
@@ -299,18 +354,21 @@ async function requireSellableSku(
   );
   const sku = result.rows[0];
   if (!sku) throw new HttpError(404, 'sku_not_found', 'SKU not found.');
-  if (!sku.published) {
-    throw new HttpError(409, 'product_unavailable', 'This product is no longer published.');
-  }
-  if (sku.sellable_status !== 'active') {
-    throw new HttpError(409, 'sku_unavailable', 'This SKU is discontinued.');
-  }
   if (!sku.brand_granted) {
     throw new HttpError(
       409,
       'brand_not_authorized',
       'Your company is no longer authorized for this brand.'
     );
+  }
+  if (!sku.published) {
+    throw new HttpError(409, 'product_unavailable', 'This product is no longer published.');
+  }
+  if (sku.sellable_status !== 'active') {
+    throw new HttpError(409, 'sku_unavailable', 'This SKU is discontinued.');
+  }
+  if (sku.active_freeze_id) {
+    throw frozenSkuError(sku.sku_code, { freezeId: sku.active_freeze_id, context: 'cart' });
   }
   const available = Number(sku.available);
   if (quantity > available) {

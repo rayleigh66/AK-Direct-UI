@@ -2,6 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { openInternalSidebar, openInternalTab, waitForInternalWorkspace } from './internalNav';
+import { internalApiLogin, isInternalUsername, signInInternal } from './internalAuth';
 
 const ADMIN_EMAIL = process.env.REAL_E2E_ADMIN_EMAIL ?? '';
 const ADMIN_PASSWORD = process.env.REAL_E2E_ADMIN_PASSWORD ?? '';
@@ -33,6 +34,10 @@ async function screenshot(page: Page, name: string): Promise<void> {
 }
 
 async function signIn(page: Page, username: string, password: string): Promise<void> {
+  if (isInternalUsername(username)) {
+    await signInInternal(page, username, password);
+    return;
+  }
   await expect(page.getByTestId('real-auth-login')).toBeVisible();
   await page.locator('input[autocomplete="username"]').fill(username);
   await page.locator('input[autocomplete="current-password"]').fill(password);
@@ -102,12 +107,15 @@ test('customer A and B share a cart, submit a real order and the salesperson see
   await expect(card).toBeVisible();
   await card.locator('button').first().click();
   await card.locator('input[type="file"]').setInputFiles(IMAGE_FIXTURE);
-  await expect(card.getByText('PRIMARY')).toBeVisible({ timeout: 20_000 });
+  // PublishChecklist now also contains "primary image" copy; match the badge exactly.
+  await expect(card.getByText('PRIMARY', { exact: true })).toBeVisible({ timeout: 20_000 });
   await card.getByTestId('sku-new').click();
   await card.getByTestId('sku-code').fill(skuCode);
   await card.getByTestId('sku-color-en').fill('Matte Black');
   await card.getByTestId('sku-color-zh').fill('哑光黑');
   await card.getByTestId('sku-price').fill('42.00');
+  // P04/P06: bind an image to the active SKU so the product can be published.
+  await card.getByLabel('SKU image').selectOption({ index: 1 });
   await card.getByTestId('sku-create-submit').click();
   await expect(card.getByTestId('sku-row').filter({ hasText: skuCode })).toBeVisible();
   await card.getByTestId('product-publish').click();
@@ -137,6 +145,8 @@ test('customer A and B share a cart, submit a real order and the salesperson see
   const productCard = page.getByTestId('catalog-product-card').filter({ hasText: productTitle });
   await expect(productCard).toBeVisible({ timeout: 20_000 });
   await productCard.click();
+  await expect(page.getByTestId('catalog-gallery')).toBeVisible();
+  await page.getByTestId('catalog-gallery-order').click();
   await expect(page.getByTestId('catalog-detail')).toBeVisible();
   const skuRow = page.getByTestId('catalog-sku-row').filter({ hasText: skuCode });
   await skuRow.getByTestId('catalog-add-qty').fill('10');
@@ -156,7 +166,7 @@ test('customer A and B share a cart, submit a real order and the salesperson see
   await cartItem.getByTestId('cart-quantity-input').fill('12');
   await cartItem.getByTestId('cart-quantity-save').click();
   await expect(page.getByTestId('cart-pieces')).toContainText('12 PCS');
-  await expect(page.getByTestId('cart-badge-count')).toHaveText('12');
+  await expect(page.getByTestId('cart-badge-count')).toHaveText('1');
   await expect(page.getByTestId('real-user-meta')).toContainText(customerB);
   await expect(page.getByTestId('real-user-meta')).not.toContainText(/C\d{6}/);
   await expectNoHorizontalOverflow(page);
@@ -218,6 +228,26 @@ test('customer A and B share a cart, submit a real order and the salesperson see
     await expect(dateTrigger).toHaveAttribute('data-value', expectedDate);
   };
   await chooseExpectedDate();
+  await expect(page.getByTestId('delivery-date-display')).toHaveText(expectedDisplay);
+
+  // Locale changes must not change the real order draft, ISO values or cart lines.
+  const language = page.getByTestId('customer-language');
+  await language.selectOption('fr');
+  await expect(language).toHaveValue('fr');
+  await expect(country).toHaveValue(/USA.*États-Unis/);
+  await expect(dateTrigger).toHaveAttribute('data-value', expectedDate);
+  await expect(page.getByTestId('delivery-date-display')).toHaveText(new Intl.DateTimeFormat('fr', {
+    month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+  }).format(expectedDateObject));
+  await expect(page.locator('[data-testid="delivery-method"][data-method="Sea"]')).toHaveClass(/border-slate-900/);
+  await expect(finalItem.getByTestId('cart-quantity-input')).toHaveValue('12');
+  await dateTrigger.click();
+  await expect(page.getByTestId('delivery-date-month')).toHaveText(new Intl.DateTimeFormat('fr', {
+    month: 'long', year: 'numeric', timeZone: 'UTC',
+  }).format(expectedDateObject));
+  await page.getByTestId('delivery-date-cancel').click();
+  await language.selectOption('en');
+  await expect(language).toHaveValue('en');
   await expect(page.getByTestId('delivery-date-display')).toHaveText(expectedDisplay);
 
   // Clear and re-select through the visible calendar.
@@ -282,6 +312,9 @@ test('customer A and B share a cart, submit a real order and the salesperson see
   await expect(page.getByTestId('order-detail')).toContainText('$588.00');
   await expectNoHorizontalOverflow(page);
   await screenshot(page, `customer-orders-${testInfo.project.name}`);
+  // P08: customer order details now live in the unified order drawer.
+  await page.getByTestId('order-drawer-close').click();
+  await expect(page.getByTestId('order-detail-drawer')).toBeHidden();
   await signOut(page);
 
   // The assigned salesperson sees the pending order and confirmation is disabled.
@@ -382,6 +415,9 @@ test('customer A and B share a cart, submit a real order and the salesperson see
   await expect(page.getByTestId('order-detail')).toContainText('Cancelled');
   await expectNoHorizontalOverflow(page);
   await screenshot(page, `customer-orders-cancelled-${testInfo.project.name}`);
+  // Close the unified drawer before reloading the cart (clears ?order= too).
+  await page.getByTestId('order-drawer-close').click();
+  await expect(page.getByTestId('order-detail-drawer')).toBeHidden();
 
   // Keep the customer's browser session open while an independent administrator
   // withdraws access. A fresh server DTO must replace the previously visible data.
@@ -397,10 +433,7 @@ test('customer A and B share a cart, submit a real order and the salesperson see
   await page.reload();
   await page.getByTestId('real-tab-cart').click();
   await expect(page.getByTestId('cart-item')).toContainText(skuCode);
-  const adminToken = (await (await request.get('/api/auth/csrf')).json()).csrfToken;
-  expect((await request.post('/api/auth/login', {
-    headers: { 'X-CSRF-Token': adminToken }, data: { username: ADMIN_EMAIL, password: ADMIN_PASSWORD },
-  })).status()).toBe(200);
+  const adminToken = await internalApiLogin(request, ADMIN_EMAIL, ADMIN_PASSWORD);
   const grantUrl = `/api/admin/companies/${companyId}/brands/brand-aoking`;
   const grant = async (granted: boolean) => {
     expect((await request.put(grantUrl, {

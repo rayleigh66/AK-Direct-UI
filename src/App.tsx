@@ -219,8 +219,38 @@ const MainLayout: React.FC = () => {
 };
 
 const REAL_AUTH_ENABLED = import.meta.env.VITE_REAL_AUTH === 'true';
+// Production deployments must fail closed instead of silently falling back to
+// the bundled demonstration workspace. Local previews and the legacy Mock test
+// harness do not set VITE_DEPLOYMENT_ENV=production.
+const PRODUCTION_DEPLOYMENT = import.meta.env.VITE_DEPLOYMENT_ENV === 'production';
+
+function ProductionConfigurationError() {
+  return (
+    <main
+      role="alert"
+      data-testid="production-config-error"
+      className="grid min-h-screen place-items-center bg-[#f8f8f6] px-6 text-[#151515]"
+    >
+      <section className="max-w-lg rounded-2xl border border-rose-200 bg-white p-6 shadow-sm">
+        <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-rose-700">
+          Configuration blocked
+        </p>
+        <h1 className="mt-2 text-lg font-bold">Production requires the real authentication build</h1>
+        <p className="mt-2 text-xs leading-relaxed text-slate-600">
+          This bundle was built with <code>VITE_DEPLOYMENT_ENV=production</code> but without
+          <code> VITE_REAL_AUTH=true</code>. The demonstration workspace is disabled in production.
+          Rebuild the web image with the approved Real-only configuration; do not enable Mock mode
+          to work around this guard.
+        </p>
+      </section>
+    </main>
+  );
+}
 
 export default function App() {
+  if (PRODUCTION_DEPLOYMENT && !REAL_AUTH_ENABLED) {
+    return <ProductionConfigurationError />;
+  }
   if (REAL_AUTH_ENABLED) {
     return <RealAuthGate />;
   }

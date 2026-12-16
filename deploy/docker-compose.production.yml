@@ -1,0 +1,52 @@
+# Production override for docker-compose.yml.
+#
+# Usage (Owner-approved maintenance window only):
+#   DOMAIN=approved.example \
+#     docker compose -f docker-compose.yml \
+#       -f deploy/docker-compose.production.yml \
+#       --env-file .env.production up -d --build --wait
+#
+# This overlay enforces the Real authentication build, HTTPS-only cookies,
+# non-root API execution, and the R08-Q03 internal session ceilings. It never
+# publishes PostgreSQL or the API directly. Caddy terminates TLS on 80/443.
+# Do not run until domain/DNS, secrets, backup destination and the approved
+# release manifest have been verified by the Owner.
+services:
+  api:
+    environment:
+      NODE_ENV: production
+      COOKIE_SECURE: "true"
+      INTERNAL_SESSION_IDLE_HOURS: "0.5"
+      INTERNAL_SESSION_ABSOLUTE_HOURS: "12"
+      CUSTOMER_SESSION_IDLE_HOURS: "24"
+      CUSTOMER_SESSION_ABSOLUTE_DAYS: "30"
+      TRUST_PROXY: "1"
+      SECURITY_ENCRYPTION_KEY: ${SECURITY_ENCRYPTION_KEY:?Set SECURITY_ENCRYPTION_KEY in .env.production}
+
+  web:
+    build:
+      args:
+        VITE_REAL_AUTH: "true"
+        VITE_DEPLOYMENT_ENV: "production"
+    ports: !override
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env.production}
+    volumes:
+      - ./deploy/Caddyfile.production:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          curl -fsS --max-time 5 --resolve "$${DOMAIN}:443:127.0.0.1" "https://$${DOMAIN}/" | grep -qF 'id="root"'
+      interval: 15s
+      timeout: 8s
+      retries: 12
+      start_period: 45s
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { openInternalTab, waitForInternalWorkspace } from './internalNav';
+import { signInInternal } from './internalAuth';
 
 const ADMIN_EMAIL = process.env.REAL_E2E_ADMIN_EMAIL ?? '';
 const ADMIN_PASSWORD = process.env.REAL_E2E_ADMIN_PASSWORD ?? '';
@@ -14,9 +15,7 @@ const CUSTOMER_PASSWORD = 'ImpactPass123!Strong';
 
 async function signIn(page: Page, email: string, password: string, landing: string) {
   await page.goto('/');
-  await page.locator('input[autocomplete="username"]').fill(email);
-  await page.locator('input[autocomplete="current-password"]').fill(password);
-  await page.getByRole('button', { name: /Sign in/ }).click();
+  await signInInternal(page, email, password);
   const width = page.viewportSize()?.width ?? 1440;
   if (width < 1024) await waitForInternalWorkspace(page);
   else await expect(page.getByTestId(landing)).toBeVisible();
@@ -260,12 +259,15 @@ test('admin previews and confirms brand and company actions with pending orders'
     data: await readFile(IMAGE_FIXTURE),
   });
   if (!image.ok()) throw new Error(`image upload failed: ${image.status()} ${await image.text()}`);
+  const imageId = ((await image.json()) as { image: { id: string } }).image.id;
   const sku = await apiPost(page, `/api/admin/catalog/products/${productId}/skus`, adminToken, {
     skuCode: `IMP-${stamp}-BLK`,
     colorName: '黑色',
     colorNameEn: 'Black',
     colorHex: '#222222',
     basePriceCents: 4200,
+    // P04/P06: every active SKU needs a bound image before publish.
+    imageId,
   });
   const skuId = sku.sku.id as string;
   await apiPost(page, `/api/admin/catalog/products/${productId}/publish`, adminToken, {});

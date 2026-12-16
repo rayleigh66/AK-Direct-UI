@@ -2,6 +2,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { openInternalSidebar, openInternalTab, waitForInternalWorkspace } from './internalNav';
+import { internalApiLogin, isInternalUsername, signInInternal } from './internalAuth';
 
 const ADMIN_EMAIL = process.env.REAL_E2E_ADMIN_EMAIL ?? '';
 const ADMIN_PASSWORD = process.env.REAL_E2E_ADMIN_PASSWORD ?? '';
@@ -27,10 +28,21 @@ async function screenshot(page: Page, name: string): Promise<void> {
 }
 
 async function signIn(page: Page, username: string, password: string): Promise<void> {
+  if (isInternalUsername(username)) {
+    await signInInternal(page, username, password);
+    return;
+  }
   await expect(page.getByTestId('real-auth-login')).toBeVisible();
   await page.locator('input[autocomplete="username"]').fill(username);
   await page.locator('input[autocomplete="current-password"]').fill(password);
   await page.getByRole('button', { name: /Sign in/ }).click();
+}
+
+async function closeOrderDrawer(page: Page): Promise<void> {
+  // P08: customer order details live in the unified order drawer; close it
+  // (clearing ?order=) before switching accounts.
+  await page.getByTestId('order-drawer-close').click();
+  await expect(page.getByTestId('order-detail-drawer')).toBeHidden();
 }
 
 async function changePasswordIfAsked(page: Page, oldPassword: string): Promise<void> {
@@ -57,6 +69,10 @@ async function apiLogin(
   username: string,
   password: string
 ): Promise<string> {
+  if (isInternalUsername(username)) {
+    // P09: internal API setup uses the real 2FA enrollment/challenge flow.
+    return internalApiLogin(request, username, password);
+  }
   const csrfResponse = await request.get('/api/auth/csrf');
   expect(csrfResponse.status()).toBe(200);
   const csrfToken = (await csrfResponse.json()).csrfToken as string;
@@ -167,6 +183,7 @@ test('business_admin manages buyer authority, then price approval → buyer acce
     }
   );
   expect(imageResponse.status()).toBe(201);
+  const imageId = ((await imageResponse.json()) as { image: { id: string } }).image.id;
   const sku = await apiJson<{ sku: { id: string } }>(
     request,
     adminCsrf,
@@ -178,6 +195,7 @@ test('business_admin manages buyer authority, then price approval → buyer acce
       colorNameEn: 'Matte Black',
       colorHex: '#1c1c1e',
       basePriceCents: 4200,
+      imageId,
       initialInventory: {
         warehouseId: warehouse1.warehouse.id,
         onHand: 100,
@@ -292,8 +310,11 @@ test('business_admin manages buyer authority, then price approval → buyer acce
   await expect(page.getByTestId('order-plan')).toBeVisible();
   await expect(page.getByTestId('order-plan-accept')).toBeVisible();
   await page.getByTestId('order-plan-accept').click();
-  await expect(page.getByTestId('order-plan')).toContainText('ACCEPTED');
+  // P02.2/task-20: customer-side enums render four-language labels; use stable
+  // data attributes instead of the raw internal status codes.
+  await expect(page.getByTestId('order-plan').locator('[data-plan-status="ACCEPTED"]')).toBeVisible();
   await screenshot(page, `customer-plan-accepted-${testInfo.project.name}`);
+  await closeOrderDrawer(page);
   await signOut(page);
 
   // --- Salesperson confirms with a warehouse allocation --------------------
@@ -390,9 +411,12 @@ test('business_admin manages buyer authority, then price approval → buyer acce
   await expect(cancelledOrder).toBeVisible({ timeout: 20_000 });
   await cancelledOrder.click();
   await expect(page.getByTestId('order-detail')).toContainText('Cancelled');
-  await expect(page.getByTestId('order-confirmation')).toContainText('RELEASED');
+  await expect(
+    page.getByTestId('order-confirmation').locator('[data-reservation-status="RELEASED"]')
+  ).toBeVisible();
   await screenshot(page, `customer-released-${testInfo.project.name}`);
   await expectNoHorizontalOverflow(page);
+  await closeOrderDrawer(page);
   await signOut(page);
 
   // Mobile navigation remains usable in the approval workspace.
@@ -513,6 +537,7 @@ test('ordinary buyer accounts cannot accept and revocation forces a fresh buyer 
     }
   );
   expect(imageResponse.status()).toBe(201);
+  const imageId = ((await imageResponse.json()) as { image: { id: string } }).image.id;
   const sku = await apiJson<{ sku: { id: string } }>(
     request,
     adminCsrf,
@@ -524,6 +549,7 @@ test('ordinary buyer accounts cannot accept and revocation forces a fresh buyer 
       colorNameEn: 'Matte Black',
       colorHex: '#1c1c1e',
       basePriceCents: 4200,
+      imageId,
       initialInventory: {
         warehouseId: warehouse.warehouse.id,
         onHand: 40,
@@ -583,6 +609,7 @@ test('ordinary buyer accounts cannot accept and revocation forces a fresh buyer 
   await expect(page.getByTestId('order-plan')).toContainText(skuCode);
   await expect(page.getByTestId('order-plan-accept')).toHaveCount(0);
   await expect(page.getByTestId('order-plan-reject')).toHaveCount(0);
+  await closeOrderDrawer(page);
   await signOut(page);
 
   // --- The designated account accepts -------------------------------------
@@ -593,7 +620,8 @@ test('ordinary buyer accounts cannot accept and revocation forces a fresh buyer 
   await authorizedOrder.click();
   await expect(page.getByTestId('order-plan-accept')).toBeVisible();
   await page.getByTestId('order-plan-accept').click();
-  await expect(page.getByTestId('order-plan')).toContainText('ACCEPTED');
+  await expect(page.getByTestId('order-plan').locator('[data-plan-status="ACCEPTED"]')).toBeVisible();
+  await closeOrderDrawer(page);
   await signOut(page);
 
   // --- Revocation invalidates the acceptance ------------------------------
@@ -620,8 +648,9 @@ test('ordinary buyer accounts cannot accept and revocation forces a fresh buyer 
   const revokedOrder = page.getByTestId('customer-order-card').filter({ hasText: orderNo });
   await expect(revokedOrder).toBeVisible({ timeout: 20_000 });
   await revokedOrder.click();
-  await expect(page.getByTestId('order-plan')).toContainText('SUBMITTED');
+  await expect(page.getByTestId('order-plan').locator('[data-plan-status="SUBMITTED"]')).toBeVisible();
   await expect(page.getByTestId('order-plan-accept')).toHaveCount(0);
+  await closeOrderDrawer(page);
   await signOut(page);
 
   // --- Re-granting creates a new instance and requires a fresh acceptance --
@@ -647,8 +676,9 @@ test('ordinary buyer accounts cannot accept and revocation forces a fresh buyer 
   await reGrantedOrder.click();
   await expect(page.getByTestId('order-plan-accept')).toBeVisible();
   await page.getByTestId('order-plan-accept').click();
-  await expect(page.getByTestId('order-plan')).toContainText('ACCEPTED');
+  await expect(page.getByTestId('order-plan').locator('[data-plan-status="ACCEPTED"]')).toBeVisible();
   await screenshot(page, `customer-reaccepted-${testInfo.project.name}`);
   await expectNoHorizontalOverflow(page);
+  await closeOrderDrawer(page);
   await signOut(page);
 });

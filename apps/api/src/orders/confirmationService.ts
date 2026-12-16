@@ -1,3 +1,5 @@
+import { brandAccess } from '../catalog/visibility.js';
+import { frozenSkuError } from '../inventory/freeze.js';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { DbPool } from '../db/pool.js';
@@ -11,8 +13,15 @@ import {
   type InternalOrderDto,
   type OrderRow,
 } from './dto.js';
-import { lockOrderForConfirmation } from './access.js';
+import { lockOrderForConfirmation, lockOrderForProxyConfirmation } from './access.js';
 import { queueOrderNotifications } from './notifications.js';
+import {
+  consumeProxyStepUp,
+  proxyAuditDetails,
+  writeProxyAudit,
+  type ProxyOperation,
+} from './proxyService.js';
+import { floorReapprovalError, revalidatePlanFloor } from './pricing.js';
 import {
   actionPayloadDigest,
   planDigest,
@@ -41,6 +50,9 @@ interface PlanRow {
   requires_price_approval: boolean;
   quantity_total: number;
   total_cents: string;
+  pricing_mode: 'base_reference' | 'v1_engine';
+  pricing_snapshot_id: string | null;
+  below_floor: boolean;
 }
 
 interface PlanLineRow {
@@ -62,6 +74,9 @@ interface PlanLineRow {
   unit_price_cents: number;
   line_total_cents: string;
   price_changed: boolean;
+  base_unit_price_cents: number | null;
+  price_source: string | null;
+  pricing_breakdown: Record<string, unknown> | null;
 }
 
 interface AcceptanceRow {
@@ -189,6 +204,57 @@ async function loadPlanLines(client: PoolClient, planId: string): Promise<PlanLi
   return result.rows;
 }
 
+interface SnapshotLineRow {
+  sku_id: string;
+  quantity: number;
+  effective_unit_price_cents: number;
+  base_unit_price_cents: number;
+  price_source: string;
+  breakdown: Record<string, unknown>;
+}
+
+/**
+ * Loads the immutable plan-version snapshot lines and verifies they still
+ * agree with the accepted plan lines. Returns null for plans created before
+ * P15 (no snapshot), which fall back to the 4B base price semantics.
+ */
+async function loadPlanSnapshotLinesForConfirm(
+  client: PoolClient,
+  plan: PlanRow,
+  lines: PlanLineRow[]
+): Promise<Map<string, SnapshotLineRow> | null> {
+  if (!plan.pricing_snapshot_id) return null;
+  const result = await client.query<SnapshotLineRow>(
+    `SELECT sku_id, quantity, effective_unit_price_cents, base_unit_price_cents,
+            price_source, breakdown
+       FROM order_pricing_snapshot_lines WHERE snapshot_id = $1`,
+    [plan.pricing_snapshot_id]
+  );
+  const bySku = new Map(result.rows.map(row => [row.sku_id, row]));
+  let mismatch = bySku.size !== lines.length;
+  if (!mismatch) {
+    for (const line of lines) {
+      const snapshot = bySku.get(line.sku_id);
+      if (
+        !snapshot ||
+        snapshot.quantity !== line.quantity ||
+        snapshot.effective_unit_price_cents !== line.unit_price_cents
+      ) {
+        mismatch = true;
+        break;
+      }
+    }
+  }
+  if (mismatch) {
+    throw new HttpError(
+      409,
+      'pricing_snapshot_mismatch',
+      'The pricing snapshot does not match the accepted plan lines. Re-submit the plan for review.'
+    );
+  }
+  return bySku;
+}
+
 async function assertLinesEligible(
   client: PoolClient,
   companyId: string,
@@ -200,12 +266,12 @@ async function assertLinesEligible(
     sellable_status: string;
     published: boolean;
     brand_granted: boolean;
+    active_freeze_id: string | null;
   }>(
     `SELECT s.id, s.sku_code, s.sellable_status, p.published,
-            EXISTS (
-              SELECT 1 FROM brand_grants g
-              WHERE g.company_id = $2 AND g.brand_id = p.brand_id
-            ) AS brand_granted
+            ${brandAccess('$2')} AS brand_granted,
+            (SELECT f.id FROM inventory_sku_freezes f
+             WHERE f.sku_id = s.id AND f.status = 'ACTIVE' LIMIT 1) AS active_freeze_id
      FROM product_skus s
      JOIN products p ON p.id = s.product_id
      WHERE s.id = ANY($1::uuid[])
@@ -228,6 +294,9 @@ async function assertLinesEligible(
     if (state.sellable_status !== 'active') {
       throw new HttpError(422, 'sku_unavailable', `SKU ${line.sku_code} is discontinued.`);
     }
+    if (state.active_freeze_id) {
+      throw frozenSkuError(line.sku_code, { freezeId: state.active_freeze_id, context: 'confirmation' });
+    }
     if (!state.brand_granted) {
       throw new HttpError(
         422,
@@ -245,7 +314,8 @@ export async function confirmOrder(
   pool: DbPool,
   auth: AuthContext,
   orderId: string,
-  input: ConfirmOrderInput
+  input: ConfirmOrderInput,
+  proxy?: ProxyOperation
 ): Promise<InternalOrderDto> {
   const expectedRevision = revision(input.expectedRevision);
   const expectedPlanVersion = requirePlanVersion(input.expectedPlanVersion);
@@ -269,12 +339,16 @@ export async function confirmOrder(
   });
 
   return withTransaction(pool, async client => {
-    const { order, companyId } = await lockOrderForConfirmation(
-      client,
-      auth,
-      orderId,
-      expectedPlanVersion
-    );
+    const locked = proxy
+      ? await lockOrderForProxyConfirmation(client, auth, orderId, expectedPlanVersion)
+      : await lockOrderForConfirmation(client, auth, orderId, expectedPlanVersion);
+    const { order, companyId } = locked;
+    const proxyOnBehalf = proxy
+      ? {
+          onBehalfOfUserId: (locked as { onBehalfOfUserId: string | null }).onBehalfOfUserId,
+          onBehalfOfLabel: (locked as { onBehalfOfLabel: string | null }).onBehalfOfLabel,
+        }
+      : null;
     const scope = {
       operation: 'CONFIRM_ORDER',
       actorType: 'internal' as const,
@@ -286,6 +360,11 @@ export async function confirmOrder(
     };
     const replayed = await replayIdempotentResult<InternalOrderDto>(client, scope);
     if (replayed) return replayed;
+
+    // P11: consume the proxy step-up inside the confirmation transaction
+    // (after replay, before state/floor/stock validation).
+    let proxyChallengeId: string | null = null;
+    if (proxy) proxyChallengeId = await consumeProxyStepUp(client, auth, proxy, orderId);
 
     if (order.status !== 'PENDING_CONFIRMATION') {
       throw new HttpError(
@@ -405,20 +484,39 @@ export async function confirmOrder(
       );
     }
 
-    if (plan.requires_price_approval) {
-      const approval = await client.query(
-        `SELECT 1 FROM order_price_approvals
-         WHERE order_id = $1 AND price_fingerprint = $2 AND price_epoch = $3
-           AND status = 'APPROVED'`,
-        [orderId, plan.price_fingerprint, plan.price_epoch]
+    // P15 (§7.4) revalidation order:
+    //   1) current floor + valid exceptions (and, when an exception does not
+    //      cover a below-floor line, an APPROVED BELOW_FLOOR approval bound to
+    //      this exact plan fingerprint/epoch covering every below-floor SKU);
+    //   2) the 4B price-change approval requirement.
+    // A stale below-floor price fails with `floor_price_reapproval_required`
+    // (no price rewrite, no approval cancellation, no reservation release).
+    const snapshotRows = await loadPlanSnapshotLinesForConfirm(client, plan, lines);
+    const floorClock = await client.query<{ now: Date }>('SELECT clock_timestamp() AS now');
+    const floorState = await revalidatePlanFloor(client, {
+      orderId,
+      companyId,
+      plan,
+      lines,
+      snapshotLines: snapshotRows
+        ? new Map(
+            [...snapshotRows].map(([skuId, row]) => [
+              skuId,
+              { price_source: row.price_source, breakdown: row.breakdown },
+            ])
+          )
+        : null,
+      effectiveAt: new Date(floorClock.rows[0].now),
+    });
+    if (!floorState.covered) throw floorReapprovalError(floorState);
+    const floorCheckBySku = new Map(floorState.lines.map(line => [line.skuId, line]));
+
+    if (plan.requires_price_approval && !floorState.approvedAnyPriceApproval) {
+      throw new HttpError(
+        409,
+        'price_approval_required',
+        'The changed price on this plan has not been approved.'
       );
-      if (!approval.rowCount) {
-        throw new HttpError(
-          409,
-          'price_approval_required',
-          'The changed price on this plan has not been approved.'
-        );
-      }
     }
 
     await assertLinesEligible(client, companyId, lines);
@@ -675,15 +773,49 @@ export async function confirmOrder(
       );
     }
 
+    const confirmedBelowFloor = floorState.belowFloorSkuIds.length > 0;
     for (const line of lines) {
+      const snapshot = snapshotRows?.get(line.sku_id) ?? null;
+      const floorCheck = floorCheckBySku.get(line.sku_id);
+      const baseUnitPrice =
+        snapshot?.base_unit_price_cents ?? line.base_unit_price_cents ?? line.reference_unit_price_cents;
+      const priceSource =
+        snapshot?.price_source ??
+        line.price_source ??
+        (line.price_changed ? 'manual_override' : 'base_price');
+      const previousBreakdown =
+        snapshot?.breakdown ?? line.pricing_breakdown ?? {};
+      // Final-line breakdown keeps the plan-time reference/manual details and
+      // records the confirmation-time floor/exception/approval view.
+      const confirmationBreakdown: Record<string, unknown> = {
+        ...previousBreakdown,
+        floor: {
+          floorPriceCents: floorCheck?.floorPriceCents ?? null,
+          belowFloor: floorCheck?.belowFloor ?? false,
+          exceptionId: floorCheck?.matchedExceptionId ?? null,
+          coveredByException: floorCheck?.coveredByException ?? false,
+          approvalCoveredAllBelowFloor: floorState.approvalCoversAllBelowFloor,
+          evaluatedAt: floorClock.rows[0].now,
+        },
+        confirmation: {
+          evaluatedAt: floorClock.rows[0].now,
+          pricingMode: plan.pricing_mode,
+          pricingSnapshotId: plan.pricing_snapshot_id,
+          belowFloorSkuIds: floorState.belowFloorSkuIds,
+          floorExceptionIds: floorState.lines
+            .map(item => item.matchedExceptionId)
+            .filter((id): id is string => Boolean(id)),
+        },
+      };
       await client.query(
         `INSERT INTO order_final_lines
           (id, order_id, line_number, sku_id, product_id, brand_id, product_code,
            product_title, product_title_en, sku_code, color_name, color_name_en,
            color_hex, quantity, reference_unit_price_cents, unit_price_cents,
-           line_total_cents, price_changed)
+           line_total_cents, price_changed, base_unit_price_cents, price_source,
+           pricing_breakdown)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-                 $15, $16, $17, $18)`,
+                 $15, $16, $17, $18, $19, $20, $21::jsonb)`,
         [
           randomUUID(),
           orderId,
@@ -703,6 +835,9 @@ export async function confirmOrder(
           line.unit_price_cents,
           Number(line.line_total_cents),
           line.price_changed,
+          baseUnitPrice,
+          priceSource,
+          JSON.stringify(confirmationBreakdown),
         ]
       );
     }
@@ -711,8 +846,8 @@ export async function confirmOrder(
       `INSERT INTO order_confirmations
         (id, order_id, plan_id, plan_version, plan_digest, acceptance_id,
          reservation_id, confirmed_by_user_id, confirmed_by_label, confirmed_at,
-         total_cents, quantity_total)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, $11, $12)`,
+         total_cents, quantity_total, pricing_snapshot_id, below_floor)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, $11, $12, $13, $14)`,
       [
         randomUUID(),
         orderId,
@@ -726,6 +861,8 @@ export async function confirmOrder(
         reservationRow.confirmed_at,
         Number(plan.total_cents),
         plan.quantity_total,
+        plan.pricing_snapshot_id,
+        confirmedBelowFloor,
       ]
     );
 
@@ -772,6 +909,23 @@ export async function confirmOrder(
           hardDeadlineAt: new Date(reservationRow.hard_deadline_at).toISOString(),
           totalCents: Number(plan.total_cents),
           allocations: allocations.length,
+          pricingMode: plan.pricing_mode,
+          pricingSnapshotId: plan.pricing_snapshot_id,
+          belowFloor: confirmedBelowFloor,
+          belowFloorSkuIds: floorState.belowFloorSkuIds,
+          floorExceptionIds: floorState.lines
+            .map(item => item.matchedExceptionId)
+            .filter((id): id is string => Boolean(id)),
+          approvalKind: floorState.approvedBelowFloorApprovalIds.length > 0 ? 'BELOW_FLOOR' : null,
+          ...(proxy && proxyChallengeId && proxyOnBehalf
+            ? proxyAuditDetails(
+                auth,
+                proxyOnBehalf.onBehalfOfUserId,
+                proxyOnBehalf.onBehalfOfLabel,
+                proxy,
+                proxyChallengeId
+              )
+            : {}),
         },
       ]
     );
@@ -784,23 +938,48 @@ export async function confirmOrder(
       customerMessage: `Order ${order.order_no} was confirmed and stock was reserved until ${expiresText}.`,
       salesMessage: `Order ${order.order_no} was confirmed. Reservation expires at ${expiresText}.`,
     });
-    await writeAudit(client, {
-      actorType: auth.user.type,
-      actorId: auth.user.id,
-      actorLabel: auth.user.username,
-      action: 'CONFIRM_ORDER',
-      targetType: 'order',
-      targetId: orderId,
-      details: {
-        orderNo: order.order_no,
-        planVersion: plan.plan_version,
-        planDigest: plan.plan_digest,
-        acceptanceId: acceptance.id,
-        reservationId,
-        expiresAt: expiresText,
-        totalCents: Number(plan.total_cents),
-      },
-    });
+    const confirmAuditDetails = {
+      planVersion: plan.plan_version,
+      planDigest: plan.plan_digest,
+      acceptanceId: acceptance.id,
+      reservationId,
+      expiresAt: expiresText,
+      totalCents: Number(plan.total_cents),
+      pricingMode: plan.pricing_mode,
+      pricingSnapshotId: plan.pricing_snapshot_id,
+      belowFloor: confirmedBelowFloor,
+      belowFloorSkuIds: floorState.belowFloorSkuIds,
+      floorExceptionIds: floorState.lines
+        .map(item => item.matchedExceptionId)
+        .filter((id): id is string => Boolean(id)),
+    };
+    if (proxy && proxyChallengeId && proxyOnBehalf) {
+      await writeProxyAudit(client, auth, {
+        action: 'CONFIRM_ORDER',
+        order,
+        onBehalfOfUserId: proxyOnBehalf.onBehalfOfUserId,
+        onBehalfOfLabel: proxyOnBehalf.onBehalfOfLabel,
+        proxy,
+        stepUpChallengeId: proxyChallengeId,
+        details: confirmAuditDetails,
+        afterData: {
+          planVersion: plan.plan_version,
+          totalCents: Number(plan.total_cents),
+          reservationId,
+          belowFloor: confirmedBelowFloor,
+        },
+      });
+    } else {
+      await writeAudit(client, {
+        actorType: auth.user.type,
+        actorId: auth.user.id,
+        actorLabel: auth.user.username,
+        action: 'CONFIRM_ORDER',
+        targetType: 'order',
+        targetId: orderId,
+        details: { orderNo: order.order_no, ...confirmAuditDetails },
+      });
+    }
 
     const fresh = await orderRow(client, 'WHERE o.id = $1', [orderId]);
     if (!fresh) throw new HttpError(500, 'order_load_failed', 'The confirmed order could not be loaded.');

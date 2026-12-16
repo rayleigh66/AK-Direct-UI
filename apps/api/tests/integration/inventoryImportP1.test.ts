@@ -13,6 +13,11 @@ import { createPool } from '../../src/db/pool.js';
 import { checkReadiness } from '../../src/db/readiness.js';
 import { runMigrations } from '../../src/db/migrate.js';
 import { assertSafeTestDatabase } from '../support/testDatabaseSafety.js';
+import {
+  TEST_SECURITY_KEY,
+  ensureInternalMfaEnrollment,
+  prepareInternalSecondFactor,
+} from '../support/internalMfa.js';
 
 const { Client, Pool } = pg;
 const safeDatabase = process.env.TEST_DATABASE_URL
@@ -30,13 +35,14 @@ const config: AuthConfig = {
   cookieSecure: false,
   customerSessionIdleHours: 24,
   customerSessionAbsoluteDays: 30,
-  internalSessionIdleHours: 2,
+  internalSessionIdleHours: 0.5,
   internalSessionAbsoluteHours: 12,
   loginMaxAttempts: 5,
   loginWindowMinutes: 15,
   loginLockMinutes: 15,
   trustProxy: false,
   orderNumberTimeZone: 'UTC',
+  securityEncryptionKey: TEST_SECURITY_KEY,
 };
 
 type TestAgent = ReturnType<typeof request.agent>;
@@ -65,6 +71,7 @@ async function createInternal(name: string, email: string): Promise<string> {
     "INSERT INTO internal_user_roles (internal_user_id, role_id) VALUES ($1, 'admin')",
     [id]
   );
+  await ensureInternalMfaEnrollment(pool, id, email.toLowerCase());
   return id;
 }
 
@@ -77,10 +84,13 @@ async function csrf(agent: TestAgent): Promise<string> {
 async function login(username: string): Promise<{ agent: TestAgent; csrf: string }> {
   const agent = request.agent(app);
   const token = await csrf(agent);
+  const totpCode = username.includes('@')
+    ? await prepareInternalSecondFactor(pool, username)
+    : undefined;
   const response = await agent
     .post('/api/auth/login')
     .set('X-CSRF-Token', token)
-    .send({ username, password: PASSWORD });
+    .send({ username, password: PASSWORD, ...(totpCode ? { totpCode } : {}) });
   expect(response.status).toBe(200);
   return { agent, csrf: token };
 }
@@ -160,6 +170,8 @@ describeDb('inventory import idempotency and committed-result snapshot (P1)', ()
         colorNameEn: 'Black',
         colorHex: '#111111',
         basePriceCents: 1000,
+        // V1 publish condition: every active SKU binds an active image.
+        imageId: image.body.image.id,
         initialInventory: { warehouseId, onHand: 20, unsellable: 0 },
       },
       admin.csrf

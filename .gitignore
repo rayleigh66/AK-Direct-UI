@@ -6,7 +6,16 @@ coverage/
 *.log
 .env*
 !.env.example
+!.env.production.example
 
 backups/
 test-results/
 playwright-report/
+
+__pycache__/
+*.pyc
+
+media/
+
+private-exports/
+dbg-*.tmp.ts

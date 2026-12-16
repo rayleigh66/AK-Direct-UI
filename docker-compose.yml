@@ -23,7 +23,7 @@ services:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
-    image: ${MIGRATE_IMAGE:-aoking-direct-migrate:4b04}
+    image: ${MIGRATE_IMAGE:-aoking-direct-migrate:v1-dev}
     command:
       - sh
       - -c
@@ -44,9 +44,12 @@ services:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
-    image: ${API_IMAGE:-aoking-direct-api:4b04}
+    image: ${API_IMAGE:-aoking-direct-api:v1-dev}
     environment:
-      NODE_ENV: production
+      # Production overlay pins NODE_ENV=production. Local loopback HTTP
+      # stacks (UAT/QA/smoke) may set API_NODE_ENV=development; production
+      # still rejects COOKIE_SECURE=false at env validation and preflight.
+      NODE_ENV: ${API_NODE_ENV:-production}
       PORT: "4000"
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
       MEDIA_ROOT: /app/media
@@ -56,13 +59,14 @@ services:
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       CUSTOMER_SESSION_IDLE_HOURS: ${CUSTOMER_SESSION_IDLE_HOURS:-24}
       CUSTOMER_SESSION_ABSOLUTE_DAYS: ${CUSTOMER_SESSION_ABSOLUTE_DAYS:-30}
-      INTERNAL_SESSION_IDLE_HOURS: ${INTERNAL_SESSION_IDLE_HOURS:-2}
+      INTERNAL_SESSION_IDLE_HOURS: ${INTERNAL_SESSION_IDLE_HOURS:-0.5}
       INTERNAL_SESSION_ABSOLUTE_HOURS: ${INTERNAL_SESSION_ABSOLUTE_HOURS:-12}
       LOGIN_MAX_ATTEMPTS: ${LOGIN_MAX_ATTEMPTS:-5}
       LOGIN_WINDOW_MINUTES: ${LOGIN_WINDOW_MINUTES:-15}
       LOGIN_LOCK_MINUTES: ${LOGIN_LOCK_MINUTES:-15}
       TRUST_PROXY: ${TRUST_PROXY:-0}
       ORDER_NUMBER_TIME_ZONE: ${ORDER_NUMBER_TIME_ZONE:-UTC}
+      SECURITY_ENCRYPTION_KEY: ${SECURITY_ENCRYPTION_KEY:-}
     depends_on:
       db:
         condition: service_healthy
@@ -92,7 +96,7 @@ services:
       dockerfile: Dockerfile.web
       args:
         VITE_REAL_AUTH: ${VITE_REAL_AUTH:-false}
-    image: ${WEB_IMAGE:-aoking-direct-web:4b04}
+    image: ${WEB_IMAGE:-aoking-direct-web:v1-dev}
     ports:
       - "127.0.0.1:${WEB_PORT:-8080}:80"
     depends_on:

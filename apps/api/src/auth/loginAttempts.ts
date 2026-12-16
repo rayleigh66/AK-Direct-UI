@@ -13,6 +13,18 @@ export function loginAttemptKey(username: string, ip: string | undefined): strin
     .digest('hex');
 }
 
+/**
+ * Scoped rate-limit key for MFA/step-up attempts (P09). Uses the same
+ * `login_attempts` store and lock policy as password login, but a distinct
+ * namespace so a locked login does not silently bypass MFA throttling (and
+ * vice versa).
+ */
+export function scopedAttemptKey(scope: string, subjectId: string, ip: string | undefined): string {
+  return createHash('sha256')
+    .update(`${scope}|${subjectId}|${ip ?? 'unknown'}`, 'utf8')
+    .digest('hex');
+}
+
 function retrySeconds(target: Date, now: Date): number {
   return Math.max(1, Math.ceil((target.getTime() - now.getTime()) / 1000));
 }

@@ -3,11 +3,24 @@ import { createApp } from './app.js';
 import { loadEnv } from './config/env.js';
 import { createPool } from './db/pool.js';
 import { checkReadiness } from './db/readiness.js';
+import { assertProductionRuntimeDbRole } from './db/runtime-role-guard.js';
 import { runExpiryScan } from './orders/reservationService.js';
 
 async function main() {
   const env = loadEnv();
   const pool = createPool(env.databaseUrl);
+
+  // RC hardening: production must never run as the migration/owner/superuser
+  // database role. Fail closed before the API starts listening; the generic
+  // error carries no DSN or role details. Non-production harnesses are exempt.
+  if (env.nodeEnv === 'production') {
+    try {
+      await assertProductionRuntimeDbRole(pool);
+    } catch (error) {
+      await pool.end().catch(() => {});
+      throw error;
+    }
+  }
 
   pool.query('SELECT 1').catch(() => {
     console.error('Database is not reachable at startup; readiness will report not_ready.');

@@ -1,0 +1,10 @@
+
+== Test Kit v2 · uninstall (impact check → physical cleanup only when transaction-free) ==
+  impact: orders=0 receipts=0 settlements=0 refunds=0 reversals=0 feeApprovals=0 dispatches=0 documents=0 POD=0 after-sales=0 corrections=0
+  kit rows: internal users=13 customer companies=5 customer users=8 products=10 images=71 SKUs=21
+  non-kit data (never touched): products=0 internal users=0 customer companies=0 orders=0 audit rows=338
+  no associated transactions → physical cleanup of kit-owned rows only (tables, volumes, audit and non-kit data are kept)
+  ok  deleted kit-owned rows: order_action_idempotency=4, domain_outbox=19, pricing_policy_versions_exception=1, floor_price_exceptions=1, tier_related_policy_versions=3, sku_floor_price_history=4, pricing_policy_versions_sku=4, inventory_movements=31, inventory_balances=31, pricing_policy_versions_promo=5, promotion_skus=4, promotions=3, product_image_history=92, media_upload_items=71, product_skus=21, product_images=71, media_upload_batches=71, catalog_change_events=110, product_feature_tags=20, products=10, series_definitions=4, feature_tags=6, warehouses=2, sales_assignment_history=1, customer_users_request_link=8, customer_requests_cancel=3, customer_account_requests=3, buyer_confirmation_authorizations=4, brand_grants=5, customer_companies_tier=5, customer_users=8, customer_companies=5, customer_tiers=3, access_change_history_actor=35, step_up_challenges=15, mfa_recovery_codes=130, mfa_enrollments=13, auth_sessions=42, internal_user_permissions=34, internal_user_roles=14, internal_users_created_by=13, internal_users=13, brands=1
+  ok  media volume: 71 kit image file(s) removed; volume kept
+  ok  kit rows remaining: {"internalUsers":0,"customerCompanies":0,"customerUsers":0,"products":0,"images":0,"skus":0} · non-kit data unchanged (products=0, users=0, companies=0, orders=0, audit rows=339)
+  ok  tables, volumes and audit rows were NOT deleted; audit marker TESTKIT_V2_UNINSTALL appended; credentials removed from .state

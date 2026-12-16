@@ -1,0 +1,37 @@
+=== .state perms (worktree) ===
+total
+drwx------@ 352 .
+drwxr-xr-x@ 320 ..
+-rw-------@ 14836 LOGIN_GUIDE-akdv1-testkit-v2.md
+-rw-------@ 9641 archive-akdv1-testkit-v2-TK2-20261216-563CF1-2026-12-16T15-10-37-611Z-credentials.json
+-rw-------@ 40990 archive-akdv1-testkit-v2-TK2-20261216-563CF1-2026-12-16T15-10-37-611Z-state.json
+-rw-------@ 173 archive-akdv1-testkit-v2-TK2-20261216-DCD3FD-2026-12-16T14-44-41-865Z-LOGIN_GUIDE.md
+-rw-------@ 233 archive-akdv1-testkit-v2-TK2-20261216-DCD3FD-2026-12-16T14-44-41-865Z-credentials.json
+-rw-------@ 37789 archive-akdv1-testkit-v2-TK2-20261216-DCD3FD-2026-12-16T14-44-41-865Z-state.json
+-rw-------@ 10518 credentials-akdv1-testkit-v2.json
+-rw-------@ 73388 install-akdv1-testkit-v2.json
+-rw-------@ 11973 report-akdv1-testkit-v2.json
+=== secret leak scan of evidence logs ===
+(empty above = no leaked passwords/TOTP secrets in install/verify/lifecycle logs)
+=== .state gitignore check ===
+test-kit/v2/.gitignore:1:.state/	test-kit/v2/.state/credentials-akdv1-testkit-v2.json
+test-kit/v2/.gitignore:1:.state/	test-kit/v2/.state/LOGIN_GUIDE-akdv1-testkit-v2.md
+.gitignore:7:.env*	.env.v1-testkit-akdv1-testkit-v2
+=== worktree git status ===
+?? node_modules
+?? scripts/v1/testkit-stack.sh
+?? scripts/v1/testkit.compose.yml
+?? test-kit/
+=== main repo git status (test-kit/docs/scripts) ===
+?? apps/api/tests/security/testkitGuards.test.ts
+?? docs/v1/TEST_KIT_V2.md
+?? docs/v1/TEST_KIT_V2_TEST_REPORT.md
+?? scripts/v1/testkit-stack.sh
+?? scripts/v1/testkit.compose.yml
+?? test-kit/
+=== main repo .state should not exist ===
+ls: test-kit/v2/.state: No such file or directory
+=== file counts ===
+      84
+      71
+ 10M	test-kit/v2/assets/products

@@ -1,0 +1,55 @@
+
+== Test Kit v2 · verify (real logins, media, catalogue, pricing, scenarios, audit) ==
+  ok  schema: 001–014 applied, checksums match, schema_version=v1.0 — 14 migrations · v1.0
+  ok  state: install state + 0600 credentials present — batch TK2-20261216-269EAF · status=installed
+  ok  http: API health/ready + anonymous session rejected + web reachable — health=ok ready=ready anon=401 web=200
+  logging in all internal accounts through the real password + TOTP flow (replay-safe scheduler; may wait for the next 30s step)...
+  ok  login.admin: real TOTP login + role/permission match (admin) — roles=[admin] perms=74 mfa=verified
+  ok  login.bizadmin: real TOTP login + role/permission match (bizadmin) — roles=[business_admin] perms=37 mfa=verified
+  ok  login.bizadmin_ops: real TOTP login + role/permission match (bizadmin_ops) — roles=[business_admin] perms=41 mfa=verified
+  ok  login.customer_approver: real TOTP login + role/permission match (customer_approver) — roles=[auditor] perms=6 mfa=verified
+  ok  login.sales_a: real TOTP login + role/permission match (sales_a) — roles=[sales] perms=18 mfa=verified
+  ok  login.sales_b: real TOTP login + role/permission match (sales_b) — roles=[sales,sales_writer] perms=18 mfa=verified
+  ok  login.sales_c: real TOTP login + role/permission match (sales_c) — roles=[sales] perms=18 mfa=verified
+  ok  login.sales_writer: real TOTP login + role/permission match (sales_writer) — roles=[sales_writer] perms=1 mfa=verified
+  ok  login.auditor: real TOTP login + role/permission match (auditor) — roles=[auditor] perms=2 mfa=verified
+  ok  login.finance: real TOTP login + role/permission match (finance) — roles=[sales] perms=25 mfa=verified
+  ok  login.warehouse: real TOTP login + role/permission match (warehouse) — roles=[sales] perms=21 mfa=verified
+  ok  login.dispatcher: real TOTP login + role/permission match (dispatcher) — roles=[sales] perms=20 mfa=verified
+  ok  login.corrections: real TOTP login + role/permission match (corrections) — roles=[sales] perms=23 mfa=verified
+  ok  mfa.negative: wrong TOTP rejected (no bypass) — verify wrong code -> HTTP 401
+  ok  customer.login: Customer A real login — AK719801A
+  ok  catalogue.visibility: customer sees 8 published test-brand products; drafts hidden; brand isolated — visible=8 brands=[brand-testkit-v2]
+  ok  catalogue.out_of_stock: out-of-stock product listed with zero available stock — TK2-EXPAND-04 skus=2
+  ok  catalogue.hero: hero product has 8 images (6 angles + 2 colour fronts), 1 primary, 3 colour-bound SKUs, all images served — images=8 primary=1 skus=3 bound=true fetched=8/8
+  ok  images.manifest: all 71 manifest images exist, SHA-256 matches, 1200×1200 JPEG — 71/71 hash · 71 dims
+  ok  images.served: all 71 images served by authenticated /api/media — 71/71 served
+  ok  images.auth: /api/media rejects anonymous access (401) — anonymous media -> HTTP 401
+  ok  catalogue.counts: 10 products (8 published + 2 drafts) · ≥50 images · 21 SKUs — 10 products · 8 published · 71 images · 21 SKUs
+  ok  catalogue.drafts: 2 unpublished drafts with bound images (draft-ready + abnormal discontinued SKU) — TK2-COOLER-09:7img,published=false · TK2-KIDS-10:7img,published=false
+  ok  accounts.internal: 13 internal accounts, all MFA-enrolled, kit-owned only — internal=13
+  ok  accounts.customers: 5 customer companies (A 3 accounts, B 1, C 1, D 1 suspended, E 2 from approved onboarding requests) = 8 accounts — companies=5 users=8 suspended=1
+  ok  accounts.suspended: suspended customer D cannot sign in — login rejected
+  ok  buyer.confirmation: multi-buyer confirmation accounts: 4 active grants (Customer A a1+a2, B b1, C c1); a3 intentionally unauthorised — granted=[AK452759A,AK630287A,AK719801A,AK719801B]
+  ok  pricing.below_floor: BELOW_FLOOR: Customer A sling $26.00 allowed via scoped exception; Customer B/C blocked — A=ok:2600(exc=true) B=blocked[below_floor_price] C=blocked
+  ok  pricing.tier_promo: tier 8% (Urban $49.00→$45.08) and 15% promotion (Duffel $78.00→$66.30) apply in engine quotes — urban=4508(tier) duffel=6630(promotion)
+  ok  scenario.o1: order 1: receipts $700+$570 → settled $1,270 → PI/packing/East dispatch/POD → COMPLETED — OD-261216-0001 COMPLETED/SETTLED/COMPLETED
+  ok  scenario.o2: order 2: overpayment $700 on $690 → OVERPAID_PENDING_REFUND → refund approved+executed → SETTLED — refund=executed final=SETTLED
+  ok  scenario.o3: order 3: PRICE_CHANGE approval ($122×10 vs $129×10) → fee $6 → settled $1,220 → dispatch/POD → COMPLETED — OD-261216-0003 COMPLETED/SETTLED approval=APPROVED
+  ok  scenario.after_sales: after-sales case COMPLETED + AFTER_SALES_RETURN correction approved & executed (+2 on-hand) — case=COMPLETED correction=executed
+  ok  scenario.o4: order 4: receipt reversed (original retained) → UNPAID; stock count 3 vs reserved 10 → ACTIVE freeze + OPEN discrepancy; West graphite 6→5 → OPEN discrepancy without freeze — financial=UNPAID receipt=REVERSED freeze=active noFreezeDisc=open
+  ok  scenario.o6: order 6: multi-warehouse reservation + freeze drill ACTIVE → discrepancy DISMISSED (note) → freeze RELEASED; order confirmed/UNPAID awaiting payment — freeze=RELEASED discrepancy=DISMISSED
+  ok  scenario.o7: order 7: submitted order awaiting quote/plan (PENDING_CONFIRMATION) — OD-261216-0006 PENDING_CONFIRMATION
+  ok  scenario.cart: Customer A shared cart left with 3 interactive lines — TK2-DUFFEL-06-BLACK×10, TK2-MEET-05-CHARCOAL×10, TK2-URBAN-01-OBSIDIAN×10
+  ok  inventory.state: inventory states: 1 ACTIVE freeze + 1 RELEASED freeze; 2 OPEN + 1 DISMISSED discrepancy — freezes={"ACTIVE":1,"RELEASED":1} discrepancies={"DISMISSED":1,"OPEN":2}
+  ok  notifications: outbox worker ran (in-app only, no external send) and notifications were delivered — notifications=46 deliveredOutbox=3 endpoints={"admin":{"status":200,"count":20,"unread":36},"sales_b":{"status":200,"count":20,"unread":31},"finance":{"status":200,"count":2,"unread":2},"customer_a1":{"status":200,"count":10,"unread":10}}
+  ok  audit: append-only audit populated; TESTKIT_V2_* markers present; step-up/refund/reversal/correction audited — 777 rows · markers=[TESTKIT_V2_SCENARIOS_SEEDED, TESTKIT_V2_INSTALL, TESTKIT_V2_INSTALL_VERIFIED]
+  ok  step_up: high-risk operations consumed real one-time step-up tokens (bound action/target/params) — 21 consumed: ACCESS_CHANGE×8, CUSTOMER_APPROVE×2, FLOOR_EXCEPTION_APPROVE×1, FLOOR_PRICE_CHANGE×4, INVENTORY_CORRECTION_APPROVE×1, INVENTORY_CORRECTION_EXECUTE×1, REFUND_APPROVE×1, REFUND_EXECUTE×1, REVERSAL_APPROVE×1, REVERSAL_EXECUTE×1
+  ok  audit.actions: audit covers finance, fulfilment, RBAC/bootstrap, inventory, customer approval, catalogue — 76 distinct actions incl. floor/exception/finance/refund/reversal/correction/customer-approval/bootstrap/publish
+  ok  analytics: business analytics endpoints respond for admin/business_admin/sales scope — 3/4 ok · admin_overview=ok, admin_orders=not_found, bizadmin_performance=ok, sales_b_overview=ok
+  ok  isolation.non_kit: no non-kit product/user/company/order was created or modified — products=0 users=0 companies=0 orders=0 audit=744
+  ok  credentials.0600: credentials + login guide are owner-only 0600 files — 600 · /Users/hermes/Desktop/work/aoking-v1/.testkit-02d118a-run/test-kit/v2/.state/credentials-akdv1-testkit-v2.json
+
+== Verify result: 48/48 checks passed, 0 failed ==
+  ok  all 48 checks passed · report: /Users/hermes/Desktop/work/aoking-v1/.testkit-02d118a-run/test-kit/v2/.state/report-akdv1-testkit-v2.json
+verify_exit=0

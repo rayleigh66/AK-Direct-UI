@@ -3,15 +3,14 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { openInternalTab, waitForInternalWorkspace } from './internalNav';
+import { signInInternal } from './internalAuth';
 
 const ADMIN_EMAIL = process.env.REAL_E2E_ADMIN_EMAIL ?? '';
 const ADMIN_PASSWORD = process.env.REAL_E2E_ADMIN_PASSWORD ?? '';
 
 async function signIn(page: Page) {
   await page.goto('/');
-  await page.locator('input[autocomplete="username"]').fill(ADMIN_EMAIL);
-  await page.locator('input[autocomplete="current-password"]').fill(ADMIN_PASSWORD);
-  await page.getByRole('button', { name: /Sign in/ }).click();
+  await signInInternal(page, ADMIN_EMAIL, ADMIN_PASSWORD);
   await waitForInternalWorkspace(page);
   if ((page.viewportSize()?.width ?? 1440) >= 1024) {
     await expect(page.getByTestId('real-tab-products')).toBeVisible();
@@ -81,8 +80,14 @@ test('round 2 admin visual, language, CSV, product views and tier preview', asyn
   await expect(page.getByTestId('tier-preview')).toBeVisible();
   await expect(page.getByText(/UI preview only/i).first()).toBeVisible();
   await page.reload();
-  await expect(page.getByTestId('real-tab-products')).toHaveAttribute('aria-current', 'page');
+  // P30/RealWorkspace URL deep-link: a reload restores the current tab (tiers)
+  // and its language, instead of resetting to Products.
+  await expect(page.getByTestId('real-tab-tiers')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('tier-preview')).toBeVisible();
   await expect(page.getByTestId('internal-language-toggle').getByRole('button', { name: 'EN' })).toHaveAttribute('aria-pressed', 'true');
+  // Return to Products for the grid/list assertions below.
+  await page.getByTestId('real-tab-products').click();
+  await expect(page.getByTestId('real-tab-products')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('admin-product-search')).toHaveAttribute(
     'placeholder',
     'Search product code, name or brand'

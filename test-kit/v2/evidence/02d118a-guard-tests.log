@@ -1,0 +1,53 @@
+=== guard tests: write attempts must exit 3 (refused) ===
+--- protected-8087: --install exit=3
+  FAIL  Refusing to modify target: project akd-main-8087 is a protected real/UAT/QA stack; port 8087 is protected (8087/8088/18889/55489/55490/55491); project akd-main-8087 is not a recognised Test Kit/QA/RC stack; pass --allow-project akd-main-8087 to confirm ownership. Install/uninstall/retire are disabled for protected or production targets.
+    --retire exit=3
+    --uninstall exit=3
+--- protected-qa: --install exit=3
+  FAIL  Refusing to modify target: project akdv1-p022-qa is a protected real/UAT/QA stack; port 55490 is protected (8087/8088/18889/55489/55490/55491); external QA/RC project akdv1-p022-qa requires explicit --allow-project akdv1-p022-qa. Install/uninstall/retire are disabled for protected or production targets.
+    --retire exit=3
+    --uninstall exit=3
+--- external-rc: --install exit=3
+  FAIL  Refusing to modify target: external QA/RC project akdv1-v1-rc requires explicit --allow-project akdv1-v1-rc. Install/uninstall/retire are disabled for protected or production targets.
+    --retire exit=3
+    --uninstall exit=3
+--- unknown-project: --install exit=3
+  FAIL  Refusing to modify target: project some-other-app is not a recognised Test Kit/QA/RC stack; pass --allow-project some-other-app to confirm ownership. Install/uninstall/retire are disabled for protected or production targets.
+    --retire exit=3
+    --uninstall exit=3
+--- env-production: --install exit=3
+  FAIL  Refusing to modify target: env file NODE_ENV/API_NODE_ENV=production. Install/uninstall/retire are disabled for protected or production targets.
+    --retire exit=3
+    --uninstall exit=3
+--- external-rc WITH --allow-project (write allowed; preview only here)
+  guards: ownership=external-test · productionBlocked=false · writeAllowed=true
+  guard note: external test stack akdv1-v1-rc explicitly allowed by --allow-project
+--- external-rc WITH --allow-project --install (guard passes; would target our synthetic DB only if run; NOT run)
+--- env file mode 0644 must be rejected
+bad-mode exit=2:   FAIL  Env file must be a regular 0600 file: /tmp/tk2-guard-envs/bad-mode.env
+--- --help
+AOKING Direct V1.0 · Test Kit v2 (synthetic data only)
+
+Usage:
+  node test-kit/v2/bin/testkit.mjs --env-file <stack env, 0600> --preview
+  node test-kit/v2/bin/testkit.mjs --env-file <env> --install [--base-only] [--batch TK2-YYYYMMDD-XXXXXX]
+  node test-kit/v2/bin/testkit.mjs --env-file <env> --status [--json]
+--- status --json (post-retire)
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+    import json,sys; d=json.load(sys.stdin); print("json ok:", d["install"]["status"], "batch", d["install"]["batchId"], "internal", d["counts"]["internalAccounts"], "products", d["counts"]["products"], "images", d["counts"]["images"], "orders", d["counts"]["orders"])
+                       ~~~~~~~~~^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.14/3.14.6/Frameworks/Python.framework/Versions/3.14/lib/python3.14/json/__init__.py", line 298, in load
+    return loads(fp.read(),
+        cls=cls, object_hook=object_hook,
+        parse_float=parse_float, parse_int=parse_int,
+        parse_constant=parse_constant, object_pairs_hook=object_pairs_hook, **kw)
+  File "/opt/homebrew/Cellar/python@3.14/3.14.6/Frameworks/Python.framework/Versions/3.14/lib/python3.14/json/__init__.py", line 352, in loads
+    return _default_decoder.decode(s)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "/opt/homebrew/Cellar/python@3.14/3.14.6/Frameworks/Python.framework/Versions/3.14/lib/python3.14/json/decoder.py", line 345, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.14/3.14.6/Frameworks/Python.framework/Versions/3.14/lib/python3.14/json/decoder.py", line 363, in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+json.decoder.JSONDecodeError: Expecting value: line 2 column 1 (char 1)

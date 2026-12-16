@@ -3,8 +3,8 @@ import type { DbPool } from '../db/pool.js';
 import { asyncHandler, HttpError } from '../http/errors.js';
 import { requireCsrfForUnsafeMethods } from '../http/csrf.js';
 import {
+  requireAnyPermission,
   requireAuth,
-  requirePasswordChanged,
   requirePermission,
 } from '../auth/session.js';
 import type { AuthConfig } from '../auth/types.js';
@@ -36,7 +36,6 @@ export function createOrderApprovalRouter(pool: DbPool, config: AuthConfig): Rou
   router.param('id', uuidParam);
   router.use(
     requireAuth(pool, config),
-    requirePasswordChanged,
     requireCsrfForUnsafeMethods(config.cookieSecure)
   );
   router.use((_req, res, next) => {
@@ -78,17 +77,29 @@ export function createOrderApprovalRouter(pool: DbPool, config: AuthConfig): Rou
     })
   );
 
+  // PRICE_CHANGE requires orders.approve_price; BELOW_FLOOR requires
+  // pricing.exception.approve (admin only) plus a step-up token — enforced in
+  // decidePriceApproval after the approval kind is loaded under the order lock.
   router.post(
     '/price/:id/decision',
-    requirePermission('orders.approve_price'),
+    requireAnyPermission(['orders.approve_price', 'pricing.exception.approve']),
     asyncHandler(async (req, res) => {
+      const headerToken = req.get('X-Step-Up-Token');
+      const bodyToken = typeof req.body?.stepUpToken === 'string' ? req.body.stepUpToken : undefined;
       res.status(200).json(
-        await decidePriceApproval(pool, req.auth!, req.params.id, {
-          decision: req.body?.decision,
-          note: req.body?.note,
-          expectedPlanVersion: req.body?.expectedPlanVersion,
-          idempotencyKey: req.body?.idempotencyKey,
-        })
+        await decidePriceApproval(
+          pool,
+          req.auth!,
+          req.params.id,
+          {
+            decision: req.body?.decision,
+            note: req.body?.note,
+            expectedPlanVersion: req.body?.expectedPlanVersion,
+            idempotencyKey: req.body?.idempotencyKey,
+            stepUpToken: headerToken ?? bodyToken,
+          },
+          { config, stepUpToken: headerToken ?? bodyToken }
+        )
       );
     })
   );

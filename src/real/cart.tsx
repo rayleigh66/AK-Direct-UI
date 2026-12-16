@@ -72,6 +72,7 @@ export const RealCartProvider: React.FC<{
   );
 
   const revision = () => {
+    if (!isCustomer) throw new Error('Cart mutations require a customer session.');
     if (!cart) throw new Error('The cart is still loading. Try again.');
     return cart.revision;
   };

@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { loadSecurityEncryptionKey } from '../security/keys.js';
 
 export type NodeEnvironment = 'development' | 'test' | 'production';
 
@@ -18,6 +19,12 @@ export interface ApiEnv {
   mediaRoot: string;
   /** IANA time zone used to derive the YYMMDD part of a business order number. */
   orderNumberTimeZone: string;
+  /**
+   * Explicitly injected 32-byte security master key (P09). Used for TOTP
+   * secret encryption, step-up token signing and future config signing. There
+   * is no default: a missing or weak key fails startup in every environment.
+   */
+  securityEncryptionKey: Buffer;
 }
 
 const NODE_ENVIRONMENTS: NodeEnvironment[] = ['development', 'test', 'production'];
@@ -79,6 +86,16 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): ApiEnv {
     trustProxy = hops;
   }
 
+  // P09 fail-closed key handling: the key is never defaulted or generated. A
+  // missing/weak key fails env loading (and therefore API startup) before any
+  // request can be served.
+  const securityEncryptionKey = loadSecurityEncryptionKey(source);
+
+  const rawCookieSecure = booleanValue('COOKIE_SECURE', rawNodeEnv === 'production');
+  if (rawNodeEnv === 'production' && !rawCookieSecure) {
+    throw new Error('COOKIE_SECURE must be true in production.');
+  }
+
   const orderNumberTimeZone = (source.ORDER_NUMBER_TIME_ZONE ?? 'UTC').trim() || 'UTC';
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: orderNumberTimeZone });
@@ -90,17 +107,20 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): ApiEnv {
     nodeEnv: rawNodeEnv as NodeEnvironment,
     port,
     databaseUrl,
-    cookieSecure: booleanValue('COOKIE_SECURE', rawNodeEnv === 'production'),
+    cookieSecure: rawCookieSecure,
     customerSessionIdleHours: positiveNumber('CUSTOMER_SESSION_IDLE_HOURS', 24, 24 * 30),
     customerSessionAbsoluteDays: positiveNumber('CUSTOMER_SESSION_ABSOLUTE_DAYS', 30, 365),
-    internalSessionIdleHours: positiveNumber('INTERNAL_SESSION_IDLE_HOURS', 2, 24),
-    internalSessionAbsoluteHours: positiveNumber('INTERNAL_SESSION_ABSOLUTE_HOURS', 12, 24 * 30),
+    // R08-Q03: internal idle 30 minutes, absolute 12 hours. The upper bounds
+    // are the frozen policy ceilings; configuration cannot relax them.
+    internalSessionIdleHours: positiveNumber('INTERNAL_SESSION_IDLE_HOURS', 0.5, 0.5),
+    internalSessionAbsoluteHours: positiveNumber('INTERNAL_SESSION_ABSOLUTE_HOURS', 12, 12),
     loginMaxAttempts: positiveNumber('LOGIN_MAX_ATTEMPTS', 5, 100),
     loginWindowMinutes: positiveNumber('LOGIN_WINDOW_MINUTES', 15, 24 * 60),
     loginLockMinutes: positiveNumber('LOGIN_LOCK_MINUTES', 15, 24 * 60),
     trustProxy,
     mediaRoot: path.resolve((source.MEDIA_ROOT ?? './media').trim() || './media'),
     orderNumberTimeZone,
+    securityEncryptionKey,
   };
 }
 
