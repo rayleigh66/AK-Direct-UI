@@ -105,7 +105,17 @@ beforeEach(() => {
     },
   });
   vi.mocked(api.getCustomerOrderDocuments).mockResolvedValue([
-    { id: 'doc-1', docType: 'CI', version: 1, documentNo: 'OD-1-CI-v1', publishedAt: '2026-12-15T08:00:00.000Z' },
+    {
+      id: 'doc-1',
+      docType: 'CI',
+      version: 1,
+      documentNo: 'OD-1-CI-v1',
+      status: 'ISSUED',
+      publishedAt: '2026-12-15T08:00:00.000Z',
+      fileName: 'OD-1-CI-v1.pdf',
+      mimeType: 'application/pdf',
+      byteSize: 20480,
+    },
     { id: 'doc-2', docType: 'PL', version: 1, documentNo: 'OD-1-PL-v1', publishedAt: '2026-12-15T08:00:00.000Z' },
   ]);
   vi.mocked(api.listCustomerAfterSales).mockResolvedValue([
@@ -228,13 +238,46 @@ describe('CustomerOrderFulfillmentPanel · P27 timeline, logistics, receipt', ()
     expect(screen.queryByTestId('customer-confirm-receipt-open')).toBeNull();
   });
 
-  it('lists published documents for download and calls the customer download endpoint', async () => {
+  it('lists published documents with PDF/HTML downloads and public file metadata', async () => {
     vi.mocked(api.downloadCustomerDocument).mockResolvedValue(undefined);
     renderCustomer(<DocumentsOrderPanel orderId="order-1" scope="customer" can={() => false} />, 'en');
     expect(await screen.findByTestId('customer-documents-panel')).toBeTruthy();
-    expect(screen.getByTestId('customer-document-doc-1').textContent).toContain('Commercial invoice');
-    fireEvent.click(screen.getByTestId('customer-document-download-doc-1'));
-    await waitFor(() => expect(api.downloadCustomerDocument).toHaveBeenCalledWith('doc-1'));
+    const card = screen.getByTestId('customer-document-doc-1');
+    expect(card.textContent).toContain('Commercial invoice');
+    // Public metadata only: format tag, size and file name; never internal storage/status fields.
+    expect(screen.getByTestId('customer-document-format-doc-1').textContent).toBe('PDF');
+    expect(card.textContent).toContain('20.0 KB');
+    expect(card.textContent).toContain('OD-1-CI-v1.pdf');
+    expect(card.textContent).not.toContain('application/pdf');
+    expect(card.textContent).not.toContain('ISSUED');
+    // Legacy rows without fileName/mimeType still default to a PDF format tag.
+    expect(screen.getByTestId('customer-document-format-doc-2').textContent).toBe('PDF');
+    fireEvent.click(screen.getByTestId('customer-document-download-pdf-doc-1'));
+    await waitFor(() => expect(api.downloadCustomerDocument).toHaveBeenCalledWith('doc-1', 'pdf'));
+    fireEvent.click(screen.getByTestId('customer-document-download-html-doc-1'));
+    await waitFor(() => expect(api.downloadCustomerDocument).toHaveBeenCalledWith('doc-1', 'html'));
+    expect(api.downloadCustomerDocument).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a localized error when a customer document download fails (e.g. 404 for unpublished ids)', async () => {
+    const { AuthApiError } = await import('../src/auth/api');
+    vi.mocked(api.downloadCustomerDocument).mockRejectedValueOnce(new AuthApiError(404, 'document_not_found', 'Document not found.'));
+    renderCustomer(<DocumentsOrderPanel orderId="order-1" scope="customer" can={() => false} />, 'zh-CN');
+    fireEvent.click(await screen.findByTestId('customer-document-download-pdf-doc-1'));
+    const err = await screen.findByTestId('customer-documents-download-error');
+    expect(err.textContent).not.toContain('Document not found.');
+    expect(err.textContent!.length).toBeGreaterThan(0);
+  });
+
+  it('does not render raw internal document fields or internal download endpoints for customers', async () => {
+    renderCustomer(<DocumentsOrderPanel orderId="order-1" scope="customer" can={() => true} />, 'fr');
+    expect(await screen.findByTestId('customer-documents-panel')).toBeTruthy();
+    expect(screen.queryByTestId('documents-customs-print')).toBeNull();
+    expect(screen.queryByTestId('documents-edit-open-doc-1')).toBeNull();
+    expect(screen.queryByTestId('documents-download-pdf-doc-1')).toBeNull();
+    const text = document.body.textContent ?? '';
+    expect(text).not.toContain('storageKey');
+    expect(text).not.toContain('DISPATCH_ERROR');
   });
 });
 

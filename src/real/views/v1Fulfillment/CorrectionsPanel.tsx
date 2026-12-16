@@ -454,6 +454,8 @@ export const CorrectionsPanel: React.FC<CorrectionsPanelProps> = ({ can }) => {
   const submitExecute = async () => {
     if (!executeTarget || executeBusy) return;
     const target = executeTarget;
+    const isDispatchChain = target.requestType === 'DISPATCH_ERROR';
+    const isAfterSalesChain = Boolean(target.afterSalesCaseId);
     setExecuteError('');
     setExecutePhase('stepup');
     try {
@@ -464,17 +466,28 @@ export const CorrectionsPanel: React.FC<CorrectionsPanelProps> = ({ can }) => {
         meta: {
           actionLabel: t('Execute inventory correction', '执行库存更正'),
           targetLabel: `${target.requestType} · ${target.orderNo ?? target.orderId ?? '—'} · ${target.lines.length} ${t('lines', '行')}`,
-          summary: t(
-            'Reversing/compensating stock ledger entries are appended and linked after-sales / discrepancy / dispatch records updated. Original facts are preserved and the execution cannot be repeated.',
-            '将追加反向/补偿库存台账分录并更新关联售后/差异/出库记录；原始事实保留；不可重复执行。'
-          ),
+          summary: isDispatchChain
+            ? t(
+                'Reversing/compensating stock ledger entries are appended, the reversed dispatch line is voided, and the linked FROZEN_DISPATCH finance anomaly is auto-resolved and linked order/SKU freezes released (finance-owned anomalies stay open). Original facts are preserved and execution cannot be repeated.',
+                '将追加反向/补偿库存台账分录、作废被反向的出库行，并自动关闭关联 FROZEN_DISPATCH 财务异常、解除关联订单/SKU 冻结（财务类异常保持开启）；原始事实保留；不可重复执行。'
+              )
+            : t(
+                'Reversing/compensating stock ledger entries are appended and linked after-sales / discrepancy / dispatch records updated. Original facts are preserved and the execution cannot be repeated.',
+                '将追加反向/补偿库存台账分录并更新关联售后/差异/出库记录；原始事实保留；不可重复执行。'
+              ),
           reasonRequired: false,
         },
         execute: async ({ stepUpToken }) =>
           executeCorrection(target.id, { idempotencyKey: executeKey.current }, stepUpToken),
       });
       setExecuteTarget(null);
-      setNotice(t('Correction executed. Reversing/compensating stock entries were appended; original facts remain.', '更正已执行；已追加反向/补偿库存分录，原始事实保留。'));
+      if (isDispatchChain) {
+        setNotice(t('Correction executed. Reversing/compensating stock entries were appended; the linked FROZEN_DISPATCH anomaly was auto-resolved and linked order/SKU freezes released. Finance-owned anomalies stay open for finance review.', '更正已执行；已追加反向/补偿库存分录；关联 FROZEN_DISPATCH 异常已自动解决、关联订单/SKU 冻结已解除；财务类异常仍由财务审核处理。'));
+      } else if (isAfterSalesChain) {
+        setNotice(t('Correction executed. Reversing/compensating stock entries were appended; linked after-sales lines/events and case status were updated. Original facts remain.', '更正已执行；已追加反向/补偿库存分录；关联售后行/事件与售后状态已更新；原始事实保留。'));
+      } else {
+        setNotice(t('Correction executed. Reversing/compensating stock entries were appended; original facts remain.', '更正已执行；已追加反向/补偿库存分录，原始事实保留。'));
+      }
       state.reload();
     } catch (caught) {
       setExecutePhase('form');
@@ -576,12 +589,18 @@ export const CorrectionsPanel: React.FC<CorrectionsPanelProps> = ({ can }) => {
         </InlineAlert>
       )}
       {state.error ? <PanelError error={state.error} onRetry={state.reload} testId="corrections-error" /> : null}
+      <InlineAlert tone="info" testId="corrections-linkage-note">
+        {t(
+          'Chain linkage: DISPATCH_ERROR corrections created by a dispatch anomaly/loss (or manually) reverse/void dispatch lines; once executed, the linked FROZEN_DISPATCH finance anomaly is auto-resolved and linked order/SKU freezes are released, while finance-owned anomalies remain open. After-sales corrections (return-in / replacement-out) update the linked after-sales case lines, events and status on execution. Original facts are never edited.',
+          '联动说明：由出库异常/损失（或手工）创建的 DISPATCH_ERROR 更正会反向/作废出库行；执行后自动关闭关联 FROZEN_DISPATCH 财务异常并解除关联订单/SKU 冻结，财务类异常保持开启；售后类更正（退货入库/补发出库）执行后更新关联售后行、事件与状态；原始事实不修改。'
+        )}
+      </InlineAlert>
 
       <SectionCard
         title={t('Inventory corrections', '库存更正')}
         description={t(
-          'Request → manager approval → independent inventory operator execution. Original dispatch/stock/after-sales facts are never edited or deleted; corrections append reversing/compensating entries. Approval and execution are separated by permission and self-approval is rejected.',
-          '申请 → 经理审批 → 独立库存人员执行；原始出库/库存/售后事实不修改、不删除，更正只追加反向/补偿分录；审批与执行权限分离，申请人不得自批。'
+          'Request → manager approval → independent inventory operator execution. Original dispatch/stock/after-sales facts are never edited or deleted; corrections append reversing/compensating entries. Approval and execution are separated by permission and self-approval is rejected. Dispatch anomalies/losses auto-create a PENDING DISPATCH_ERROR correction here; executing it voids reversed dispatch lines, auto-resolves the linked FROZEN_DISPATCH finance anomaly and releases linked order/SKU freezes (finance-owned anomalies stay open). After-sales corrections update linked after-sales lines/events/status on execution.',
+          '申请 → 经理审批 → 独立库存人员执行；原始出库/库存/售后事实不修改、不删除，更正只追加反向/补偿分录；审批与执行权限分离，申请人不得自批。出库异常/损失会自动在此生成待审批的 DISPATCH_ERROR 更正；执行后作废被反向出库行、自动关闭关联 FROZEN_DISPATCH 财务异常并解除关联订单/SKU 冻结（财务类异常保持开启）；售后相关更正执行后更新关联售后行/事件/状态。'
         )}
         actions={
           <div className="flex flex-wrap items-center gap-2">

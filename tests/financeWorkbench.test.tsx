@@ -34,6 +34,7 @@ vi.mock('../src/real/api/v1Finance', async importOriginal => {
     listRiskFreezes: vi.fn(),
     listOfflinePurchases: vi.fn(),
     listFinanceExports: vi.fn(),
+    downloadFinanceExport: vi.fn(),
     settleOrder: vi.fn(),
     decideFeeApproval: vi.fn(),
     createFeeApproval: vi.fn(),
@@ -599,5 +600,106 @@ describe('Refund requesters without finance.read (default sales/manager refund.r
     expect(api.listRefunds).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId('finance-refund-request-open'));
     expect(await screen.findByTestId('finance-refund-request-no-orders')).toBeTruthy();
+  });
+});
+
+/* ========================================================================== */
+/* P23 export runtime fix (deterministic fileName, expiry/scope errors)       */
+/* ========================================================================== */
+
+describe('P23 finance exports · deterministic file name, expiry and error handling', () => {
+  const baseExport = (overrides: Record<string, unknown> = {}) => ({
+    id: 'exp-1',
+    reportType: 'FINANCE_RECONCILIATION',
+    format: 'CSV',
+    scope: 'ALL',
+    status: 'completed',
+    rowCount: 5,
+    byteSize: 2048,
+    fileName: 'finance-finance-reconciliation-exp-1.csv',
+    createdAt: '2026-12-16T06:00:00.000Z',
+    completedAt: '2026-12-16T06:00:05.000Z',
+    expiresAt: '2099-12-17T06:00:00.000Z',
+    downloadPath: '/api/admin/finance/exports/exp-1/download',
+    ...overrides,
+  });
+
+  it('shows the backend-derived file name, hides downloads for expired exports and downloads with the server path', async () => {
+    vi.mocked(api.listFinanceExports).mockResolvedValue([
+      baseExport(),
+      baseExport({ id: 'exp-2', status: 'expired', fileName: 'finance-finance-reconciliation-exp-2.csv', expiresAt: '2020-01-01T00:00:00.000Z' }),
+      baseExport({ id: 'exp-3', status: 'completed', fileName: 'finance-finance-detail-exp-3.xlsx', reportType: 'FINANCE_DETAIL', format: 'XLSX', expiresAt: '2020-01-01T00:00:00.000Z', downloadPath: '/api/admin/finance/exports/exp-3/download' }),
+    ] as never);
+    vi.mocked(api.downloadFinanceExport).mockResolvedValue(undefined);
+    renderWithProviders(<FinanceWorkbenchView can={canAdmin} initialTab="exports" />);
+    expect(await screen.findByTestId('finance-exports-table')).toBeTruthy();
+    expect(screen.getByTestId('finance-export-file-exp-1').textContent).toBe('finance-finance-reconciliation-exp-1.csv');
+    // Status-expired row and time-expired row both lose the download action.
+    expect(screen.getByTestId('finance-export-expired-exp-2')).toBeTruthy();
+    expect(screen.queryByTestId('finance-export-download-exp-2')).toBeNull();
+    expect(screen.getByTestId('finance-export-expired-exp-3')).toBeTruthy();
+    expect(screen.queryByTestId('finance-export-download-exp-3')).toBeNull();
+    expect(screen.getByTestId('finance-export-file-name-note').textContent).toContain('deterministic');
+    fireEvent.click(screen.getByTestId('finance-export-download-exp-1'));
+    await waitFor(() => expect(api.downloadFinanceExport).toHaveBeenCalledWith('exp-1', '/api/admin/finance/exports/exp-1/download'));
+  });
+
+  it('maps 410 export_expired to a clear message and reloads the export list', async () => {
+    const { AuthApiError } = await import('../src/auth/api');
+    vi.mocked(api.listFinanceExports).mockResolvedValue([baseExport()] as never);
+    vi.mocked(api.downloadFinanceExport).mockRejectedValue(new AuthApiError(410, 'export_expired', 'This export has expired; create a new export.'));
+    renderWithProviders(<FinanceWorkbenchView can={canAdmin} initialTab="exports" />);
+    fireEvent.click(await screen.findByTestId('finance-export-download-exp-1'));
+    expect(await screen.findByText(/This export has expired\. Create a new export\./)).toBeTruthy();
+    await waitFor(() => expect(vi.mocked(api.listFinanceExports).mock.calls.length).toBeGreaterThanOrEqual(2));
+  });
+
+  it('maps 403 export_scope_changed without exposing storage paths', async () => {
+    const { AuthApiError } = await import('../src/auth/api');
+    vi.mocked(api.listFinanceExports).mockResolvedValue([baseExport()] as never);
+    vi.mocked(api.downloadFinanceExport).mockRejectedValue(new AuthApiError(403, 'export_scope_changed', 'Your export scope changed; create a new export.'));
+    renderWithProviders(<FinanceWorkbenchView can={canAdmin} initialTab="exports" />);
+    fireEvent.click(await screen.findByTestId('finance-export-download-exp-1'));
+    expect(await screen.findByText(/data scope changed/i)).toBeTruthy();
+    expect(document.body.textContent ?? '').not.toContain('private/');
+  });
+});
+
+/* ========================================================================== */
+/* P24/P29 dispatch anomalies in finance review                                */
+/* ========================================================================== */
+
+describe('P24/P29 finance anomaly source and resolve guidance', () => {
+  const dispatchAnomaly = {
+    id: 'anom-9',
+    orderId: 'order-1',
+    orderNo: 'OD2612000001',
+    title: 'Dispatch anomaly (SHORT_SHIPMENT)',
+    description: 'Dispatch anomaly on order OD2612000001',
+    severity: 'HIGH',
+    status: 'OPEN',
+    sourceType: 'FROZEN_DISPATCH',
+    detectedAt: '2026-12-15T10:00:00.000Z',
+  };
+
+  it('shows the source label (not the raw enum) in the order panel and warns that resolving does not execute the correction', async () => {
+    vi.mocked(api.listAnomalies).mockResolvedValue([dispatchAnomaly] as never);
+    renderWithProviders(<FinanceOrderPanel orderId="order-1" scope="admin" can={canAdmin} />);
+    const card = await screen.findByTestId('finance-order-anomaly-anom-9');
+    expect(card.textContent).toContain('Dispatch anomaly (fulfilment)');
+    expect(card.textContent).not.toContain('FROZEN_DISPATCH');
+    fireEvent.click(screen.getByTestId('finance-order-anomaly-resolve-anom-9'));
+    const note = await screen.findByTestId('finance-anomaly-resolve-dispatch-note');
+    expect(note.textContent).toContain('auto-resolved');
+    expect(note.textContent).toContain('does NOT execute the corrective stock movement');
+  });
+
+  it('adds a source column in the reviews queue and the FROZEN_DISPATCH resolve note', async () => {
+    vi.mocked(api.listAnomalies).mockResolvedValue([dispatchAnomaly] as never);
+    renderWithProviders(<FinanceWorkbenchView can={canAdmin} initialTab="reviews" />);
+    expect(await screen.findByTestId('finance-anomalies-table')).toBeTruthy();
+    expect(await screen.findByText('Dispatch anomaly (fulfilment)')).toBeTruthy();
+    fireEvent.click(await screen.findByTestId('finance-anomaly-resolve-anom-9'));
+    expect(await screen.findByTestId('finance-anomaly-resolve-dispatch-note')).toBeTruthy();
   });
 });

@@ -65,6 +65,7 @@ import {
   todayInput,
 } from '../v1Finance/financeShared';
 import { FulfillmentOrderPanel } from './FulfillmentOrderPanel';
+import { ShipmentOverdueScanCard } from './OverdueScanCards';
 import { PackingEditor } from './PackingEditor';
 import { DocumentsOrderPanel } from './DocumentsOrderPanel';
 import { CorrectionsPanel } from './CorrectionsPanel';
@@ -600,8 +601,8 @@ const DocumentSettingsPanel: React.FC<{ can: (permission: string) => boolean }> 
         <SectionCard
           title={t('Document templates & versions', '单据模板与版本')}
           description={t(
-            'Published versions are immutable; changes create a new DRAFT version and publishing retires nothing historical. A real production template must be supplied by the Owner — synthetic/dev templates must not be presented as formal.',
-            '已发布版本不可修改；变更生成新草稿版本，发布不删除历史；正式模板须由 Owner 提供，合成/开发模板不得冒充正式模板。'
+            'Published versions are immutable; changes create a new DRAFT version and publishing retires nothing historical. Templates use a small controlled syntax: scalar variables like {{orderNo}} plus {{#lines}}…{{/lines}} and {{#cartons}}…{{/cartons}} blocks — no expressions, property paths, nested blocks or active HTML; invalid bodies are rejected with 400 invalid_template_body. A real production template must be supplied by the Owner — synthetic/dev templates must not be presented as formal.',
+            '已发布版本不可修改；变更生成新草稿版本，发布不删除历史。模板仅支持受控语法：标量变量（如 {{orderNo}}）及 {{#lines}}…{{/lines}}、{{#cartons}}…{{/cartons}} 区块；不允许表达式、属性路径、嵌套区块或可执行 HTML，非法正文返回 400 invalid_template_body。正式模板须由 Owner 提供，合成/开发模板不得冒充正式模板。'
           )}
           testId="document-templates"
         >
@@ -671,24 +672,55 @@ const DocumentSettingsPanel: React.FC<{ can: (permission: string) => boolean }> 
                 </div>
                 <FormField
                   id="doc-template-body"
-                  label={t('Template body (HTML/TEXT)', '模板正文（HTML/TEXT）')}
+                  label={t('Template body (controlled variables, HTML/TEXT)', '模板正文（受控变量，HTML/TEXT）')}
                   required
                   className="mt-2"
                   hint={t(
-                    'The backend renders this body verbatim into the snapshot HTML (no {{variable}} interpolation; the full snapshot JSON and line table are embedded separately). HTML is escaped; do not paste credentials.',
-                    '后端将把正文原样写入快照 HTML（不做 {{变量}} 插值；完整快照 JSON 与明细表另行嵌入）；HTML 会转义；请勿粘贴凭据。'
+                    'Controlled syntax only: {{orderNo}} etc. and {{#lines}}…{{/lines}} / {{#cartons}}…{{/cartons}} blocks; unknown variables, expressions ({{a + 1}}), property paths ({{order.no}}), triple braces and active HTML (script/iframe/style/event handlers/javascript:) are rejected. Without any {{…}} tokens the body is shown as plain text in the PDF/HTML; values are escaped. Do not paste credentials.',
+                    '仅支持受控语法：{{orderNo}} 等标量变量与 {{#lines}}…{{/lines}}、{{#cartons}}…{{/cartons}} 区块；未知变量、表达式（{{a + 1}}）、属性路径（{{order.no}}）、三重花括号及可执行 HTML（script/iframe/style/事件属性/javascript:）会被拒绝；不含 {{…}} 时正文按纯文本嵌入 PDF/HTML；变量值会转义；请勿粘贴凭据。'
                   )}
                 >
                   <textarea
                     id="doc-template-body"
                     value={bodyTemplate}
                     onChange={event => setBodyTemplate(event.target.value)}
-                    rows={4}
+                    rows={5}
                     className={`${inputClass} font-mono text-[11px]`}
                     data-testid="doc-template-body"
-                    placeholder="<html>…</html>"
+                    placeholder={'<h1>{{docTypeLabel}} {{documentNo}}</h1>\n<p>{{companyName}} · {{totalUsd}}</p>\n{{#lines}}<li>{{skuCode}} × {{quantity}} — {{lineTotalUsd}}</li>{{/lines}}'}
                   />
                 </FormField>
+                <details className="mt-2 rounded-xl border border-[var(--line)] bg-[var(--subtle-bg)]/40 p-3 text-[11px]" data-testid="doc-template-vars-help">
+                  <summary className="cursor-pointer font-bold text-[var(--ink)]">
+                    {t('Supported template variables & blocks', '支持的模板变量与区块')}
+                  </summary>
+                  <div className="mt-2 space-y-1.5 leading-relaxed text-[var(--muted)]">
+                    <div>
+                      <span className="font-semibold text-[var(--ink)]">{t('Scalar variables', '标量变量')}:</span>{' '}
+                      <span className="font-mono break-words">
+                        {'{{orderId}} {{orderNo}} {{documentNo}} {{docType}} {{docTypeLabel}} {{version}} {{issueDate}} {{generatedAt}} {{status}} {{issuedBy}} {{issuedAt}} {{companyName}} {{companyCode}} {{customerName}} {{destinationCountry}} {{shippingMethod}} {{currency}} {{totalCents}} {{totalUsd}} {{totalQuantity}} {{lineCount}} {{cartonCount}} {{totalCartons}} {{totalCbm}} {{totalGrossWeightKg}} {{totalNetWeightKg}} {{exporterName}} {{exporterAddress}} {{notifyParty}} {{bankReference}} {{defaultTerms}} {{terms}} {{buyerReference}} {{shippingMarks}} {{carrier}} {{forwarder}} {{trackingNo}} {{trackingUrl}} {{etaDate}} {{promisedShipDate}}'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="font-semibold text-[var(--ink)]">{'{{#lines}} … {{/lines}}'}:</span>{' '}
+                      <span className="font-mono break-words">
+                        {'{{lineNumber}} {{skuCode}} {{productCode}} {{productTitle}} {{colorName}} {{quantity}} {{unitPriceCents}} {{unitPriceUsd}} {{lineTotalCents}} {{lineTotalUsd}} {{hsCode}} {{customsName}} {{customsMaterial}} {{customsOrigin}} {{customsUnit}} {{customsUsage}} {{customsElements}}'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="font-semibold text-[var(--ink)]">{'{{#cartons}} … {{/cartons}}'}:</span>{' '}
+                      <span className="font-mono break-words">
+                        {'{{cartonNo}} {{cartonType}} {{status}} {{lengthCm}} {{widthCm}} {{heightCm}} {{grossWeightKg}} {{netWeightKg}} {{measuredWeightKg}} {{cbm}} {{shippingMarks}} {{itemsSummary}} {{quantity}}'}
+                      </span>
+                    </div>
+                    <div>
+                      {t(
+                        'No expressions, property paths, filter pipes, nested blocks, triple braces or active HTML; unclosed blocks and unknown variables are rejected at version creation (400 invalid_template_body). Template HTML is converted to text for the PDF export.',
+                        '不支持表达式、属性路径、过滤器、嵌套区块、三重花括号或可执行 HTML；未闭合区块与未知变量在创建版本时即被拒绝（400 invalid_template_body）；PDF 导出时模板 HTML 会转为文本。'
+                      )}
+                    </div>
+                  </div>
+                </details>
                 <div className="mt-2 flex items-center justify-between gap-2">
                   <span className="text-[10px] text-[var(--muted)]">
                     {t('A new version number is assigned automatically. Real production templates are an Owner gate; do not present test templates as formal.', '版本号自动递增；正式模板为 Owner 门禁，测试模板不得冒充正式单据。')}
@@ -847,6 +879,7 @@ export const FulfillmentWorkbenchView: React.FC<FulfillmentWorkbenchViewProps> =
       <div role="tabpanel" id={`v1ops-panel-${effectiveTab}`} aria-labelledby={`v1ops-tab-${effectiveTab}`}>
         {(effectiveTab === 'dispatch' || effectiveTab === 'logistics') && (
           <div className="space-y-4">
+            <ShipmentOverdueScanCard can={can} onScanned={() => setQueueRefreshKey(value => value + 1)} />
             <OrderQueue
               can={can}
               scope={scope}

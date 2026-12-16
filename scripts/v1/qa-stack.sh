@@ -17,17 +17,20 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
-PROJECT="akdv1-p022-qa"
-WEB_PORT_EXPECTED="18090"
-PG_PORT_EXPECTED="55490"
-DB_NAME="akdv1_p022_qa"
-DB_OWNER="akdv1_qa_owner"
-DB_RUNTIME="akdv1_qa_runtime"
-ENV_FILE="$ROOT_DIR/.env.v1-qa-$PROJECT"
-ACCOUNTS_FILE="$ROOT_DIR/.env.v1-qa-$PROJECT.accounts"
-LABEL_KEY="com.aoking.direct.qa"
-COMPOSE_FILES=(-f "$ROOT_DIR/docker-compose.yml" -f "$ROOT_DIR/scripts/v1/qa.compose.yml")
-BASE_URL="http://127.0.0.1:$WEB_PORT_EXPECTED"
+# Defaults are the QA profile; scripts/v1/rc-stack.sh supplies the RC profile
+# through these QA_STACK_* overrides (project/port/DB/volume labels/env file).
+PROJECT="${QA_STACK_PROJECT:-akdv1-p022-qa}"
+WEB_PORT_EXPECTED="${QA_STACK_WEB_PORT:-18090}"
+PG_PORT_EXPECTED="${QA_STACK_PG_PORT:-55490}"
+DB_NAME="${QA_STACK_DB:-akdv1_p022_qa}"
+DB_OWNER="${QA_STACK_DB_OWNER:-akdv1_qa_owner}"
+DB_RUNTIME="${QA_STACK_DB_RUNTIME:-akdv1_qa_runtime}"
+ENV_FILE="${QA_STACK_ENV_FILE:-$ROOT_DIR/.env.v1-qa-$PROJECT}"
+ACCOUNTS_FILE="$ENV_FILE.accounts"
+LABEL_KEY="${QA_STACK_LABEL_KEY:-com.aoking.direct.qa}"
+QA_COMPOSE_OVERRIDE="${QA_STACK_COMPOSE_OVERRIDE:-$ROOT_DIR/scripts/v1/qa.compose.yml}"
+COMPOSE_FILES=(-f "$ROOT_DIR/docker-compose.yml" -f "$QA_COMPOSE_OVERRIDE")
+BASE_URL="${QA_STACK_BASE_URL:-http://127.0.0.1:$WEB_PORT_EXPECTED}"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'QA stack stopped: %s\n' "$*" >&2; exit 1; }
@@ -180,7 +183,7 @@ check_ownership() {
   ids="$(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT")"
   [ -z "$ids" ] && return 0
   # shellcheck disable=SC2086
-  inspect="$(docker inspect --format '{{.Name}}|{{index .Config.Labels "com.aoking.direct.qa"}}|{{index .Config.Labels "com.docker.compose.project.working_dir"}}' $ids)"
+  inspect="$(docker inspect --format "{{.Name}}|{{index .Config.Labels \"$LABEL_KEY\"}}|{{index .Config.Labels \"com.docker.compose.project.working_dir\"}}" $ids)"
   while IFS= read -r line; do
     [ -z "$line" ] && continue
     cname="${line%%|*}"

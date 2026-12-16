@@ -1,0 +1,39 @@
+# Isolated Test Kit v2 verification stack. Only scripts/v1/testkit-stack.sh
+# supplies these values. Every resource carries the `com.aoking.direct.testkit`
+# label so the script can refuse foreign containers/volumes and so the Test Kit
+# CLI can prove ownership before it installs or retires synthetic data.
+#
+# Fixed, exclusive resources for this stack:
+#   project akdv1-testkit-v2 · web 127.0.0.1:18092 · PostgreSQL 127.0.0.1:55493
+#   database akdv1_testkit_v2 · owner akdv1_tk2_owner · runtime akdv1_tk2_runtime
+# It never loads the repository `.env`, never reuses another project's
+# containers/volumes and never deletes a volume.
+x-testkit-labels: &testkit-labels
+  com.aoking.direct.testkit: ${TESTKIT_INSTANCE:?Use scripts/v1/testkit-stack.sh}
+
+services:
+  db:
+    labels: *testkit-labels
+    ports:
+      - "127.0.0.1:${TESTKIT_PG_PORT:-55493}:5432"
+  migrate:
+    labels: *testkit-labels
+  api:
+    labels: *testkit-labels
+    # Local loopback HTTP (127.0.0.1:18092) cannot set Secure cookies. P37
+    # hardening rejects COOKIE_SECURE=false with NODE_ENV=production, so this
+    # isolated stack runs the API in development mode. Production/RC overlays
+    # keep NODE_ENV=production + COOKIE_SECURE=true; the Test Kit installer
+    # refuses any target that reports production mode.
+    environment:
+      NODE_ENV: development
+  web:
+    labels: *testkit-labels
+  backup:
+    profiles: ["disabled"]
+
+volumes:
+  postgres_data:
+    labels: *testkit-labels
+  media_data:
+    labels: *testkit-labels

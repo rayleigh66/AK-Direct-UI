@@ -62,10 +62,12 @@ import {
   PanelError,
   SubHeading,
   SummaryGrid,
+  anomalySourceLabel,
   financeErrorMessage,
   financeEventLabel,
   fmtDate,
   fmtDateTime,
+  freezeTypeLabel,
   inputClass,
   usd,
 } from './financeShared';
@@ -323,7 +325,7 @@ export const FinanceOrderPanel: React.FC<OrderPanelProps> = ({ orderId, scope = 
       if (anomaly.resolvedAt) push(anomaly.resolvedAt, t('Anomaly resolved', '异常处理'), `${anomaly.status} · ${anomaly.resolutionNote ?? ''}`);
     }
     for (const freeze of freezes) {
-      push(freeze.createdAt, t('Risk freeze created', '创建风险冻结'), `${freeze.freezeType} · ${freeze.reason}`);
+      push(freeze.createdAt, t('Risk freeze created', '创建风险冻结'), `${freezeTypeLabel(freeze.freezeType, t)} · ${freeze.reason}`);
       if (freeze.releasedAt) push(freeze.releasedAt, t('Risk freeze released', '解除风险冻结'), freeze.releaseNote ?? '');
     }
     return entries.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, 30);
@@ -602,7 +604,7 @@ export const FinanceOrderPanel: React.FC<OrderPanelProps> = ({ orderId, scope = 
         {(riskState === 'FROZEN' || activeFreezes.length > 0) && (
           <InlineAlert tone="danger" className="mt-3" title={t('Risk freeze active — dispatch is blocked', '风险冻结生效中 — 出库被阻断')} testId="finance-order-frozen-alert">
             {activeFreezes.length
-              ? activeFreezes.map(freeze => `${freeze.freezeType}: ${freeze.reason}`).join(' · ')
+              ? activeFreezes.map(freeze => `${freezeTypeLabel(freeze.freezeType, t)}: ${freeze.reason}`).join(' · ')
               : t('The order risk state is FROZEN.', '订单风险状态为冻结。')}
           </InlineAlert>
         )}
@@ -1000,7 +1002,8 @@ export const FinanceOrderPanel: React.FC<OrderPanelProps> = ({ orderId, scope = 
                           <span className="font-bold">{anomaly.title}</span>
                           <FinanceBadge kind="severity" value={anomaly.severity} />
                           <FinanceBadge kind="anomaly" value={anomaly.status} />
-                          <span className="text-[10px] text-[var(--muted)]">{anomaly.sourceType} · {fmtDateTime(anomaly.detectedAt)}</span>
+                          <FinanceBadge kind="anomalySource" value={anomaly.sourceType} />
+                          <span className="text-[10px] text-[var(--muted)]" title={anomalySourceLabel(anomaly.sourceType, t)}>{fmtDateTime(anomaly.detectedAt)}</span>
                         </div>
                         <div className="mt-1 text-[11px] text-[var(--muted)]">{anomaly.description}</div>
                         {anomaly.resolutionNote && <div className="mt-1 text-[11px] text-[var(--muted)]">{t('Resolution', '处理')}: {anomaly.resolutionNote}</div>}

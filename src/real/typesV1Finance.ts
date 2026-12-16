@@ -757,6 +757,30 @@ export interface OrderDocumentDto {
   fileName?: string;
   mimeType?: string;
   byteSize?: number;
+  /** Editable draft note (snapshot.note); issued versions are immutable. */
+  note?: string | null;
+}
+
+/** `format` query value accepted by document download endpoints (default: native). */
+export type DocumentDownloadFormat = 'native' | 'pdf' | 'html';
+
+/**
+ * PATCH /api/admin/fulfillment/documents/:id — draft documents may only edit
+ * note / terms / buyerReference / consignee (prices, totals, customs facts and
+ * template body are immutable; issued versions require a new version).
+ */
+export interface DraftDocumentPatchInput {
+  note?: string;
+  terms?: string;
+  buyerReference?: string;
+  consignee?: {
+    name?: string;
+    address?: string;
+    contact?: string;
+    phone?: string;
+    email?: string;
+  };
+  idempotencyKey?: string;
 }
 
 export interface DocumentTemplateVersionDto {
@@ -1008,6 +1032,189 @@ export interface InventoryPickerRowDto {
 }
 
 /* -------------------------------------------------------------------------- */
+/* P24/P29 long-tail · dispatch anomalies, dispatch losses & overdue scans     */
+/* -------------------------------------------------------------------------- */
+
+export type DispatchAnomalyType = 'SHORT_SHIPMENT' | 'WRONG_ITEM' | 'DAMAGED' | 'LOST_IN_TRANSIT' | 'OTHER';
+export type DispatchAnomalyKind = 'ANOMALY' | 'LOSS';
+export type DispatchStockAction = 'REVERSE_DISPATCH' | 'ADJUST_ON_HAND';
+
+export interface DispatchAnomalyLineInput {
+  /** Reverse a full POSTED dispatch line (REVERSE_DISPATCH). */
+  dispatchLineId?: string;
+  /** Stock write-off target (ADJUST_ON_HAND) — requires skuId + warehouseId + quantity. */
+  skuId?: string;
+  warehouseId?: string;
+  quantity?: number;
+  stockAction?: DispatchStockAction;
+  note?: string;
+}
+
+export interface DispatchAnomalyReportInput {
+  anomalyType: DispatchAnomalyType;
+  reason: string;
+  /** Required for loss registration; optional (default 0) for anomalies. */
+  estimatedLossCents?: number;
+  evidence?: AttachmentRefDto;
+  lines: DispatchAnomalyLineInput[];
+  idempotencyKey: string;
+}
+
+export interface DispatchAnomalyCorrectionSummaryDto {
+  id: string;
+  status: string;
+  requestedAt?: string | null;
+  decidedByLabel?: string | null;
+  executedAt?: string | null;
+  executedByLabel?: string | null;
+}
+
+export interface DispatchAnomalyFinanceSummaryDto {
+  id: string;
+  status: string;
+  sourceType?: string;
+  resolvedAt?: string | null;
+  resolutionNote?: string | null;
+}
+
+export interface DispatchAnomalyRecordDto {
+  recordId: string;
+  kind: DispatchAnomalyKind | string;
+  anomalyType: DispatchAnomalyType | string;
+  severity?: string | null;
+  reason?: string | null;
+  estimatedLossCents: number;
+  lines: Array<Record<string, unknown>>;
+  correctionRequestId?: string | null;
+  correction?: DispatchAnomalyCorrectionSummaryDto | null;
+  anomaly?: DispatchAnomalyFinanceSummaryDto | null;
+  evidenceSha256?: string | null;
+  riskFreezeId?: string | null;
+  skuFreezeIds?: string[];
+  accountingBoundary?: string;
+  recordedAt?: string | null;
+  recordedBy?: string | null;
+  eventId?: string;
+}
+
+export interface DispatchAnomalyListDto {
+  anomalies: DispatchAnomalyRecordDto[];
+  losses: DispatchAnomalyRecordDto[];
+}
+
+export interface DispatchAnomalyRegistrationResultDto {
+  record?: {
+    recordId?: string;
+    kind?: string;
+    anomalyType?: string;
+    severity?: string;
+    reason?: string;
+    estimatedLossCents?: number;
+    correctionRequestId?: string;
+    anomalyId?: string;
+    recordedAt?: string;
+  };
+  anomaly?: {
+    id?: string;
+    status?: string;
+    severity?: string;
+    sourceType?: string;
+    anomalyCreated?: boolean;
+    riskState?: string;
+    riskFreezeId?: string | null;
+    correctionRequestId?: string;
+    createdAt?: string;
+  };
+  correction?: {
+    id?: string;
+    status?: string;
+    reason?: string;
+    lineCount?: number;
+  };
+  freezes?: {
+    riskState?: { from?: string; to?: string };
+    orderFreeze?: { id?: string; created?: boolean; status?: string };
+    skuFreezes?: Array<{ id: string; status?: string; created?: boolean }>;
+  };
+  accountingBoundary?: string;
+}
+
+export type FulfillmentOverdueScanInput = {
+  asOf?: string;
+  /** End-of-day grace hours before a promised ship date counts as overdue. */
+  graceHours?: number;
+  /** Days after shipment before receipt is considered overdue. */
+  receiptOverdueDays?: number;
+  dryRun?: boolean;
+};
+
+export interface ShipmentOverdueOrderDto {
+  orderId: string;
+  orderNo: string;
+  companyId?: string;
+  companyName?: string;
+  status?: string;
+  financialState?: string;
+  fulfillmentState?: string;
+  promisedShipDate?: string | null;
+  expectedShipDate?: string | null;
+  dueDate?: string | null;
+  daysOverdue?: number;
+  hoursOverdue?: number;
+}
+
+export interface ShipmentOverdueScanResultDto {
+  asOf: string;
+  graceHours: number;
+  dryRun: boolean;
+  scanned: number;
+  enqueued: number;
+  deduped: number;
+  orders: ShipmentOverdueOrderDto[];
+  customerConfirmation?: {
+    policy?: string;
+    definition?: string;
+    completedOrders?: number;
+    customerConfirmedOrders?: number;
+    internallyConfirmedOrders?: number;
+    awaitingReceiptOrders?: number;
+  };
+  receiptOverdue?: {
+    thresholdDays?: number;
+    count?: number;
+    orders: Array<{ orderId: string; orderNo: string; shippedAt?: string | null; daysSinceShipped?: number }>;
+  };
+}
+
+export type AfterSalesOverdueScanInput = {
+  asOf?: string;
+  olderThanDays?: number;
+  dryRun?: boolean;
+};
+
+export interface AfterSalesOverdueCaseDto {
+  caseId: string;
+  orderId: string;
+  orderNo: string;
+  companyId?: string;
+  companyName?: string;
+  status?: string;
+  ageDays: number;
+  openedAt?: string | null;
+  summary?: string;
+}
+
+export interface AfterSalesOverdueScanResultDto {
+  asOf: string;
+  olderThanDays: number;
+  dryRun: boolean;
+  scanned: number;
+  enqueued: number;
+  deduped: number;
+  cases: AfterSalesOverdueCaseDto[];
+}
+
+/* -------------------------------------------------------------------------- */
 /* Customer-facing fulfilment / after-sales DTOs (public, four-language UI)    */
 /* -------------------------------------------------------------------------- */
 
@@ -1036,10 +1243,13 @@ export interface CustomerDocumentDto {
   docType: DocType;
   version: number;
   documentNo?: string;
+  status?: string;
   issuedAt?: string | null;
   publishedAt?: string | null;
   fileName?: string;
   mimeType?: string;
+  byteSize?: number | null;
+  snapshotDigest?: string;
 }
 
 export interface PublicLogisticsDto {

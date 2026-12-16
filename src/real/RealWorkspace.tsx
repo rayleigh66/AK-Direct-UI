@@ -20,6 +20,11 @@ import {
   UserPlus,
   Users,
   Wallet,
+  BarChart3,
+  Target,
+  ListChecks,
+  Zap,
+  Wrench,
 } from 'lucide-react';
 import { CustomerLanguageSelect, useCustomerLanguage } from '../i18n/customerLanguage';
 import { customerMessage } from '../i18n/customerMessages';
@@ -52,10 +57,17 @@ import {
 } from './views/v1Fulfillment';
 import { ProductImportView } from './views/v1Admin/ProductImportView';
 import {
+  AnalyticsDashboardView,
+  FollowUpsView,
+  PerformanceTargetsView,
+  QuickOrderView,
+} from './views/v1Analytics';
+import {
   CustomerNotificationBell,
   CustomerNotificationsView,
   CustomerRequestsView,
   NotificationsView,
+  AuditOpsView,
   OrderDeletionView,
   SecurityCenterView,
   TeamView,
@@ -96,6 +108,11 @@ type TabKey =
   | 'fulfillment'
   | 'after-sales'
   | 'security'
+  | 'analytics'
+  | 'performance'
+  | 'followups'
+  | 'quick-order'
+  | 'audit-ops'
   | 'approvals'
   | 'preview'
   | 'account';
@@ -125,6 +142,11 @@ const TAB_LABELS: Record<TabKey, { en: string; zh: string; icon: React.ReactNode
   'after-sales': { en: 'After-sales', zh: '售后', icon: <RefreshCw className="w-4 h-4" /> },
   security: { en: 'Security & audit', zh: '安全与审计', icon: <Shield className="w-4 h-4" /> },
   approvals: { en: 'Approvals', zh: '审批', icon: <ShieldCheck className="w-4 h-4" /> },
+  analytics: { en: 'Analytics', zh: '经营分析', icon: <BarChart3 className="w-4 h-4" /> },
+  performance: { en: 'Targets & performance', zh: '目标与业绩', icon: <Target className="w-4 h-4" /> },
+  followups: { en: 'Follow-ups & notes', zh: '跟进与备注', icon: <ListChecks className="w-4 h-4" /> },
+  'quick-order': { en: 'Quick order', zh: '快速订货', icon: <Zap className="w-4 h-4" /> },
+  'audit-ops': { en: 'Audit & operations', zh: '审计与运维', icon: <Wrench className="w-4 h-4" /> },
 };
 
 const CartBadge: React.FC<{ onOpen: () => void }> = ({ onOpen }) => {
@@ -162,14 +184,15 @@ const INTERNAL_GROUPS: Array<{
   keys: TabKey[];
 }> = [
   { label: { en: 'Workbench', zh: '工作台' }, keys: ['workbench', 'notifications'] },
+  { label: { en: 'Insights', zh: '经营' }, keys: ['analytics', 'performance', 'followups'] },
   { label: { en: 'Catalogue', zh: '商品目录' }, keys: ['products', 'media', 'product-import', 'preview'] },
   { label: { en: 'Operations', zh: '运营' }, keys: ['inventory', 'import', 'setup'] },
   { label: { en: 'Customers', zh: '客户' }, keys: ['customers', 'customer-requests', 'team'] },
-  { label: { en: 'Orders', zh: '订单' }, keys: ['orders', 'approvals', 'order-deletion'] },
+  { label: { en: 'Orders', zh: '订单' }, keys: ['orders', 'approvals', 'order-deletion', 'quick-order'] },
   { label: { en: 'Pricing', zh: '定价' }, keys: ['tiers', 'pricing'] },
   { label: { en: 'Finance', zh: '财务' }, keys: ['finance'] },
   { label: { en: 'Fulfilment', zh: '履约' }, keys: ['fulfillment', 'after-sales'] },
-  { label: { en: 'Security', zh: '安全' }, keys: ['security'] },
+  { label: { en: 'Security', zh: '安全' }, keys: ['security', 'audit-ops'] },
   { label: { en: 'Account', zh: '账户' }, keys: ['account'] },
 ];
 
@@ -385,6 +408,7 @@ const WorkspaceShell: React.FC<{
   const isCustomer = user.type === 'customer';
   const can = (permission: string) => user.permissions.includes(permission);
   const canAny = (...permissions: string[]) => permissions.some(permission => can(permission));
+  const { refresh: refreshCart } = useRealCart();
   const canPreview = !isCustomer && user.roles.some(role => role === 'admin' || role === 'business_admin') && can('orders.manage_confirmers');
   const canApprove =
     can('orders.approve_price') ||
@@ -397,7 +421,7 @@ const WorkspaceShell: React.FC<{
     can('catalog.read') && canAny('orders.read_all', 'sales.read_all', 'customers.read_all');
 
   const tabs = useMemo<TabKey[]>(() => {
-    if (isCustomer) return ['catalog', 'cart', 'orders', 'notifications', 'account'];
+    if (isCustomer) return ['catalog', 'cart', 'orders', 'quick-order', 'notifications', 'account'];
     const result: TabKey[] = [];
     if (canCatalogAdmin || canReadCatalogueAsManager) {
       result.push('products', 'media', 'product-import');
@@ -444,6 +468,23 @@ const WorkspaceShell: React.FC<{
     if (canAny(...FULFILLMENT_VIEW_PERMISSIONS)) result.push('fulfillment');
     if (canAny(...AFTER_SALES_VIEW_PERMISSIONS)) result.push('after-sales');
     if (canAny('rbac.manage', 'security.manage', 'audit.read')) result.push('security');
+    if (
+      canAny(
+        'audit.read',
+        'audit.export',
+        'audit.archive.manage',
+        'ops.backup.manage',
+        'ops.maintenance.manage',
+        'thresholds.business.manage',
+        'thresholds.finance_security.manage',
+        'alerts.manage',
+        'notifications.config.manage'
+      )
+    ) {
+      result.push('audit-ops');
+    }
+    if (can('analytics.read')) result.push('analytics', 'performance', 'quick-order');
+    if (can('followups.write')) result.push('followups');
     if (can('notifications.read')) result.push('workbench', 'notifications');
     if (canPreview) result.push('preview');
     result.push('account');
@@ -717,12 +758,36 @@ const WorkspaceShell: React.FC<{
           scope={canAny('orders.read_all', 'sales.read_all') ? 'admin' : 'sales'}
         />
       )}
+      {activeTab === 'analytics' && (
+        <AnalyticsDashboardView user={user} onNavigate={navigateLink} />
+      )}
+      {activeTab === 'performance' && (
+        <PerformanceTargetsView user={user} onNavigate={navigateLink} />
+      )}
+      {activeTab === 'followups' && (
+        <FollowUpsView
+          user={user}
+          initialCompanyId={deepLink.params.customer ?? null}
+          onNavigate={navigateLink}
+        />
+      )}
+      {activeTab === 'quick-order' && (
+        <QuickOrderView
+          user={user}
+          onNavigate={navigateLink}
+          onCartChanged={() => void refreshCart()}
+        />
+      )}
+      {activeTab === 'audit-ops' && <AuditOpsView user={user} onNavigate={navigateLink} />}
       {activeTab === 'security' && (
         <SecurityCenterView
           user={user}
           onSignOut={onSignOut}
           onUserChange={onUserChange}
-          onNavigate={navigateLink}
+          onNavigate={tab => {
+            if (tab === 'audit-ops') navigateTab('audit-ops');
+            else navigateLink(tab);
+          }}
         />
       )}
     </>

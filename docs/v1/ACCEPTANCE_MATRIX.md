@@ -1,4 +1,288 @@
-# AOKING Direct V1.0 — 验收追溯矩阵（89+6 规则 / AT01–AT50 / 5 项专项）
+# AOKING Direct V1.0 — RC1 验收总矩阵与追溯（P01–P40 + 追加需求 + AT01–AT50）
+
+> **文档性质**：RC1 验收事实登记与追溯（不是完成声明、不是发布批准）。顶部为 **RC 验收总矩阵**；[附录 A](#附录-a基线规则追溯编写时点-6ee3c81历史快照) 保留 2026-12-15 基线（HEAD `6ee3c81`）的 95 条规则/AT 追溯，仅作历史基线，**不作为 RC1 当前状态**。
+>
+> **编写/更新**：PM（`pm-product`，task-33）· 2026-12-16 07:50 PT（对齐 QA 07:23 定稿、TestKit 07:33 定稿；持续跟随 G-07/G-24 修复与最终提交）
+> **验收基线**：已提交 **HEAD `2dff901`**（2026-12-16 06:43 PT；在 `be65b07` 06:34 PT 之上修复客户目录返回滚动与 E2E 密码策略；`be65b07` 提交 P11 代操作、P13 生命周期、P24–P35 后端、P15/P11 UI、P23 导出修复与安全测试）+ **未提交 RC WIP 快照**（P30/P31 经营/目标 UI、P35 AuditOps/SecurityCenter UI、TestKit v2、新页面 E2E specs、RC 脚本、部分文档，Lead 统一提交）。**WIP 未提交/未挂载项一律不计 COMPLETE**；提交后按新证据更新。
+> **权威规范**：[冻结规则](../v1-final-freeze/01_Frozen_Business_Rules.md)（89+6）、[主规范](../v1-final-freeze/02_Master_Development_Spec.md)、[AT01–AT50 验收](../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md)、[任务表](../v1-final-freeze/05_Patch_Tracker.md)、[实施状态](IMPLEMENTATION_STATUS.md)、[PR 就绪](PR_READINESS.md)。
+> **证据来源（只读）**：[TEST_REPORT](TEST_REPORT.md)（含 `39d6785`/`02d118a` 真实浏览器回归）、[SECURITY_REVIEW](SECURITY_REVIEW.md)（06:26 工作树版）、[TEST_KIT_V2](TEST_KIT_V2.md)（+ `TEST_KIT_V2_TEST_REPORT.md` 待落盘）、[RC_DEPLOYMENT_GUIDE](RC_DEPLOYMENT_GUIDE.md)、[RC_RUNBOOK](RC_RUNBOOK.md)、[RC_BACKUP_ROLLBACK](RC_BACKUP_ROLLBACK.md)、[OWNER_UAT_GUIDE](OWNER_UAT_GUIDE.md)、[PR_BODY](PR_BODY.md)、[PR_READINESS](PR_READINESS.md)、[MIGRATIONS](MIGRATIONS.md)、[P11_P13_P15_DELIVERY](P11_P13_P15_DELIVERY.md)（WIP 交付说明）、QA 2026-12-16 06:50 PT 证据对齐消息、GitHub Actions 运行记录（`0fc04f4`、`06f4ffd`；`3ec8c35` 待同步）、`git log`、实际测试文件与 WIP 日志（`test-results/`）。**未引用任何未实际执行的测试为通过。**
+> **配套**：[ACCEPTANCE_RC_SUMMARY.md](ACCEPTANCE_RC_SUMMARY.md)（可写入汇报的统计与口径）、[PRODUCT_GAP_REGISTER.md](PRODUCT_GAP_REGISTER.md)（缺口/Owner 依赖/责任/下一步）、[PRODUCT_BACKLOG.md](PRODUCT_BACKLOG.md)（需求拆解，保留为需求基线）。
+
+---
+
+## 0. 结论摘要、口径与统计
+
+### 0.1 RC1 总体结论（截至 2026-12-16 07:50 PT / HEAD `2dff901`，非最终）
+
+- **RC1 尚未达到 COMPLETE / 不可合并 main、不可生产部署、不可正式发布**。代码与自动测试主体已交付（迁移 001–015、P01–P29 主要后端/前端、P30–P38 后端/部分前端、安全加固与独立复核、RC 文档/脚本），QA `RC_TEST_REPORT.md`（06:48 落盘）与 Test Kit v2 报告（06:47 落盘）已提供大量实测证据，但仍有以下未满足条件：
+  1. **`2dff901` 证据已齐，但最终提交 CI/安全全量复跑与下一 SHA 未完成**：QA `RC_TEST_REPORT.md`（07:23 定稿、无占位）显示 `2dff901` **全量 81 项 E2E：56 pass/25 skip/0 fail（23.3m；桌面 40 全过含新页面 14 项；25 skip 为视口/设计 skip）**；定向 20 pass/8 skip/0 fail；RC 栈定向 **21 pass/0 fail/0 skip（8.1m）**；clean-SHA lint 通过、前端 66 pass/5 skip（71 文件）/877 pass+27 skip（904 tests）、API 19 文件/432、PG 24 文件/226 tests 全通过；15 迁移 `restore-drill` PASS（RTO 2.00s/RPO 22s）。**未完成**：`2dff901` CI 重试因本机 Docker 地址池耗尽失败（环境资源；最终 CI 待确认）；安全侧全量 23 文件为旧快照（p13 瞬时、单跑 3/3；最终 SHA 需复跑）；**G-07 未修（阻断）**；Lead 下一 SHA（P30/P31/P32/P35 UI、TestKit、新 E2E、rc 脚本、报告）待提交。
+  2. **仍为 WIP/未挂载（不计 COMPLETE）**：P30 Dashboard、P31 目标/排名/跟进 UI、P35 AuditOps/SecurityCenter UI、P32 快速订货前端、Test Kit v2（报告 07:33 定稿：02d118a 实测闭环、§3/§4 已回填、verify 48/48；015 栈未复测；未提交；F2–F5+F5b 未修 → G-07；F8 死信 → G-24）、RC 脚本（`rc-*`/`testkit-*`）、`GO_NO_GO.md`；QA `RC_TEST_REPORT.md` 已落盘未提交（07:23 已回填无占位）；TestKit 报告已落盘未提交（07:19 更新）、§3/§4 待回填；QA 明确 P30/P31/P32/P35 前端 `NOT_IMPLEMENTED`（后端 API/测试通过）。
+  3. **已知失败/缺口（QA 判定）**：**FAIL 9**：AT26/AT28/AT29/AT30/AT31（**G-07 runtime 权限缺口**，QA §5.5 独立复核后由 PASS 下调；PG owner/组件层 PASS 保留）+ AT36/AT37（P30/P31/P32/P35 前端 UI 未挂载）+ AT48（目标容量）+ AT49（真机/最终 CI；`2dff901` CI 重试因 Docker 地址池耗尽失败）；NOT_RUN 4：AT39/AT40（真实外部通道）、AT47（归档/隐私）、AT50（Owner 验收/试运行/发布）。AT45/AT46 计 PASS（本机门禁/本地 15 迁移 restore-drill PASS，RTO 2.00s；生产/异地 NOT_RUN）。P23 财务导出缺陷已由 `be65b07` 修复、QA 复测 CSV/XLSX 通过；`real-catalog` 移动滚动回归 `2dff901` 已修、QA 实测通过（AT08 PASS）。
+  4. **AT 结果（对齐 QA `RC_TEST_REPORT.md` 07:20 版）**：**PASS 42 · FAIL 9（AT26/28/29/30/31 G-07 runtime；AT36/AT37；AT48；AT49）· NOT_RUN 4（AT39、AT40、AT47、AT50）· SKIP 0**（55 项 = AT01–AT50 + 5 专项；QA 50 项汇总为 PASS 37/FAIL 9/NOT_RUN 4 + 专项 5 PASS）。AT08 已由 QA 实测 PASS（scroll 回归关闭）；P23 导出已修复并 QA 复测通过；AT46 已由 QA 在 15 迁移重跑 `restore-drill` PASS（RTO 2.00s）。**PASS 为自动化/本机证据，不等于 Owner UAT/生产就绪**；AT45/AT46 仅本机/本地合成通过，生产部署/异地小时级仍 NOT_RUN；**AT26/28/29/30/31 的真实 runtime 路径 FAIL（G-07 未修）**。
+  5. **Owner/Environment 门禁未执行**：真实企业微信/邮件/WS 外发、真实 PI/CI/PL 模板与出口/银行资料、异地加密备份与小时级恢复、真实域名/DNS/TLS/部署/CI 实际运行、真实设备 Safari/Chrome、目标 2vCPU/4GB 容量、真实客户试运行、合并 main、正式 tag；法务保留/隐私删除；3C 未决规则与业务口径（超付前发货、手续费计入等级、无采购降级、确认收货账户、审计五年、业务时区）仍为 `Owner` 依赖。
+  8. **新增高危 G-24（改底价必达通知事件名错配，07:50）**：TestKit 07:33 报告 F8 实测 `PRICING_FLOOR_CHANGED`×4 死信；PM 复核 HEAD：`pricing/service.ts:604` 发出 `PRICING_FLOOR_CHANGED`，而通知目录/模板/outbox 映射只有 `PRICE_FLOOR_CHANGED`（`notifications/outbox.ts:208`、`messages.ts:1275`）→ worker 判未知事件 dead_letter（`worker.ts:22,674`）；`pricingV1.test.ts:313-316` 还断言了错误事件名 → 改底价“admin 必达通知”真实投递失败（P12/P16、AT12/AT38）。建议与 G-07 一并修：改发 `PRICE_FLOOR_CHANGED`（或兼容映射）+ 更新断言；属高危（1 行修复，但 P12 必达要求未满足）。
+  7. **新增阻断级 G-07（运行时角色必要授权缺失，07:25；QA 07:20 独立复核）**：TestKit `TEST_KIT_V2_TEST_REPORT.md`（07:33）§6.0 F2–F5 + F5b（`inventory_correction_requests` INSERT `status`）；PM 在 HEAD `2dff901` 复核**未修** → 真实 runtime 下 P24–P29 出库/装箱重存/单据规则/文档生成/物流/签收/异常损失/更正/幂等收尾 409/500；QA 查 `information_schema.column_privileges` 确认并将 AT26/28/29/30/31 由 PASS 下调 FAIL；**阻断 RC 放行**；需补 5 项最小授权（或改 upsert/锁方式）+ runtime 角色集成测试 + QA 重验。
+  6. **独立安全复核 = PARTIAL（Conditional Go）**：`SECURITY_REVIEW.md`（`be65b07` 提交版）已验证范围**阻断 0、开放高危 0**，已修/闭环 6 项；中残留 2（R-3 绑定列 UPDATE 仍留 runtime、R-4 CSRF 未 session 绑定）、低残留 7、未验证/Owner 门禁 5 组（真实外发/异地恢复/真实部署/归档检索/试运行）；全量一次全绿与 QA/TestKit 最终证据仍待收口。**不在上述条件关闭前标 COMPLETE**。
+- **可对外表述（建议 Lead 采用）**：*"V1.0-RC1 代码与自动测试主体已交付，处于 Draft PR / RC 验收收尾阶段；P11 代操作、P15/P13 定价与等级全链路、P23 导出修复、P24–P29 后端、安全加固与独立复核（Conditional Go）已完成；QA 自动化验收初判 AT PASS 42 / FAIL 9 / NOT_RUN 4；**新发现运行时角色 5 项必要授权缺失（G-07，真实 runtime 下 P24–P29 写入 409/500，待修）**；P30/P31/P32/P35 前端 UI、Test Kit v2 与最终全量/CI、真实环境与 Owner 门禁尚待收口，当前不可上线/合并/发布。"*
+
+### 0.2 状态枚举与填写口径
+
+| 枚举 | 定义（用于「最终验收状态」列） |
+|---|---|
+| **COMPLETE** | 需求范围内代码、数据库、对应自动测试（单元/集成/真实浏览器，按适用层级）均有**实际执行且通过**的证据；无已知代码/测试缺口。Owner/Environment 门禁单列（不因此降级，但不得宣称上线）。 |
+| **PARTIAL** | 有实现或部分验证，但存在以下任一：仅单测/仅集成无真实浏览器、最新提交未复跑、WIP 未提交/未挂载、已知缺陷/长尾未闭环、部分验收证据缺失。 |
+| **NOT_STARTED** | 在已提交基线中无实现/无可引用证据（WIP 仅未提交且未验收时仍记 NOT_STARTED，并在遗留问题注明 WIP）。 |
+| **BLOCKED_OWNER** | 除 Owner/Environment 提供或批准外无已知代码/测试缺口；当前仅因外部条件无法验收（如 P40 真实试运行/生产配置核验/发布）。 |
+| **FAILED** | 存在明确失败且未修复/未复测的验收项（行级；检查级失败见 §4 并在遗留问题引用）。 |
+
+- **完成度子列**（后端/前端/数据库）：`✅` 已完成并有证据；`🟡` 部分；`⬜` 未完成/未挂载；`N/A` 不适用。**子列完成 ≠ 整行 COMPLETE**；整行按上表综合判定。`✅` 允许同时存在 Owner 门禁或非阻断残留（在 Owner 依赖/遗留问题列明）。
+- **证据规则**：① 测试须有实际命令/环境/SHA/通过-失败-skip；② 历史提交（`39d6785`/`02d118a`/`0fc04f4`）证据可用但须标明"历史提交，最新 HEAD 待复跑"；③ 未运行、skip、Mock、仅类型检查、仅 WIP 未提交测试**不算 PASS/COMPLETE**；④ 安全项以 `SECURITY_REVIEW.md` 独立复核 + 实际负向测试为准，不以实现者自述替代；⑤ 外部/Owner 项计 `SKIP`/`BLOCKED_OWNER`，不得用本地 stub 冒充。
+- **AT 结果枚举**（§2）：`PASS` 有实际执行且通过的证据（适用层级；如为历史提交须注明）；`FAIL` 实际执行失败且未修复；`SKIP` 因 Owner/Environment/LEGACY 门禁未执行或按门禁跳过（**不计 PASS**）；`NOT_RUN` 可在 RC 环境执行但尚未运行，或实现未挂载/未提交。**PASS+SKIP+FAIL+NOT_RUN = 55（AT01–AT50 + 5 专项）。**
+- **快照规则**：本文件是 2026-12-16 07:05 PT 的快照；QA/TestKit/Security 落盘与 Lead 最终提交后更新；不得据本文件提前宣称 COMPLETE。
+
+### 0.3 当前统计（P/子项/追加 49 行；AT 见 §2）
+
+| 统计项 | 数值 | 说明 |
+|---|---|---|
+| 需求行总数 | **49** | P01、P01.1、P02、P02.1、P02.2、P03–P40（43）+ 追加 A1–A6（6） |
+| COMPLETE | **4** | P01（`2dff901` 修复+QA 实测 desktop 15.2s/mobile 35.4s、scrollY ±1，AT08 PASS）、P01.1、P02、P02.1（历史+`39d6785`/`02d118a` Real 回归；真机/读屏器仍 Owner 依赖） |
+| PARTIAL | **44** | 见 §1；主要因 P30/P31/P32/P35 前端未挂载、**G-07 修复+真实 runtime 重验**、最终提交全绿/安全复跑、P24–P29/P11/P15 深链浏览器未跑、TestKit 015/提交、真实环境与长尾 |
+| NOT_STARTED | **0** | P32 后端 quick-order 已随 `be65b07` 提交；其前端 UI 为 WIP 未挂载 → P32 记 PARTIAL |
+| BLOCKED_OWNER | **1** | P40（真实试运行/生产配置核验/发布/合并/正式 tag 仅 Owner 批准；`GO_NO_GO.md` 待补齐） |
+| FAILED（行级） | **0** | 检查级（QA RC_TEST_REPORT）：AT36/AT37（P30/P31/P32/P35 UI 未挂载）、AT48（目标容量）、AT49（真机/最终 CI）；已关闭：AT08 滚动、P23 导出、ops-finance 超时、p13 瞬时（PG 24/226 全过） |
+
+> P01 已因 QA 实测通过升 COMPLETE（4/44/0/1/0）；P23 导出已 QA 复测通过，AT36 FAIL 主因是 P30/P31 前端未挂载，与 P23 导出无关。全量 81 项 E2E（56 pass/25 skip/0 fail） 回填与最终提交后以最终版为准。
+>
+> **新增阻断级 G-07（07:25，不改行级状态但影响验收结论）**：TestKit §6.0 F2–F5 + F5b（`inventory_correction_requests` INSERT `status`）；HEAD `2dff901` 复核未修；真实 runtime 角色下 P24–P29 出库/装箱重存/单据规则/文档生成/物流/签收/异常损失/更正/幂等收尾 409/500；QA AT24–AT31 的 PASS 为 owner PG/页面层证据，未覆盖该路径。详见 §4 F-13 与缺口册 G-07。
+
+### 0.4 证据来源与已知边界
+
+- **真实浏览器/QA 报告**：QA [RC_TEST_REPORT.md](RC_TEST_REPORT.md)（07:23 落盘，基线 `2dff901`）：QA 栈 `akdv1-p022-qa`（18090/55490，clean `2dff901`，15 迁移）；RC 栈 `akdv1-v1-rc`（**8090**/55492；8089 被 `akd-integrated-a-uat-web-1` 占用；clean `2dff901`，15 迁移）；`real-v1-ops-finance`、`real-v1-catalog-ops`、`real-v1-pricing`、`real-v1-proxy-approvals`、`real-p022-*`、`real-catalog`、`real-orders`、`real-order-confirmation`、`real-p09-mfa`、`real-admin-shell`、`real-customers` 等实际执行；`2dff901` 定向 E2E 有效 20 pass/8 skip/0 fail，全量 81 项 E2E 已通过（56 pass/25 skip/0 fail）；RC 栈定向 21 pass/0 fail/0 skip（8.1m）已通过。`akdv1-testkit-v2`（18092/55493，clean `02d118a`，14 迁移，不含 015）用于 Test Kit v2 实测（[TEST_KIT_V2_TEST_REPORT.md](TEST_KIT_V2_TEST_REPORT.md) 07:12 更新：§1 1–14 项 PASS、§6.0 发现 F1–F7（F1/F6 已修；F2–F5+status → G-07）、§3/§4 待回填、015 未复测、未提交）。
+- **自动化**：QA `RC_TEST_REPORT.md` §2：`02d118a` 全量 Real 53 项 41 pass/12 skip/0 fail；`3ec8c35` 定向 22 pass/13 skip/3 fail（2 spec 已修、滚动已修）；**`2dff901`**：定向有效 20 pass/8 skip/0 fail；clean-SHA lint 通过、前端 66 pass/5 skip（71 文件）/877 pass+27 skip（904 tests）、API 单测 19 文件/432、PG 集成 24 文件/226 tests 全通过（首轮 1 例夹具 flake，单独 4/4，重跑全绿）；RC 栈定向 **21 pass/0 fail/0 skip（8.1m）** 通过；全量 81 项 E2E 已通过（56 pass/25 skip/0 fail）。安全：独立 12 文件 65/65、受影响 15 文件 119/119、旧全量 23 文件 218/220（p13 瞬时、单跑 3/3；最终 SHA 需复跑）。**全量 81 项 E2E 与 RC 栈 E2E 已通过；最终提交 CI/安全全量复跑待确认；G-07 未修（阻断）。**
+- **`be65b07` 已提交范围（06:34 PT）**：P11 代操作（`orders/proxyService.ts`、`routes/access/plan/confirm/reservation`、`p11AdminProxy`/`p11ProxySecurity`、代操作 UI）；P13 `p13TierLifecycle` 3/3；P24–P35 后端（`fulfillment/{anomalies,reminders}`、`intelligence/{quickOrder,followupReminders}`、`analytics/{reports,exports,exportFiles}`、`ops/{maintenance,securitySummary}`、`notifications/{adapters,externalWorker,alertProducers}`）；P15/P11 管理端 UI（`OrdersView`/`ApprovalsView`/`orderPricing`）；P23 导出修复（completion 不更新 `params`）；安全测试（`p11ProxySecurity`/`maintenanceGuard`/`exportSecurity`/`webhookSecurity`/`runtimeLeastPrivilege`/`templateRendering`）与 `SECURITY_REVIEW`/`P11_P13_P15_DELIVERY`/`PRICING_ENGINE` 更新。
+- **仍为 WIP（未提交/未挂载，不计 COMPLETE）**：`src/real/views/v1Analytics/`、`api/v1Analytics.ts`、`typesV1Analytics.ts`、`v1Ops/AuditOpsView.tsx`、`v1Ops/SecurityCenterView.tsx` 等 UI 调整、`KpiCard.tsx`、`tests/{analyticsDashboard,auditOps,performanceFollowups}.test.tsx`；`test-kit/**`、`scripts/v1/{testkit*,rc-*}`、`docs/v1/TEST_KIT_V2.md`、`apps/api/tests/security/testkitGuards.test.ts`；`tests/e2e-real/real-v1-*.spec.ts`、`v1Support.ts`；`RC_DEPLOYMENT_GUIDE`/`qa-*` 调整。**验收以最终提交为准。**
+- **Owner/Environment 门禁**：见 §3；本文件不执行任何真实外发/部署/发布/试运行。
+
+---
+
+## 1. RC 验收总矩阵（49 行：P01–P40 + 子项 + 追加 A1–A6）
+
+> 列说明：**实现位置**=主要代码/路由/迁移/文档（WIP 标 `WIP`）；**后端/前端/数据库**=`✅/🟡/⬜/N/A`；**单元/集成/真实浏览器**=实际执行证据（`QA`=隔离 Real 栈，`CI`=GitHub Actions，`WIP`=未提交）；**安全检查**=独立复核/负向测试结论；**遗留问题**=缺口/失败/WIP；**Owner 依赖**=外部门禁；**Commit SHA**=主要已提交 SHA（WIP 另注）。
+> 证据简写：`PG`=`api:test:db`（隔离 PG）；`sec`=`apps/api/tests/security` 独立套件；`FE`=Vitest；`E2E`=`tests/e2e-real`；`SR`=SECURITY_REVIEW.md；`RCD`=RC_DEPLOYMENT_GUIDE；`T`=TEST_REPORT；`QA-0650`=QA 06:50 对齐消息。
+
+| 需求编号 | 验收标准摘要（原始需求） | 实现位置 | 后端完成 | 前端完成 | 数据库完成 | 单元测试证据 | 集成测试证据 | 真实浏览器证据 | 安全检查 | 遗留问题 | Owner 依赖 | Commit SHA | 最终验收状态 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| **P01** | U06/U07：响应式产品网格（桌面 4/5 列、平板/手机）、共享元素打开浏览、图库轮播/放大/触摸/键盘/减动效、订购 Drawer、返回恢复列表位置。 | `src/real/views/CustomerCatalogView.tsx`、`ProductGallery.tsx`、`customer-catalog.css`、`RealWorkspace.tsx` | ✅ | ✅ | N/A（复用 004） | FE：`round2Ui`、`customerI18nViews` 等（历史 55/778；WIP 63/849 未提交） | `catalogInventory`/`catalogVisibility`（23 文件全量中通过） | `real-catalog`/`real-orders`：`02d118a` 全量 41 pass/12 skip/0 fail；`39d6785` 有效 42 pass/11 skip；**`3ec8c35` 移动滚动 diff=71px；`2dff901` 已修，QA 实测 desktop 15.2s + mobile 35.4s 通过（严格 scrollY ±1），AT08 PASS，缺陷关闭** | 无阻断；预览/目录权限 `catalogV1`/visibility 回归通过 | 真机/减动效/读屏器未验（Owner/Env）；`2dff901` QA 复验通过（AT08 PASS） | 真实设备 Safari/Chrome（P39/AT49） | `e2440e6`、`6e5f8b2`、`74ad58c`（+`515dc78`、`3ec8c35`、`2dff901`） | COMPLETE |
+| **P01.1** | 购物车角标按不同 SKU 行数计（非 PCS）；Logo 从详情/订单/购物车回产品列表且保留筛选/滚动（AT-UX-01）。 | `src/utils/cartCount.ts`、`src/components/BrandLockup.tsx`、`RealWorkspace.tsx` | ✅ | ✅ | N/A | FE：`round2Ui`（SKU 行/角标/Logo） | `cartOrders` 等 | `real-catalog`/`real-orders`（`39d6785`/`02d118a` 通过） | 无阻断 | 真机未验；新增客户页面（P08/P32）回归随最终 QA | 真实设备 | `865401c`、`74ad58c` | COMPLETE |
+| **P02** | U08：最高管理员/经理真实客户视角只读预览（权限/品牌/价格投影、不冒充会话、不写购物车/订单/偏好）；可选预览企业范围受授权。 | `src/real/views/CataloguePreviewView.tsx`、`api/catalog/service.ts`（preview）、`i18n/customerLanguage.tsx` | ✅ | ✅ | N/A（009 语言；010 权限） | FE：`customerI18nViews`/`catalogVisibility` | `catalogInventory`（双企业/无权角色/禁用品牌/预览授权） | `real-catalog`（`74ad58c`、`39d6785`、`02d118a`）；QA P02.2 预览只读/多语言/不写偏好与购物车实测通过 | 预览权限/媒体/跨租户回归通过；无阻断 | 预览新定价/等级投影（3ec8c35）需最新 E2E 复跑；真实数据/真机 Owner | 真实设备；真实企业/价格资料（生产前） | `29e9917`、`74ad58c`、`3ec8c35` | COMPLETE |
+| **P02.1** | 首登改密提醒可跳过、账户级持久化、跨设备/重登仅账户设置提醒、改密后取消；R08-Q02 修订版。 | `mig/008_password_reminder.sql`、`api/auth/service.ts`、`src/auth/RealAuthGate.tsx`、`AccountSettingsView.tsx` | ✅ | ✅ | ✅（008） | FE：`round2Ui`/auth 组件 | `authRbac`（跳过/并发/旧会话撤销）、`passwordConcurrency` 33/33 | `real-p09-mfa`（真实 TOTP 下提醒跳过/改密）、`real-catalog`（`39d6785`/`02d118a`） | 无阻断；P09 2FA 接入后仍验证（无 bypass） | 真机未验；旧强制改密门禁已按修订移除 | 真实设备 | `562397d`、`f7ed4b7`、`39d6785` | COMPLETE |
+| **P02.2** | R09-S02：en/zh-CN/es/fr 四语言、英文回退、账户级偏好、预览独立、日期/国家/控件、错误/枚举/历史/备注、移动/a11y；新客户页面继承。 | `src/i18n/**`（工作树 597 键）、`mig/009`、`api/auth/routes.ts`（`PUT /api/auth/locale`）、客户视图；新客户面板（P18–P29） | ✅ | 🟡（新面板 E2E 进行中） | ✅（009） | FE：`customerI18n`/`customerI18nViews`/`customerPricing`/`customerTierProgress`、`customerLanguage`（`3ec8c35` 自述 63 文件/849 WIP；`06f4ffd` 48 客户测试） | `authRbac`（语言持久化/隔离/预览）、E2E i18n 8/8（02d118a） | QA `3ec8c35`：`real-p022-gaps` 通过、`real-p022-i18n` 8/8（02d118a）；**5 个 QA 原始缺陷已修并复测通过（39d6785）**；cart `reference total`/复数 `06f4ffd` 已修；`2dff901` 修复目录返回滚动/保留高度并增强 i18n 测试，E2E 待最新复跑；新客户页面（付款/物流/售后/经营）E2E 在跑 | 无阻断；错误码/缺键守卫测试 | 最新 HEAD 四语言全量 E2E 未一次性跑完；`real-catalog` 移动滚动 diff 待定位；长尾自由文本/业务资料 es/fr 回退；邮件/单据语言待 Owner | 邮件/正式单据语言（Owner）；真实设备（P39） | `c924aa4`、`9174d31`、`515dc78`、`39d6785`、`06f4ffd`、`3ec8c35`、`2dff901` | PARTIAL |
+| **P03** | 产品/SKU 多语言、包装/报关默认值与 SKU 覆盖、生效值/历史；字段前后值/操作者；客户投影按语言回退。 | `api/catalog/service.ts`、`api/productImports/**`、`mig/010`（`product_translations`/`product_packaging_defaults`/`sku_packaging_overrides`/`catalog_change_events`）、`AdminCatalogView.tsx` | ✅ | ✅（面板） | ✅（010） | FE：`adminCatalog`、`catalogV1` 相关 | `catalogV1` 5/5（翻译/风格/包装报关/生效值/历史）；`catalogInventory` 28/28 适配 | `real-catalog` 产品创建/发布基础链路；`real-v1-catalog-ops` 4/4（图片/导入/盘差）——**包装/报关/多语言字段无专项 E2E 断言** | 无阻断；`catalogV1`/发布条件回归 | 包装/报关字段 UI 无专项 Real E2E；包装/报关是否发布必填待 Owner 配置；真实商品资料待录入 | 真实包装/报关/出口资料（P26/生产） | `924bc8d`、`515dc78`、`39d6785` | PARTIAL |
+| **P04** | 图片工作台：拖拽/粘贴/多选、文件名匹配款号/SKU、人工确认绑定、角度/颜色/主图/排序/替换删除/历史；上传安全与发布条件。 | `api/catalog/service.ts`、`api/media/storage.ts`、`AdminCatalogView.tsx`、图片工作台组件（`v1Admin`）、`mig/010` | ✅ | ✅ | ✅（010） | FE：`adminCatalog`、`mediaStorage` 单测 | `catalogV1`、`catalogInventory`（媒体/主图/排序/软删除/权限） | `real-v1-catalog-ops` 4/4（图片工作台）；`real-catalog`（上传/主图/发布，`39d6785`） | `mediaStorage`/上传类型/大小/路径/私密附件负向（跨租户/媒体鉴权）；无阻断 | 未使用 `/media/batches` 持久化队列（UI 匹配→确认→上传）；XLSX/大图/批量真实浏览器待补；孤儿清理历史引用待验 | 真实图片容量（P38）；真实设备 | `924bc8d`、`515dc78`、`39d6785` | PARTIAL |
+| **P05** | 产品 CSV/XLSX 导入：标准模板、新增/更新、差异预览、错误行/列、权限（价格/发布）、版本冲突、幂等、整批原子、已发布保持。 | `api/productImports/**`、`public/templates/product-import-v1.xlsx`、`AdminCatalogView.tsx` 导入面板、`mig/010` | ✅ | ✅ | ✅（010） | FE：`inventoryImport`、导入组件测试 | `catalogV1`（预览/差异/错误行/权限/幂等/过期/原子/已发布保持） | `real-v1-catalog-ops` 4/4（CSV 导入原子提交+公式错误拦截）；`real-catalog` 模板下载/提交 | 无阻断；导入权限/公式注入负向（`catalogV1`/安全） | XLSX 解析真实浏览器待补；真实模板字段/真实数据 Owner 校验；大文件/行数（P38） | 真实产品资料/模板字段（Owner） | `924bc8d`、`515dc78`、`39d6785` | PARTIAL |
+| **P06** | 独立录入/发布/图片/价格权限；发布=主图+每个可售色图；字段/图片/发布历史；旧路由/导入不能绕过。 | `api/catalog/{routes,service}.ts`、`api/auth/session.ts`、`mig/010` 权限、`AdminCatalogView.tsx`（PublishChecklist/历史） | ✅ | ✅ | ✅（010） | FE：`adminCatalog`、权限组件 | `catalogV1` 5/5、`catalogInventory`（发布/最后 SKU/并发/媒体） | `real-catalog`（发布条件/每 SKU 绑图/主图）；`real-v1-catalog-ops` 4/4 | 无阻断；保留旧错误码兼容；`business_admin` `catalog.read` 后媒体只读 200 旧断言已适配 | 历史 UI 仅汇总/弹窗；权限拆分专项 E2E 不完全（由 `catalogV1` + 安全测试覆盖）；旧 `catalog.manage` 兼容 | 真实人员/授权名单（生产） | `924bc8d`、`515dc78`、`39d6785`、`3ec8c35` | PARTIAL |
+| **P07** | 手工库存/导入权限 `inventory.adjust`；盘亏记录差异、低于预留冻结 SKU、保留锁定、不伪造库存；冻结阻断购物车/提交/方案/接受/确认；释放/解冻。 | `api/inventory/service.ts`、`api/catalog/**`（冻结校验）、`InventoryView.tsx`、`mig/010`（`inventory_discrepancies`/`inventory_sku_freezes`） | ✅ | ✅ | ✅（010） | FE：`warehouseInventory`、库存组件 | `catalogV1`、`catalogInventory`（调整/导入/并发/既有约束） | `real-v1-catalog-ops` 4/4（盘差记录/关闭）；`warehouse-registration`（历史） | 无阻断；盘亏不伪造库存（DB 约束保留）；冻结阻断回归 | 盘差/冻结 **outbox 通知未接**；`RESOLVED` 依赖 P29 更正单（当前 Dismiss/Release）；冻结与出库并发专项待补强 | 真实盘点流程（UAT） | `924bc8d`、`515dc78`、`39d6785` | PARTIAL |
+| **P08** | 统一 OrderDrawer 外壳（内部+客户，6 分节/扩展点、URL 深链接、关闭恢复筛选/滚动、固定状态/操作、权限重验）；4B-06 回归。 | `src/real/views/OrdersView.tsx`、`src/real/components/v1/**`、`src/real/views/v1Finance/`、`src/real/views/v1Fulfillment/`、`api/orders/{routes,dto}.ts` | ✅ | ✅（新分节面板已随 `a247056`/`be65b07` 提交；E2E 待复跑） | N/A（复用 007/011/012/013） | FE：`ordersDrawer`、`v1OrderDrawer`、`v1OrderPricing` 878 行、`v1BelowFloorApprovals` 706 行（`be65b07` 提交） | `orderConfirmation` 32/32、`p15PricingChain` 6/6、`p11Orders` 2/2、`p24P29Fulfillment` 2/2 | `real-orders`/`real-order-confirmation`（`39d6785`/`02d118a` 通过）；**`3ec8c35` 移动滚动 diff=71px（`2dff901` 已修，QA AT08 判 PASS 已由 QA 实测通过）；`be65b07` 新财务/履约/单据/售后分节：QA 页面/权限/导出/入口 PASS，完整出库/签收/PDF/售后审批链 NOT_RUN** | 无阻断；客户 DTO 脱敏（`orderConfirmation` 内部原因不泄露） | 全量 81 项 E2E 已通过（56 pass/25 skip/0 fail）；clean 单测/PG 已通过；新分节面板仅页面/权限/入口/导出验证，完整链路未跑；BELOW_FLOOR/代操作浏览器审批未跑 | 真实设备；真实外部资料（Panel 数据） | `515dc78`、`39d6785`、`3ec8c35`、`a247056`、`be65b07`、`2dff901` | PARTIAL |
+| **P09** | 强制内部 2FA（真实 TOTP/无后门）、客户自愿、一次性恢复码、12/15 密码策略、内部 0.5h/12h 会话、轮询不续期、会话撤销、step-up（绑定/一次性/防重放）、管理员 MFA 重置/受控恢复。 | `api/security/**`、`api/auth/**`、`mig/011`、`mig/015`、`RealAuthGate.tsx`、`AccountSettingsView.tsx`、安全中心 UI | ✅ | ✅ | ✅（011/015） | FE：MFA/安全中心组件；API 单测 `security*` | `p09Security` 11/11、`authRbac` 16/16、`passwordConcurrency` 33/33、`stepUpBinding` 6/6、`httpHardening` 7/7、`runtimeGuard` 3/3、`runtimeLeastPrivilege` 6/6 | `real-p09-mfa`：`39d6785` 1 pass/1 skip（desktop 真实 enroll/恢复码/重放拒绝）；RC 栈 `0fc04f4` 1 pass/1 skip；**`3ec8c35` 签名 CSRF 后待 QA 复跑** | SR：通过（H-1 已修；step-up 绑定 015；MFA secret 列权限收紧）；无阻断 | 移动端首次绑定/恢复码仅 desktop 覆盖；R09-Q14 真实受控恢复流程/责任人 Owner；最新 CSRF 变更后 E2E 待复跑 | 2FA 恢复责任人/受控服务器；真实设备 | `32bea53`、`39d6785`、`3ec8c35`、`58097a2` | PARTIAL |
+| **P10** | RBAC/角色权限授予撤销（step-up/撤会话/审计）、员工账户（经理仅销售/不可提权）、客户档案+开户申请/审批/拒绝重提/一次性临时密码、停用恢复、归属转交与历史、客户只读范围。 | `api/admin/**`、`api/auth/**`、`api/companies/**`、`api/sales/**`、`mig/011`、团队/客户申请 UI | ✅ | 🟡（员工页边界/客户档案沿旧页；权限矩阵只读） | ✅（011） | FE：团队/客户申请组件 | `p10Rbac` 3/3、`authRbac` 16/16、`cartOrders`（归属/在途通知） | `real-v1-ops-finance`（team validation/workbench/权限）在 `3ec8c35` 首轮超时，QA 修复中；`real-customers`（`39d6785`/`02d118a` 通过） | SR：P11 代操作复核通过（P10 权限基础）；无阻断 | 员工页部分边界/客户档案创建沿旧 Customers 页；权限矩阵只读；无独立代操作 UI；最新 E2E 待复跑 | 真实初始人员/授权名单（生产） | `32bea53`、`39d6785` | PARTIAL |
+| **P11** | 多买方独立授权/撤销/重授不复活；管理员代操作（`orders.operate_on_behalf`、真实 actor/被代理/原因/step-up、不能代买方接受、不绕状态/金额/库存/验收/租户）；订单逻辑删除/归档/审批/保留证据。 | `api/orders/{access,proxyService,planService,confirmationService,reservationService,routes}.ts`、`api/orders/proxyAudit.ts`、`mig/011`、`ApprovalsView.tsx`/`OrdersView.tsx` 删除归档 UI | ✅（proxy/逻辑删除/多买方已提交 `be65b07`） | ✅（删除归档 + 代操作 UI 已提交；E2E 待复跑） | ✅（011） | FE：`v1AdminProxy` 618 行、`ordersDrawer` 等（`be65b07` 提交；WIP 自述 879 前端测试未在 clean 复跑） | `p11Orders` 2/2、`p11AdminProxy` 3/3、`p11ProxySecurity` 4/4（均已随 `be65b07` 提交；提交自述 merged 11 files/119）、`orderConfirmation` 32/32 | QA `2dff901`：`real-v1-ops-finance` order-deletion 页面/权限 PASS；`real-v1-proxy-approvals` UI 冒烟 PASS（proxy banner/无买方接受/审批工作台）；完整 step-up 删除/代操作全链 NOT_RUN | SR：P11 代操作独立复核通过（买方接受 403 `customer_only_action`+审计；不绕金额/库存/状态/验收/租户）；负向 4/4 | **AT02/AT33 已判 PASS（自动）**；代操作 UI 冒烟通过；BELOW_FLOOR 浏览器审批与完整 step-up 删除执行 NOT_RUN；`p11ProxySecurity` 未覆盖“有效 step-up 后业务失败回滚”（R-10）；占位回填/安全确认后可升 COMPLETE | 无（Owner 审计保留/隐私删除口径） | `32bea53`、`39d6785`、`be65b07` | PARTIAL |
+| **P12** | 基础价/底价编辑独立权限；经理可改底价（step-up+admin 必达通知，不需上级审批）；历史；自动触底阻止与例外；变更不重写历史成交/审批；确认复验。 | `api/pricing/**`、`api/orders/pricing.ts`、`mig/011`、`BasePricesView.tsx`、`PricingWorkbenchView.tsx`、`v1Pricing.ts` | ✅ | ✅（BasePrices/定价工作台） | ✅（011） | FE：`v1Pricing` 13、`ordersPricing` 等（WIP） | `pricingV1` 3/3、`p15PricingChain` 6/6（底价上调复验）、`orderConfirmation` 32/32 | `real-v1-pricing` 3/3（底价 step-up、销售权限）；基础价编辑/历史专项 E2E 未单列 | SR：P15/BELOW_FLOOR 通过；底价 step-up/历史/通知审计；无阻断 | 底价/基础价按值幂等未建；底价/基础价专项 E2E 待最新复跑；**改底价 admin 必达通知事件名错配 → 死信（G-24）**；真实价格/底价 Owner；pricing 策略历史无 diff | 真实价格/底价/等级（生产）；3C 未决口径（LEGACY） | `39d6785`、`07eabc5`、`3ec8c35` | PARTIAL |
+| **P13** | 等级 CRUD（门槛递增/折扣/停用替代迁移/历史）；核销/线下采购/退款/冲销自动晋升/保级/无采购降级（可配置 12/18/12）；客户等级进度/距下一级/降级条件；客户可见。 | `api/pricing/{routes,service,customerTier,customerTierRoutes}.ts`、`api/finance/core.ts`（recalculateCompanyTier）、`mig/011`、`TiersView.tsx`、`CustomerTierProgressPanel.tsx` | ✅ | ✅（管理端 Tiers + 客户进度） | ✅（011） | FE：`v1Pricing`、`customerTierProgress` 302 行测试（3ec8c35） | `pricingV1` 3/3；`finance` 13/13（AT34 晋升/保级/退款）；`p13TierLifecycle` 3/3（已随 `be65b07` 提交；无历史/线下晋升/订单晋升/退款保级/19 月降级/12 月间隔/13 月再降/platinum/阈值 6/3） | `real-v1-pricing` 3/3（等级/促销/例外 step-up/试算）；客户等级进度 E2E 待跑 | SR：P13 通过（tier CRUD 权限、customerTierRoutes 仅自身 company）；无阻断 | **`p13TierLifecycle` 已提交，但全量 23 文件一次跑曾 2 例瞬时失败（单跑 3/3），须在 `be65b07` 复跑全绿**；手续费是否计等级/无采购口径 LEGACY-VERIFY（当前不计）；客户进度 E2E 待跑；生命周期 E2E 未单列 | 真实等级/价格数据；LEGACY 口径确认（Owner） | `39d6785`、`3ec8c35`、`be65b07` | PARTIAL |
+| **P14** | 限时促销（固定单价/比例→单价、范围、窗口、非重叠、上限/叠加）；底价例外（admin+step-up、范围/期限/额度）；促销过期保留参考价；确认复验。 | `api/pricing/**`、`api/orders/pricing.ts`、`mig/011`、`PromotionsView.tsx`、`FloorExceptionsView.tsx` | ✅ | ✅ | ✅（011） | FE：`v1Pricing` 13 | `pricingV1` 3/3、`p15PricingChain` 6/6、`orderConfirmation` 32/32 | `real-v1-pricing` 3/3（等级/促销/低价例外 step-up、试算） | SR：P15/BELOW_FLOOR 通过；例外仅 admin+step-up；无阻断 | 促销仅 SKU 范围；策略历史无 diff；促销过期/叠加/上限的 3C 原文核验未关闭（LEGACY，Owner 确认前保守默认）；最新 E2E 待复跑 | 真实促销/3C 规则确认（Owner） | `39d6785`、`07eabc5`、`3ec8c35` | PARTIAL |
+| **P15** | 统一价格引擎全链路：目录/购物车/提交/方案/确认；不可变定价快照；底价/BELOW_FLOOR 审批（admin+step-up）与接受/确认复验；旧 4B-05 兼容；促销过期保留参考价；不绕审批/接受。 | `api/orders/pricing.ts`（813 行）、`planService/confirmationService/approvalService/dto/routes`、`api/cart/service.ts`、`api/catalog/service.ts`、`mig/011`、`CustomerPriceDisplay`/`customerPricing`；**WIP**：`v1OrderPricing`/`v1BelowFloorApprovals`/`OrdersView`/`ApprovalsView` 定价 UI | ✅（后端已接单链路） | ✅（客户有效价 `3ec8c35`；管理端 BELOW_FLOOR/订单定价 UI 随 `be65b07` 提交；E2E 待复跑） | ✅（011） | FE：`customerPricing` 473 行、`v1OrderPricing` 878 行、`v1BelowFloorApprovals` 706 行（`be65b07` 提交；WIP 自述 879 前端测试未在 clean 复跑） | `p15PricingChain` 6/6、`pricingV1` 3/3、`orderConfirmation` 32/32、`cartOrders` 20/20（兼容） | `real-v1-pricing` 3/3（底价/等级/促销/例外/试算）；`real-order-confirmation` 真实订单 PRICE_CHANGE 审批→接受→确认 E2E 通过（历史）；**BELOW_FLOOR 浏览器审批（原因+step-up）NOT_RUN**（PG `p15PricingChain`+`v1BelowFloorApprovals` 覆盖）；`2dff901` 全量占位待回填 | SR：P15 通过（admin+step-up+确认/验收复验；客户 DTO 不含底价/例外内部字段）；无阻断 | 管理端 UI 已提交；AT12/AT13/AT14 已判 PASS（自动）；BELOW_FLOOR 浏览器审批未跑；无独立安全 E2E（R-11）；促销过期/叠加/舍入 LEGACY；全量 81 项 E2E 已通过（56 pass/25 skip/0 fail） | 真实价格/底价/促销/等级；3C 口径（Owner） | `3ec8c35`、`be65b07` | PARTIAL |
+
+| **P16** | 事务性 outbox/worker；站内分类消息/未读/倒序/已读/偏好/深链接再鉴权/客户通知；销售/管理待办工作台；转交后旧负责人不可见；必达通知。 | `api/notifications/**`、`api/workers/**`、`api/intelligence/workbench*`、`mig/011`、`RealTopbar.tsx`/`RealSidebar.tsx`、消息中心/工作台 UI | ✅ | ✅ | ✅（011） | FE：通知/工作台组件；API 单测 `notifications-*`/`workbench`（历史 245 单测口径） | `notifications` 13/13、`p30P35`（`be65b07` 提醒/适配器）、`p28AfterSalesNotify` 2/2、`p10Rbac`/`cartOrders` 转交 | `real-v1-ops-finance`（workbench/notifications/security+audit）`3ec8c35` 首轮超时，QA/前端修复中；`real-v1-catalog-ops` 销售只读 | SR：通知 SSRF/脱敏/生产禁用（适配器）通过；深链接再鉴权/转交隔离在 `notifications` 覆盖；无阻断 | 跟进到期提醒（`followupReminders`）、售后通知（`p28AfterSalesNotify`）、告警生产者（`alertProducers`）已随 `be65b07` 提交；**改底价必达通知事件名错配 → 死信（G-24）**；客户安全文案并入主词典（P09）；真实渠道 Owner；最新 E2E 待复跑 | 真实 WeCom/SMTP/WS 外发（P33/P34/AT38–40） | `39d6785`、`07eabc5`、`be65b07` | PARTIAL |
+| **P17** | 商业/权限/库存/并发专项回归：底价/促销/例外/盘亏/导入/买方撤销/权限撤销/转交/冻结-出库/更正/等级竞态；旧测试不弱化。 | 测试域：`p15PricingChain`、`p11ProxySecurity`、`p29AnomaliesConcurrency`、`p13TierLifecycle`、`p30P35`、`sec` 套件、`orderConfirmation`/`cartOrders`/`finance` | N/A（专项测试） | N/A | N/A | — | PG：安全侧 23 文件全量 **22/23、218/220**（唯一失败 `p13TierLifecycle` 2 例，单跑 3/3 通过，判定 WIP/共享库竞态；`be65b07` 已提交，待复跑全绿）；`p29AnomaliesConcurrency` 2/2、`p11ProxySecurity` 4/4、`p13TierLifecycle` 3/3（`be65b07` 提交）；`stepUpBinding` 6/6 | 无独立 E2E | SR：并发/越权/step-up 负向多数覆盖；无阻断 | **无专门 P17 并发矩阵**；p13 瞬态失败须在 `be65b07` 全量复跑归零；冻结-出库/已出库后退款冲销/更正并发已增测试（p29/p15/p11/p13），仍需真实 UAT | 无 | 测试随 `3ec8c35`+WIP | PARTIAL |
+| **P18** | 财务授权/范围；银行账户掩码；收款凭证/多笔到账/唯一流水/幂等；分配（不自动跨单）；凭证私有存储/鉴权下载；客户/未授权拒绝；客户脱敏 DTO。 | `api/finance/**`、`mig/012`、`FinanceWorkbenchView.tsx`、`v1Finance.ts` | ✅ | ✅ | ✅（012） | FE：`v1FinanceApi` 489 行、`financeWorkbench` | `finance` 13/13（权限/流水唯一/幂等/凭证/范围/客户脱敏）；`p30P35`/`exportSecurity` 部分 | `real-v1-ops-finance`：银行账户/财务权限 API 探测通过；完整财务工作台 E2E 进行中（2 项超时修复中）；P23 导出已知失败（`be65b07` 已修待复测） | SR：财务权限/越权/凭证访问/审计通过；无阻断 | 真实银行/真实凭证 UAT 未做；财务页面 E2E 未全绿；P23 导出运行期权限缺陷（`be65b07` 已修，待 QA 复测）影响财务导出链 | 真实银行流水/凭证（UAT）；真实费率（生产） | `39d6785`、`07eabc5`、`a247056` | PARTIAL |
+| **P19** | 手续费申请/经理审批、整单核销（goods+fee）、采购/业绩台账、等级重算、履约锁、必达 outbox、同事务回滚；重复/并发/金额边界。 | `api/finance/**`（core/settlement/ledger）、`mig/012`、`mig/011` outbox、`FinanceWorkbenchView.tsx` | ✅ | ✅ | ✅（012） | FE：`financeWorkbench`/`v1FinanceApi` | `finance` 13/13（含故障注入同事务回滚、重复到账、AT19 6000+3975+25、超付、台账）；`p15PricingChain`/`orderConfirmation` 兼容 | `real-v1-ops-finance` 财务工作台 E2E 进行中；核销→履约锁→出库跨页 E2E 未跑 | SR：P19 财务原子/step-up/越权经 `finance`/`p30P35`/安全套件复核；无阻断 | 等级自动决策在 finance/core 仅重算当前等级（P13 已补周期）；真实银行/费率 UAT；E2E 未全绿 | 真实费率/等级/退款流程（UAT）；LEGACY 超付/手续费口径 | `39d6785`、`07eabc5`、`a247056` | PARTIAL |
+| **P20** | 超付单列/退款申请→admin step-up 批准→财务实退；GOODS/OVERPAYMENT 区分；实退才冲减；超付不冲采购/不形成余额；保守默认阻断超付出货；重复/错金额/重放拒绝。 | `api/finance/**`（refunds）、`mig/012`、`FinanceWorkbenchView.tsx` 退款/审批、`StepUpDialog` | ✅ | ✅ | ✅（012） | FE：`financeWorkbench`/`v1FinanceApi` | `finance` 13/13（退款审批/实退/重复/超付/跨月/台账）；`stepUpBinding` 6/6（绑定列触发器）；`p11ProxySecurity` 部分 | `real-v1-ops-finance` 退款流程 E2E 待跑（首轮超时修复中）；`step-up` 真实浏览器在 `real-v1-pricing` 有验证，退款 step-up 未单列 | SR：退款审批/执行分离、step-up 绑定、金额/重放负向通过；无阻断 | 超付前发货 LEGACY（当前保守阻断，待 Owner 确认）；真实退款流程 UAT；退款 step-up E2E 待补；最新全量待复跑 | 真实退款流程（UAT）；Owner 确认超付前发货/退款口径 | `39d6785`、`07eabc5`、`a247056` | PARTIAL |
+| **P21** | 结算/收款冲销追加反向、不改原流水；不再结清冻结/异常；抽查独立于正常发货、异常冻结/解除；已出库进异常队列；并发与出库互斥。 | `api/finance/**`（reversals/reviews/anomalies）、`api/orders/riskFreezes`、`api/fulfillment` 出库校验、`mig/012` | ✅ | ✅ | ✅（012） | FE：`financeWorkbench` | `finance` 13/13（冲销/抽查/异常/冻结）；`p29AnomaliesConcurrency` 2/2（`be65b07` 提交） | `real-v1-ops-finance` 财务/异常 E2E 进行中；**已出库后退款/冲销进异常队列的跨模块真实联验未跑** | SR：冲销/抽查/冻结/step-up 通过；部分出库冻结链在 `p29`（WIP）覆盖 | 已出库后退款/冲销异常队列联验待补强（`p29` 已增异常/并发测试）；真实出库联合 UAT；E2E 未全绿 | 真实财务异常处置（UAT）；LEGACY >312h/部分出库 | `39d6785`、`07eabc5`、`a247056` | PARTIAL |
+| **P22** | 线下采购申请/经理审批/去重/原归属/双台账；跨月退款归属原业务员/当期；防重复扣减；等级重算；客户活跃/无采购口径可配置。 | `api/finance/**`（offline/purchase/performance）、`api/pricing/customerTier*`、`mig/012`、`FinanceWorkbenchView.tsx` 线下采购 | ✅ | ✅ | ✅（012） | FE：`financeWorkbench`/`v1FinanceApi` | `finance` 13/13（线下审批/去重/自审拒绝/跨月归属/等级重算）；`p13TierLifecycle`（WIP 3/3） | `real-v1-ops-finance` 线下采购/台账 E2E 按域进行中；未单列 | SR：线下采购权限/台账/跨月归属经 `finance`/`p30P35` 复核；无阻断 | 客户活跃阈值/无采购等级口径 LEGACY-VERIFY；真实线下凭证 UAT；E2E 未全绿 | Owner 确认 18/12 月无采购/手续费等级/活跃口径；真实线下政策 | `39d6785`、`07eabc5` | PARTIAL |
+| **P23** | 财务工作台 8 子页/逐单对账/台账；CSV/XLSX 导出（权限/范围/列/公式注入/幂等/过期/归属重验/下载）；客户公开付款面板/脱敏；真实浏览器导出/下载/step-up。 | `api/finance/{exports,routes}.ts`、`api/analytics/exportFiles.ts`（`be65b07`）、`FinanceWorkbenchView.tsx`、客户付款面板（`v1Ops`/v1Finance） | ✅ | ✅ | ✅（012/014） | FE：`financeWorkbench`/`v1FinanceApi`/`customerTransactionPanels` | `finance` 13/13；`exportSecurity` 4/4、`p30P35` 8/8（`be65b07` 提交）；`v1FinanceApi` 489 行 | **已修复并 QA 复测通过**：`be65b07` 改 completion 不更新 `params`/确定性 fileName；QA `2dff901` 实测 CSV（UI 创建+下载）与 XLSX（API 创建→completed→真实 PK 下载）、其他内部用户 404（QA 实测 CSV/XLSX/404 通过）；财务页/权限/导出 E2E PASS；**AT36 FAIL 主因是 P30/P31 UI 未挂载，非 P23 导出** | SR：导出权限/公式注入/归属重验/路径穿越/审计导出经 `exportSecurity`/`p30P35` 复核；无阻断 | **P23 导出缺陷已修复并 QA 复测关闭**（QA 已实测）；财务核销/退款 step-up/冲销等深链浏览器未全跑（PG/组件覆盖）；客户付款记录真实浏览器/UAT；真实银行 UAT；`finance.read` 限制提示 | 真实银行/财务导出格式（UAT）；真实客户数据不可用于测试 | `39d6785`、`07eabc5`、`a247056`、`be65b07` | PARTIAL |
+| **P24** | 分仓实际出库（独立 `fulfillment.dispatch`、≤未履约锁定、on_hand/reserved 原子扣减、幂等/重试、全仓完成整单已发货）；出库前复查结清/冻结/单据/库存；冻结-出库并发；停用受控履约。 | `api/fulfillment/**`、`api/orders/{confirmationService,reservationService}` 履约锁、`mig/013`、`FulfillmentWorkbenchView.tsx`/`FulfillmentOrderPanel.tsx` | ✅ | ✅（面板；E2E 待复跑） | ✅（013） | FE：`fulfillmentWorkbench`、`v1FinanceApi` | `p24P29Fulfillment` 2/2、`p24P26DocumentsPdf` 2/2、`p29AnomaliesConcurrency` 2/2（`be65b07` 提交）、`orderConfirmation` 32/32 | QA `real-v1-ops-finance` 履约页/权限/入口 PASS；分仓出库/整单已发货 E2E 未跑 | SR：P24–P29 通过（独立 step-up、原子函数、下载范围/草稿 409、PUBLIC REVOKE）；1 项 SoD 观察待 Owner 确认 | 真实仓库/出库 UAT；冻结-出库并发专项部分由 `p29` 覆盖；出库异常自动发现/损失登记已随 `be65b07` 提交（`fulfillment/anomalies.ts`），E2E 未跑；**真实 runtime 路径受 G-07 影响（出库锁 `order_reservation_lines` UPDATE、幂等收尾 `v1_action_idempotency` UPDATE 缺失）**；E2E 未全绿 | 真实仓库操作（UAT）；真实出库/冻结口径（Owner） | `07eabc5`、`43db468`、`a247056`、`be65b07` | PARTIAL |
+| **P25** | 装箱：整箱/尾箱/混装、箱号/尺寸/唛头/数量/毛净重/CBM、实际称重优先、默认→SKU 覆盖→实际快照、不反写产品；合计匹配出库/订单。 | `api/fulfillment/**`、`mig/013`（`packing_cartons/items`）、`PackingEditor.tsx` | ✅（简化：013 无 measuredWeight/description 列） | ✅ | ✅（013） | FE：`fulfillmentWorkbench`/`PackingEditor` | `p24P29Fulfillment` 2/2（装箱/合计/锁定/事件/审计） | 装箱 E2E 未单列（页面/入口 PASS） | SR：P24–P29 通过；无阻断 | 简化：`measuredWeight`/`description` 未落库/未返回；**重新保存装箱受 G-07 影响（`packing_cartons` DELETE 缺失）**；真实称重/装箱验收待 UAT；E2E 待补 | 真实装箱/称重资料（UAT）；真实模板 | `07eabc5`、`43db468`、`a247056` | PARTIAL |
+| **P26** | 运输方式必需单据；PI/CI/PL 生成/出具/发布/版本冻结/改版；模板变量插值（受控、安全转义）；CI 金额校验；客户仅下载本企业已发布单据；模板/默认资料权限分离；报关打印。 | `api/fulfillment/{documentRender,pdf,templateVars,service,routes}.ts`、`mig/013`、`DocumentsOrderPanel.tsx`、模板管理 UI | ✅（PDF 已落盘） | ✅ | ✅（013） | FE：`fulfillmentWorkbench` 文档面板 | `p24P26DocumentsPdf` 2/2、`templateRendering` 5/5、`p24P29Fulfillment` 2/2 | 单据生成/下载 E2E 未跑；后端 PDF 内容/版本/权限已测 | SR：P26 PDF/模板/海关打印通过（受控变量、注入拒绝、单遍转义、下载范围/草稿 409）；无阻断 | 真实模板/出口/银行资料 Owner；**真实 runtime 单据规则 PUT/文档生成/签发受 G-07 影响（`document_required_rules` DELETE、`v1_action_idempotency` UPDATE 缺失）**；PDF 用 WinAnsi（CJK 回退，HTML 保留 Unicode）；发布通知/邮件未接；客户下载 E2E 待补 | 真实 PI/CI/PL 模板、公司/银行/出口/报关资料（Owner） | `07eabc5`、`43db468`、`87578a3` | PARTIAL |
+| **P27** | 负责业务员物流更新/历史；客户时间轴/公开物流单据；客户确认收货或业务员凭签收证据完成（不自动完成）；出货逾期提醒不释放；各仓完成才已发货。 | `api/fulfillment/**`、`api/orders`、`mig/013`（`order_logistics`/`delivery_evidence`）、`FulfillmentOrderPanel.tsx`、`fulfillment/reminders.ts`（`be65b07`） | ✅ | ✅ | ✅（013） | FE：`fulfillmentWorkbench`/客户时间轴 | `p24P29Fulfillment` 2/2（物流/证据/内部签收/客户确认/完成/审计/outbox）；`p28AfterSalesNotify`（WIP） | 物流/签收 E2E 未单列（页面/入口 PASS） | SR：P24–P29 通过；无阻断 | 出货逾期扫描/提醒已随 `be65b07` 提交（`overdue-scan`），测试/E2E 待复跑；**真实 runtime 物流/签收受 G-07 影响（幂等收尾）**；客户确认收货账户口径待 Owner；真实物流/签收资料 UAT；E2E 待补 | 真实物流/签收资料；确认收货账户口径（Owner） | `07eabc5`、`43db468`、`a247056`、`be65b07` | PARTIAL |
+| **P28** | 售后登记（原订单/SKU/类型/问题数量/实际完成/原因/责任待定→经理确认/附件/状态）；退货实际验收入库；换货/补发实扣不增销售；按 SKU/类型/业务员/责任统计且不重复；客户公开视图。 | `api/fulfillment/**`（after-sales）、`api/notifications` 事件（`be65b07`）、`mig/013`（`after_sales_cases/lines/events`）、`AfterSalesView.tsx`/`AfterSalesOrderPanel.tsx` | ✅ | ✅ | ✅（013） | FE：`fulfillmentWorkbench` | `p24P29Fulfillment` 2/2（登记/责任/状态/事件/统计/客户公开）；`p28AfterSalesNotify` 2/2（`be65b07` 提交） | QA 售后视图/校验/统计入口 PASS；客户售后公开 E2E 未跑 | SR：P24–P29 通过；售后通知经 `p28`（WIP）；无阻断 | 售后通知/提醒已随 `be65b07` 提交（`p28AfterSalesNotify` 2/2），E2E 待复跑；**真实 runtime 售后/签收/异常收尾受 G-07 影响**；客户附件未做；真实退换补发 UAT；售后页 E2E 待复跑 | 真实售后流程/责任口径（UAT） | `07eabc5`、`43db468`、`a247056`、`be65b07` | PARTIAL |
+| **P29** | 出库/库存/售后更正：经理审批+独立库存执行+admin 通知；5 类 lineKind、证据、step-up、自批限制、幂等、ledger/原子函数；售后联动、REVERSE_DISPATCH、差异关闭/释放；异常/损失/冻结；出库异常自动发现与并发。 | `api/fulfillment/**`（service/shared）、`api/orders/riskFreezes`、`mig/013`（`inventory_correction_requests/lines/ledger`）、`CorrectionsPanel.tsx` | ✅ | ✅ | ✅（013） | FE：`fulfillmentWorkbench`/`CorrectionsPanel` | `p24P29Fulfillment` 2/2、`p29AnomaliesConcurrency` 2/2（`be65b07` 提交）、`stepUpBinding` 6/6 | QA 更正面板/申请/权限 PASS；异常/损失登记 E2E 未跑 | SR：P24–P29 通过（step-up、自批限制、原子函数、downloaded 范围）；R-2 admin 可自批/自执行 SoD 观察待 Owner | 异常/损失登记已随 `be65b07` 提交（`fulfillment/anomalies.ts`）；出库错误自动发现/损失登记/冻结-出库并发专项已增测试（p29 2/2），仍需真实验收；**真实 runtime 路径受 G-07 影响（`inventory_correction_requests` INSERT 缺 `status`、`order_reservation_lines` UPDATE、`v1_action_idempotency` UPDATE）**；E2E 待复跑；真实 UAT 未做 | 真实异常/证据/审批流程（UAT）；Owner 确认 R-2 SoD 口径 | `07eabc5`、`43db468`、`a247056`、`be65b07` | PARTIAL |
+
+| **P30** | 经理/管理员经营 Dashboard：overview/orders/customers/skus/inventory/performance/after-sales；真实 SQL、权限先于聚合、范围隔离、口径说明、分页/下钻、导出；销售仅本人+团队排名。 | `api/analytics/**`（`be65b07` 提交全量：`service/routes/reports/exports/exportFiles`）、`mig/014`、`src/real/views/v1Analytics/**`（WIP，**未挂载**） | ✅（`be65b07` 提交全量聚合/导出） | ⬜（Dashboard 未挂载，WIP；QA 确认 NOT_IMPLEMENTED） | ✅（014；部分） | FE：`v1Analytics`（WIP untracked，无提交） | `p30P35` 8/8（`be65b07` 提交，含分析/导出/审计导出）；QA 真实会话 `analytics/overview` 200；未逐端点 fuzz | **FAIL（AT36 部分）**：QA `2dff901` 真实会话 `/api/admin/analytics/overview`、`sales-targets` 等 200，但 **Dashboard 无导航/tab（NOT_IMPLEMENTED）**，经营端到端浏览器未完成 | SR：P30/P31/P32 通过（权限先于聚合、范围隔离、导出公式注入/归属/路径校验、no-store）；无阻断 | **P30 Dashboard UI 为 WIP 未挂载（`v1Analytics/`）→ AT36 FAIL**；指标口径/业务时区待 Owner；缺历史 N/A；真实数据规模未验 | 业务时区/指标口径确认（Owner）；真实数据规模（P38） | `39d6785`、`07eabc5`、`be65b07`（+WIP `v1Analytics/`） | PARTIAL |
+| **P31** | 销售目标（月/季/年）与达成率；个人净业绩/团队排名（不泄露他人明细）；客户跟进/下次联系提醒/内部与客户可见备注+版本历史/转交隔离；客户活跃/沉睡阈值与分类。 | `api/intelligence/**`（targets/followups/notes/reminders）、`api/analytics/**`、`mig/014`、`v1Analytics/`（WIP，未挂载） | ✅（目标/排名/跟进/备注/提醒已随 `be65b07` 提交） | ⬜（P31 UI 为 WIP 未挂载；QA 确认 NOT_IMPLEMENTED） | ✅（014；部分） | FE：WIP（`performanceFollowups` 未提交） | `p30P35` 8/8（`be65b07` 提交：目标/排名不泄露他人明细/跟进/备注/提醒）；`p13TierLifecycle` 3/3；QA 真实会话 `sales-targets` 200 | **FAIL（AT36 部分）/NOT_RUN（AT37 部分）**：目标/排名/跟进 UI 未挂载；后端 API 200 | SR：P30/P31 通过（范围隔离/不泄露他人明细/版本/转交）；无阻断 | P31 UI 为 WIP 未挂载 → AT36/37 部分 FAIL；客户活跃阈值/等级联动 LEGACY；真实数据 UAT 未做 | 真实人员/目标数据；客户活跃/无采购口径（Owner） | `39d6785`、`07eabc5`、`be65b07`（+WIP `v1Analytics`） | PARTIAL |
+| **P32** | 快速订货/历史复购/SKU 搜索/批量数量表格/清单导入：按当前可售、品牌、MOQ、等级/促销/底价/库存/冻结重验，不沿用过期成交价，不绕共享购物车/审批/接受；四语言客户界面。 | `api/intelligence/quickOrder*.ts`（`be65b07` 提交）、`api/app.ts` 挂载 `/api/customer/quick-order`、`/api/sales/quick-order`；前端 `v1Analytics/`（WIP，**未挂载**）；`mig` 无新增（复用 011/014） | ✅（`be65b07` 提交 quick-order API/routes） | ⬜（前端未挂载，WIP；QA 确认 NOT_IMPLEMENTED） | N/A（复用） | FE：WIP（无提交） | `p30P35` 8/8（`be65b07` 提交，含“快捷下单”重验）；QA 真实会话 `/api/sales/quick-order/reorder`：缺 `companyId` 400 / 有参 200；SR 复核通过 | **FAIL（AT37 部分）**：P32 前端 UI 未挂载（NOT_IMPLEMENTED）；后端 API 通过 | SR：P30/P31/P32 通过（快捷下单当前价/MOQ/库存重验与范围）；无阻断 | **前端 UI 未挂载 → AT37 FAIL**；四语言/旧价重验/权限浏览器 E2E 未跑；无已提交前端测试 | 无（需 QA/Lead 收口） | `be65b07`（+WIP UI） | PARTIAL |
+| **P33** | 企业微信 Webhook 日常通知：配置/映射/模板/投递台账/重试/死信/审计/测试消息；@当前负责业务员、最小群摘要、无映射不群发、SSRF/密钥加密/脱敏；无凭据安全禁用；生产禁止真实外发。 | `api/notifications/**`（`channelAdmin`、`adapters`、`externalWorker`、`alertProducers`、`worker`）、`mig/014`、`Telemetry/Channels` UI（`v1Ops`） | 🟡（配置/安全禁用/适配器/外部 worker/告警生产者已随 `be65b07` 提交；真实发送仅 stub/生产禁用） | 🟡（配置页） | ✅（014） | FE：`v1Ops` 通道配置测试 | `webhookSecurity` 4/4、`notifications` 13/13、`p30P35` 适配器（`be65b07`）；真实发送器仅注入 fetch 单测 | 无真实外发；E2E 仅配置/禁用态（若覆盖） | SR：P33/P34 安全默认通过（HTTPS/allowlist/DNS 全地址/拒重定向/超时/密钥加密/脱敏；生产强制 disabled/stub；WS 始终 disabled/owner_gate_pending，不伪造）；无阻断 | **真实 WeCom 群 webhook/SMTP 仅 stub/生产禁用**；无真实凭据；真实租户/群/映射验收为 Owner gate；外部 worker 真实发送未接 | **Owner/Env**：企业微信租户/机器人/群/UserID 映射/测试群；SMTP 服务器/发件人/收件人/模板；真实外发批准 | `39d6785`、`07eabc5`、`be65b07` | PARTIAL |
+| **P34** | WebSocket 严重告警（真租户、心跳/重连/回执/失败）、站内/邮件/企微渠道独立、外部探活独立于被监控服务、告警管理/确认/解决、阈值；不得执行外部命令。 | `api/ops/**`（alerts）、`api/notifications/**`、`scripts/v1/monitor-health.mjs`、`mig/014`、安全中心/告警 UI | 🟡（告警事件/ack/resolve/告警生产者/探活脚本已随 `be65b07` 提交；WS 未实现） | 🟡（告警/阈值 UI 部分） | ✅（014） | FE：告警/阈值组件 | `p30P35` 8/8（`be65b07` 告警/适配器）；`monitor-health.mjs` 可独立运行 | 无真实 WS/外部监控；无 E2E | SR：P33/P34 通过（WS 无实时连接，始终 disabled/owner_gate_pending；不伪造成功）；无阻断 | **WeCom WS 长连接/心跳/重连/回执未实现**；告警生产者（outbox lag/backup age）已随 `be65b07` 提交（`alertProducers`）；真实租户/外部监控 Owner gate | **Owner/Env**：企业微信 WS 租户/SDK/管理员接收；外部云监控账号/告警接收；宕机演练批准 | `39d6785`、`07eabc5`、`be65b07` | PARTIAL |
+| **P35** | 审计 365 天加密归档（不误删关键证据、可检索恢复）；审计查询/导出（脱敏/权限/公式注入/归属）；安全中心汇总；维护模式（step-up、ACTIVE 业务写 503）；阈值 step-up；隐私删除受控；权限加固。 | `api/ops/**`（`maintenance`、`securitySummary`、`routes` 已提交 `be65b07`）、`api/security/audit.ts`、`scripts/v1/archive-audit.mjs`、`v1Ops` 安全中心 | ✅/🟡（审计脱敏/015 `3ec8c35`；审计导出/维护模式/安全汇总/归档回写随 `be65b07` 提交；归档检索/隐私删除未完成） | 🟡（安全中心/审计基础；AuditOps/维护 UI 为 WIP 未挂载；QA 确认 NOT_IMPLEMENTED） | ✅（014/015） | FE：安全中心/审计组件 | `auditRedaction` 7/7、`maintenanceGuard` 4/4、`exportSecurity` 4/4、`p30P35` 8/8（均随 `be65b07` 提交）；QA 真实会话维护窗口 create→approve→start→业务写 503→health/ops 200→end→恢复 201；审计导出 201/下载非空；`archive-audit.mjs` 未独立执行 | **NOT_RUN（AT47）**：维护模式/审计导出 API 实测通过，但 AuditOps/维护 UI 未挂载；无 365 天归档实跑/恢复检索；无 E2E | SR：P35 通过（导出/维护已测；`maintenanceGuard` 已挂 `app.ts:118` 4/4；归档脚本未独立执行）；无阻断 | **AuditOps/安全中心 UI 为 WIP 未挂载 → AT47 NOT_RUN**；365 天归档加密/检索/恢复与隐私删除未实测；关键证据保留/五年提及 LEGACY；`GO_NO_GO.md` 缺 | Owner/法务：保留期限、关键证据范围、隐私删除流程、归档密钥/目的地 | `3ec8c35`、`be65b07`（+WIP AuditOps/SecurityCenter UI） | PARTIAL |
+| **P36** | 每日完整备份、数据库小时级恢复（WAL/PITR 或等效）、异地加密、升级前备份、媒体一致性、隔离恢复验证、恢复审批/维护模式、月度检查/季度演练（RPO≤1h/RTO≤4h 目标，以演练验证）。 | `scripts/v1/{backup-encrypted,restore-drill}.sh`、`scripts/{db-backup,db-restore,media-restore}.sh`、`api/ops/**` 元数据、`mig/014`（`backup_runs`/`restore_drills`）、`RC_BACKUP_ROLLBACK.md` | 🟡（加密备份/隔离恢复脚本+元数据 API；WAL/PITR/异地/恢复审批未实现） | 🟡（运维页部分） | ✅（014） | FE：运维/备份组件 | 本地 `backup-encrypted.sh --verify` 通过；`restore-drill.sh` 隔离恢复 14 迁移/146 表、媒体校验、**RTO 2.00s（15 迁移）**；`P36` 元数据 API 测试；QA AT46：本地合成 PASS、**异地/小时级 NOT_RUN**；15 迁移 restore-drill PASS（RTO 2.00s/RPO 22s） | 无真实环境 E2E；恢复仅在一次性 tmpfs 容器 | SR：未独立执行真实归档/恢复；脚本/元数据经复核；无阻断 | **真实异地加密备份、小时级 WAL/PITR、恢复审批/维护模式、季度演练未实现/未执行**；15 迁移 restore-drill PASS（RTO 2.00s/RPO 22s）；备份角色最小权限；真实目标/密钥 Owner；AT46 本地 15 迁移 PASS（生产/异地 NOT_RUN） | **Owner/Env**：异地备份目标/凭据/密钥托管、恢复责任人、生产等价隔离环境、演练批准 | `8224747`、`3ec8c35` | PARTIAL |
+| **P37** | 生产强制 Real（失败关闭、拒绝 Mock/演示管理员/旧镜像/缺密钥）、Docker/Compose 最小暴露、HTTPS/Secure Cookie/CSP/HSTS、CI 构建测试、Owner 批准后手动部署、发布 manifest/回滚。 | `Dockerfile.web`、`docker-compose.yml`、`deploy/{docker-compose.production.yml,Caddyfile.production}`、`apps/api/src/{index.ts,db/runtime-role-guard.ts,config/env.ts}`、`scripts/v1/{prod-preflight,release-manifest}.mjs`、`.github/workflows/ci.yml` | ✅（Real-only 构建、runtime guard、preflight、overlay、CI 配置；旧 example 标 DEPRECATED） | N/A / 🟡（部署脚本；未真实部署） | ✅（015 运行断言） | 单测 `prodPreflight` 9/9、`runtimeGuard` 3/3、`env` 等 | 本地 preflight 正/负例 9/9；`verify-compose.sh`；`test-smoke-isolation.sh` PASS；GitHub Actions：`0fc04f4` 4/4 job success→PR checks 8/8；`06f4ffd` 3/4（1 项断言已修）；`be65b07` real-e2e 因随机密码 flake 失败（`2dff901` 加固生成器）；`2dff901` CI 重试因本机 Docker 地址池耗尽失败（环境资源；最终 CI 待确认）；QA AT45 本机门禁 PASS、**生产部署 NOT_RUN** | 无真实 HTTPS/DNS/TLS/生产部署；RC 栈本机 HTTP 仅 `API_NODE_ENV=development` | SR：runtime 最小权限/启动断言/CSRF 签名+Origin/413/preflight 通过；无阻断；R-8 真实 `.env.production`/CI 实际执行未由安全侧完成 | **真实生产环境 preflight/CI 实际执行/部署未做**（AT45 生产 NOT_RUN）；`release-manifest` 需 clean 树；`2dff901` CI 重试因本机 Docker 地址池耗尽失败（环境资源；最终 CI 待确认）；旧 `deploy/*.example` 已标弃用但未删 | **Owner/Env**：正式域名/DNS/TLS、目标服务器、真实 `.env.production`/密钥、初始人员/授权、部署批准；CI 实际执行属 LEAD/环境 | `04af132`、`3ec8c35`、`be65b07`、`0fc04f4`、`02d118a` | PARTIAL |
+| **P38** | 目标硬件（Ubuntu 24.04/2vCPU/4GB 起步）真实规模压测/低内存/批量图片与 Excel/并发交易；记录 CPU/RAM/磁盘/延迟/失败率；容量不足先扩容；不声称未验证并发。 | `scripts/v1/load-test.mjs`、`RC_DEPLOYMENT_GUIDE.md` §8、索引/分页/限流优化、后端聚合 | 🟡（脚本+部分索引/分页；目标容量未验） | N/A | 🟡（索引/部分） | 无专门单测 | **QA AT48 FAIL（目标容量未验）**：RC 栈探针目录 8c×20s 10,450 req/0 err、p50 3.98/p95 78.84/p99 83.66ms（本机 loopback）；`02d118a` 5 场景（RCD §8：health 1579 rps/p95 46.97ms；ready 1234/45.02；订单 605/66.71；目录 50.85/p95 221.83；16c 订单 460/84.27；0 错误；API 40.7MiB/DB 76.9MiB）；备份/恢复 RTO 2.00s（15 迁移）；并发运行稳定 | 非目标服务器/非浏览器容量测试 | SR：未做目标容量验证；不阻断 | **AT48 FAIL**：目标服务器 2vCPU/4GB 压测未执行；内部 TOTP 读路径/写入/导出/备份并发/批量图片/Excel/低内存/长稳/磁盘未压测；不得宣称生产并发能力 | **Owner/Env**：目标硬件/数据规模/压测环境与批准；真实规模数据 | `3ec8c35`（RCD §8 记录 `02d118a` 实测） | PARTIAL |
+| **P39** | RC 全功能集成：隔离 RC 环境（新目录/project/端口/卷/Real-only/迁移校验）、AT01–AT50 全量证据、新页面 E2E、真实设备 Safari/Chrome、UAT Test Kit v2、历史 3C 核验、Owner 内部验收包、Draft PR/独立复核。 | `docs/v1/{RC_RUNBOOK,RC_DEPLOYMENT_GUIDE,RC_BACKUP_ROLLBACK,OWNER_UAT_GUIDE}.md`、`scripts/v1/{rc-stack,rc-e2e}.sh`（WIP）、`tests/e2e-real/real-v1-*.spec.ts`（WIP）、`test-kit/v2/**`（WIP）、`RC_TEST_REPORT.md`（QA 07:23 落盘） | 🟡（RC 文档/栈规范；全量 AT 待 QA） | 🟡 | ✅（001–015） | — | QA `RC_TEST_REPORT.md`（07:23 落盘，基线 `2dff901`）：AT PASS 42/FAIL 9/NOT_RUN 4；全量 81 项 E2E **56 pass/25 skip/0 fail**（桌面 40 全过含新页面 14 项）；新页面 catalog-ops 4/4、pricing 3/3、ops-finance 6/6、proxy-approvals 通过；`02d118a` 全量 41/12/0；`3ec8c35` 定向 22/13/3（已修）；clean 单测/PG 已通过 | RC 栈 `0fc04f4` real-p09-mfa 1 pass/1 skip；**AT01–AT50 全量/新页面 E2E 未一次性全绿**；真机未跑 | SR：安全复核 PARTIAL（Conditional Go）；待最终全量/E2E/TestKit/真实环境 | **AT FAIL 9（AT26/28/29/30/31 G-07 + AT36/37/48/49）、NOT_RUN 4（AT39/40/47/50）；AT45/46 本地 PASS**；全量 81 项 E2E 56 pass/25 skip/0 fail；P30/P31/P32/P35 UI 未挂载；Test Kit v2 015 未复测/未提交；真实设备/3C/内部验收未做；`GO_NO_GO.md` 缺 | **Owner/Env**：真实设备、真实样本/内部验收、3C 原文/修订、真实环境；TestKit 需 QA/Lead 收口 | `2dff901`（+未提交报告/TestKit/RC 脚本） | PARTIAL |
+| **P40** | 试运行准备、生产配置核验、缺陷修复闭环、发布材料（Release Notes/manifest/迁移/回滚/已知问题/证据索引）、RC 试运行与正式发布（仅 Owner 明确批准后）；不得自动合并/部署/发 tag。 | `docs/v1/{RC_RUNBOOK,RC_DEPLOYMENT_GUIDE,RC_BACKUP_ROLLBACK,OWNER_UAT_GUIDE,PR_BODY,PR_READINESS}.md`、`README.md`、Draft PR #22；`GO_NO_GO.md`（缺） | 🟡（材料/门禁；配置核验/缺陷闭环未完成） | N/A | N/A | — | — | — | — | **材料仍需按最终提交更新**（PR_BODY/PR_READINESS/IMPLEMENTATION_STATUS 为 05:16 版本，落后于 `3ec8c35`）；`GO_NO_GO.md` 未落盘；真实配置核验/试运行/生产缺陷闭环未完成 | **Owner/Env（主）**：生产配置/域名/TLS/真实密钥/初始人员/真实数据、试运行批准、生产部署、合并 main、正式 tag/release；均未授权/未执行 | 无（文档在 `docs/v1`/PR） | BLOCKED_OWNER |
+| **A1** | 追加：Test Kit v2（独立、可安装/可卸载/可重复；13 内部账户真实 TOTP、5 客户/多买方、10 产品/71 图、定价与业务场景、幂等、生产禁用、有交易拒绝物理卸载/retire；凭据 0600 不入 Git；兼容 014/015）。 | `test-kit/v2/**`（WIP untracked）、`scripts/v1/testkit-{stack,compose}`（WIP）、`docs/v1/TEST_KIT_V2.md`、`TEST_KIT_V2_TEST_REPORT.md`（待落盘） | ✅（脚本/账户/场景/图片/守卫实现） | N/A | 🟡（安装器 schema 校验 014/015 前向兼容；实测栈在 `02d118a` 仅 14 迁移，未含 015） | 无独立单测；`testkitGuards` 6/6（安全独立，真实 CLI 负向；测试未提交） | 实测：`TEST_KIT_V2_TEST_REPORT.md`（07:33 定稿）02d118a 实测闭环：§1 1–14 PASS、**§3/§4 已回填、`--verify` 48/48 PASS**、完整安装/幂等/无交易卸载/有交易拒绝/retire/守卫/凭据 0600 PASS、证据 17 文件；**§6.0 F1–F8：F1/F6 已修；F2–F5+F5b 未修 → G-07；F8 死信 → G-24；F9 analytics/orders 404（HEAD 已有路由）**；**015 栈 NOT RUN**；QA/RC 栈安装未测；未提交 | N/A | SR：Test Kit 守卫/生产禁用/凭据保护通过（6/6）；完整流程待 QA/Lead 复核；`install.mjs` “001–014”文案滞后；**文件未提交** | **02d118a 已闭环；仍 PARTIAL 因 015 未复测、未提交、QA/RC 栈未安装、QA 未验收**；F1/F6 已修 `be65b07`；**F2–F5+F5b → G-07（阻断）；F8 → G-24（高）**；TestKit 在自有栈手动 GRANT 绕过，其“完整安装/verify”通过不代表产品 runtime 通过 | 无 Owner 门禁；需 QA/Lead 复核与提交 | 无（WIP untracked） | PARTIAL |
+| **A2** | 追加：RC 部署/升级/备份恢复/UAT 准备（独立 8089 栈、迁移 001–015、升级/回滚/恢复演练、UAT 指南/账户初始化、Owner 门禁清单）。 | `docs/v1/{RC_RUNBOOK,RC_DEPLOYMENT_GUIDE,RC_BACKUP_ROLLBACK,OWNER_UAT_GUIDE}.md`、`scripts/v1/rc-*`（WIP）、`scripts/v1/{backup-encrypted,restore-drill}.sh`、`scripts/v1/{uat.py,test_uat.py}` | ✅（文档/脚本主体） | N/A | ✅（001–015） | — | 本地加密备份 `--verify` 通过；QA 在 `2dff901` 15 迁移重跑 `restore-drill` PASS（15 迁移/146 表/媒体校验/RTO 2.00s/PRPO 22s）；`test-smoke-isolation.sh` PASS；QA 报告：RC 栈 `akdv1-v1-rc`（**8090**/55492；8089 被 `akd-integrated-a-uat-web-1` 占用；clean `2dff901`，15 迁移）healthy；RC 栈定向 E2E **21 pass/0 fail/0 skip（8.1m）** 通过；**新 UAT 栈 `test_uat.py --docker` 未运行** | 无真实部署/HTTPS/异地恢复 | SR：preflight/恢复脚本/运行手册复核；真实环境未验 | **RC 栈 `2dff901`（8090/55492，15 迁移）已跑定向 E2E 21/0/0；15 迁移 restore-drill PASS（RTO 2.00s/RPO 22s）；新 UAT 完整流程未跑；`rc-*` 脚本 WIP 未提交；WAL/PITR/异地/README 更新待收口** | **Owner/Env**：真实服务器/域名/TLS、异地备份目标/密钥/恢复责任人、生产等价环境、演练批准 | `8224747`、`04af132`、`3ec8c35`（+WIP `rc-*`） | PARTIAL |
+| **A3** | 追加：独立安全复核与加固（015 绑定列、审计集中脱敏、CSRF 签名/同源/413、runtime 启动断言、preflight、维护模式挂载、旧配置收敛、P11/P15/P24–P29/P30–P35/TestKit 独立复核与负向测试）。 | `apps/api/src/security/audit.ts`、`http/csrf.ts`、`db/runtime-role-guard.ts`、`mig/015`、`apps/api/tests/security/**`、`docs/v1/SECURITY_REVIEW.md` | ✅（安全加固与独立测试） | N/A | ✅（015） | API 单测 432（含 security* 原语） | 安全独立套件 12 文件 **65/65**（`be65b07` 已提交除 `testkitGuards` 外安全测试）；受影响共享 15 文件 **119/119**；全量 23 文件 22/23、218/220（唯一失败 `p13TierLifecycle` 2 例瞬时，单跑 3/3；`be65b07` 已提交 p13，待复跑）；`runtimeLeastPrivilege` 6/6（仅测过宽，未覆盖必要授权缺失 → TestKit F2–F5/G-07）、`stepUpBinding` 6/6、`maintenanceGuard` 4/4、`auditRedaction` 7/7、`httpHardening` 7/7、`prodPreflight` 9/9、`exportSecurity` 4/4、`webhookSecurity` 4/4、`templateRendering` 5/5、`testkitGuards` 6/6、`p11ProxySecurity` 4/4（`be65b07` 提交） | QA `RC_TEST_REPORT.md` 已提供大量真实浏览器/API 证据（AT PASS 42/FAIL 9/NOT_RUN 4；全量 81 项 E2E 56/25/0；无占位）；`015` 在 QA/RC 栈应用并校验 15 迁移；安全侧未独立执行浏览器 E2E | SR 结论：**Conditional Go；阻断 0、开放高危 0、已修/闭环 6；中残留 2（R-3/R-4 已接受）；低残留 7；未验证/Owner 门禁 5 组**；`SECURITY_REVIEW` 已随 `be65b07` 提交，最终提交后需复跑确认 | **安全复核标 PARTIAL（按 SECURITY 建议）**：非最终提交；全量一次跑未全绿；TestKit 015/完整演练、真实环境未验；**TestKit F2–F5 暴露 `runtimeLeastPrivilege` 未覆盖“必要授权缺失”（G-07）→ 安全复核需重评**；R-1/R-2/R-3/R-4 等残留已接受/待 Owner（R-2 SoD 口径） | **Owner/Env**：真实外发、异地备份/恢复、真实部署/DNS/TLS、归档检索、真实试运行；R-2 SoD 口径；3C/法务口径 | `3ec8c35`、`be65b07`（+WIP `testkitGuards`/报告更新） | PARTIAL |
+| **A4** | 追加：负载/容量与独立探活（隔离只读压测、p50/p95/p99/错误率/吞吐、2vCPU/4GB 评估、外部独立探活脚本/告警）。 | `scripts/v1/load-test.mjs`、`scripts/v1/monitor-health.mjs`、`RC_DEPLOYMENT_GUIDE.md` §8、`api/ops/**` 告警 | 🟡（脚本+探活；告警生产者/外部监控未接） | N/A | 🟡 | — | 负载：`02d118a` QA 栈 5 场景（见 P38）；QA RC 栈目录 10,450 req/0 err/p95 78.84ms（本机 loopback）；`monitor-health.mjs` 可独立运行 | 非目标服务器/非浏览器；内部 TOTP 读路径未测 | SR：未验证目标容量/真实告警；不阻断 | 目标硬件 2vCPU/4GB/真实数据规模压测未执行；写入/导出/备份并发/低内存未压；外部监控未接真实告警；不得宣称生产容量/并发 | **Owner/Env**：目标服务器、真实数据规模、外部监控账号/告警接收、压测批准 | `3ec8c35`（+WIP `monitor-health`/告警） | PARTIAL |
+| **A5** | 追加：CI/发布门禁与 PR 材料（GitHub Actions 八项检查、preflight、release manifest、旧镜像拒绝、Draft PR 唯一、PR_BODY/就绪清单与最终证据一致）。 | `.github/workflows/ci.yml`、`scripts/v1/{prod-preflight,release-manifest}.mjs`、`docs/v1/{PR_BODY,PR_READINESS}.md`、`README.md`、Draft PR #22 | ✅（CI/preflight/manifest/PR 材料主体） | N/A | N/A | — | 本地 preflight 正/负例 9/9；`verify-compose.sh`；`test-smoke-isolation.sh` PASS；**远端 GitHub Actions**：`0fc04f4` PR run 49809797527 + push run 49809780177 4/4 job success→PR checks 8/8；`06f4ffd` 前 3 success + real-catalog 1 fail（断言 10 vs 12 PCS，已修，3ec8c35 实测通过）；`be65b07` real-e2e 因随机密码 flake 失败（`2dff901` 加固生成器）；`2dff901` CI 重试因本机 Docker 地址池耗尽失败（环境资源；最终 CI 待确认） | N/A | SR：preflight 正/负例 9/9；CI 合成 manifest；R-8 真实 `.env.production`/GitHub Actions 实际执行未由安全侧完成 | **`2dff901`/最终提交 CI 绿灯待确认**；QA/TestKit 报告已落盘未提交（QA 报告无占位；TestKit §3/§4 待回填）；`PR_BODY`/`PR_READINESS`/`IMPLEMENTATION_STATUS`/`DEVELOPMENT_STATUS` 落后于 `3ec8c35`/`be65b07`/`2dff901`（05:16 版本）；`GO_NO_GO.md` 缺；`README` 需最终统计；真实生产 env preflight 未跑 | **Owner/Env**：真实 `.env.production`/域名/凭据/生产 preflight；CI 实际执行属 LEAD/环境 | `04af132`、`3ec8c35`、`be65b07`、`2dff901`、`0fc04f4`、`02d118a` | PARTIAL |
+| **A6** | 追加：历史 4B-05 回归与迁移 001–015 升级兼容（顺序/幂等/漂移/006→015、旧单号/旧财务/预留数据、最小权限角色、旧测试不弱化）。 | `mig/001–015`、`api/db/{migrate,readiness,runtime-role-guard}.ts`、`provision-runtime-role.ts`、`p09–p11`/`catalogV1`/`finance`/`orderConfirmation` 等旧测试 | ✅ | N/A | ✅（001–015） | — | `db.test` 6/6、`orderNumberCompatibility` 3/3（006→015）、001–015 顺序+幂等（55433：15 applied→0/15 skipped）；QA 栈 `2dff901` 15 迁移 checksum 一致；RC 栈 `2dff901` 15 迁移；`runtimeLeastPrivilege` 6/6（未覆盖 F2–F5 必要授权缺失）；`orderConfirmation` 32/32、`cartOrders` 20/20、`finance` 13/13、`catalogV1` 5/5；安全侧全量 23 文件 218/220（p13 2 例瞬时；`be65b07` 已提交 p13，待复跑） | 02d118a 全量 Real 41 pass/12 skip/0 fail（旧 4B 回归）；3ec8c35 最新 E2E 待复跑 | SR：015 触发器/最小权限/启动断言通过；无阻断 | **最终提交全量一次全绿未发生**（clean `2dff901` lint/前端 877/API 432/PG 226/全量 81 项 E2E 56/25/0 已通过；安全 23 文件在最终 SHA 待复跑）；QA/RC 栈 015 已应用；TestKit 栈仍 014（未 015）；15 迁移 restore-drill PASS（RTO 2.00s/RPO 22s）；旧 4B 测试未删除/弱化 | 无 Owner 门禁（真实生产迁移演练属 Owner/Env，见 A2） | `924bc8d`、`3ec8c35`、`be65b07`、`f3a1999` | PARTIAL |
+
+---
+
+## 2. AT01–AT50 与 5 项专项执行结果（对齐 QA `RC_TEST_REPORT.md`，2026-12-16 07:20 更新）
+
+> **口径**：`PASS`=有实际执行且通过的自动化证据（适用层级；不等于 Owner UAT/生产验收）；`FAIL`=已复现缺陷/门禁未满足/部分验收未完成；`NOT_RUN`=未执行/等待 Owner 环境（含 Owner/Environment 门禁）；`SKIP`=因门禁跳过（本轮无）。**本表逐项对齐 QA [RC_TEST_REPORT.md](RC_TEST_REPORT.md) §4（2026-12-16 07:20 更新；全量 81 项 E2E 已回填 67 项全量占位）；QA 对 `2dff901` 的列权限复核（§5.5）确认 G-07 后，AT26/28/29/30/31 由 PASS 下调为 FAIL（PG owner/组件层 PASS，真实 runtime 角色路径 FAIL）。**
+>
+> **统计（对齐 QA，55 项 = AT01–AT50 + 5 专项）**：**PASS 42 · FAIL 9（AT26、AT28、AT29、AT30、AT31：G-07 runtime 权限缺口；AT36、AT37；AT48；AT49）· NOT_RUN 4（AT39、AT40、AT47、AT50）· SKIP 0**。其中 AT45/AT46 QA 计 PASS（本机门禁 / 本地 15 迁移恢复演练；生产部署/异地小时级明确 NOT_RUN）；AT39/AT40 真实外部通道、AT47 归档/隐私、AT50 Owner 验收/试运行/发布仍 NOT_RUN。
+> **重要**：PASS 为自动化/本机证据；真实设备/真实外发/异地恢复/目标容量/生产部署/试运行/发布均为 Owner/Environment 门禁（见 §3 与 QA 报告 §6）。**AT26/28/29/30/31 的 FAIL 是 G-07（真实 runtime 角色 5 项授权缺失；PG owner/组件层 PASS 但产品路径失败）**；AT36/AT37 的 FAIL 主因是 P30/P31/P32/P35 前端 UI 未挂载（后端 API/测试通过）。
+
+| AT | 场景/通过标准摘要 | 关联 P | 证据（QA `RC_TEST_REPORT.md` 实际执行） | 结果 | 缺口 / Owner 门禁 |
+|---|---|---|---|---|---|
+| [AT01](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L29>) | 共享购物车/待确认无锁/跨企业/单号 | P01.1、P15、P17 | PG `cartOrders`（共享/跨公司/并发提交/单号）；E2E `real-orders`（A/B 共享购物车→提交→销售待确认） | **PASS** | Owner UAT |
+| [AT02](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L30>) | 经理读全单/销售归属/管理员代操作/不能代买方接受 | P10、P11、P17、P18 | PG `authRbac`、`p10Rbac`、`p11AdminProxy`；E2E `real-admin-shell`、`real-v1-catalog-ops`/`pricing`/`ops-finance` 权限、`real-v1-proxy-approvals`（`proxy-mode-banner`/无买方接受）；`v1AdminProxy` 单测 | **PASS** | 真实客户 UAT；BELOW_FLOOR 浏览器审批见 AT12 |
+| [AT03](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L31>) | 客户档案→申请→审批→临时密码→首登提醒；经理不越权 | P02.1、P09、P10 | PG `p10Rbac`、`authRbac`；E2E `real-customers`（建公司/一次性凭据/申请）、`real-p022-i18n`、`real-p09-mfa`（首登提醒）；`v1AdminFlows` 单测 | **PASS** | Owner UAT |
+| [AT04](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L32>) | 转交后旧人员拒绝/新人员消息/历史业绩不变 | P10、P16、P23、P26、P31、P33 | PG `authRbac`（scope）、`cartOrders`（转交取消旧 owner outbox）、`notifications`（reassignment hides old/resolves new）、`p10Rbac`（transfer） | **PASS** | 转交后旧人员深链未单独浏览器化；Owner UAT |
+| [AT05](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L33>) | 多买方独立授权/撤销/重授权/并发 | P11、P15、P17 | PG `orderConfirmation`（revoke/confirm 并发、重授权不复活）、`p11Orders`；E2E `real-order-confirmation`（ordinary buyer 不能接受、撤销后重接受） | **PASS** | — |
+| [AT06](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L34>) | Excel 差异预览/错误行/无价权/版本冲突/幂等/回滚 | P03、P05、P06 | PG `catalogV1`（P05 全部）、`catalogInventory`（导入原子/stale/错误行）；E2E `real-v1-catalog-ops`（CSV 差异+原子提交+公式错误拦截） | **PASS** | XLSX 真实浏览器未跑（PG/单测覆盖）；真实业务模板 Owner |
+| [AT07](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L35>) | 导入草稿/发布条件/无发布权/历史不变 | P04、P05、P06 | PG `catalogV1`（P06 权限+发布条件+图绑定）；E2E `real-catalog`（主图+每 active SKU 图发布；历史订单价不变断言）、`real-v1-catalog-ops` | **PASS** | Owner 真实资料 |
+| [AT08](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L36>) | 响应式/共享元素/抽屉/返回保留/触屏键盘/减动画/只读预览 | P01、P02、P08 | E2E `real-catalog`（4/5 列断点、共享元素、返回搜索/滚动——`2dff901` 修复后 desktop 15.2s + mobile 35.4s 均通过，严格 `scrollY ±1` 断言）、`real-admin-shell`、`real-orders`、`real-p022-i18n`（预览不写偏好/购物车）；`round2Ui`/`customerI18nViews` 单测 | **PASS** | **真实设备/触屏/读屏器/真实减动画 NOT_RUN（Owner/Env）**；QA `2dff901` 实测通过，滚动缺陷关闭 |
+| [AT09](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L37>) | 多图/文件名匹配确认/历史/错误 MIME/超大/路径穿越/私密越权 | P04、P06 | E2E `real-v1-catalog-ops`（匹配→确认→真实上传绑定）；PG `catalogV1`（P04 匹配/人工确认）、`catalogInventory`（图校验/私有媒体）；`finance`/`p24P29` 私密附件越权 | **PASS** | 图片历史 UI 仅汇总/弹窗；真实大图/粘贴/拖拽浏览器未跑（单测/组件覆盖） |
+| [AT10](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L38>) | 人工/批量调整/保留预留/盘差冻结/通知审计 | P07、P15 | PG `catalogV1`（P07 盘差/冻结/释放）、`catalogInventory`（调整/导入/并发/版本）、`p24P29`（更正）；E2E `real-v1-catalog-ops`（盘差记录+必填关闭）；`v1AdminFlows` 单测 | **PASS** | 冻结/释放浏览器链路未单独跑；P07 outbox 通知未接（见 G-21）；Owner UAT |
+| [AT11](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L39>) | 统一引擎/整数分/重叠拒绝/历史不变/边界舍入 | P12、P13、P14、P15 | PG `pricingV1`（P12/P14 权限/step-up/历史/报价）、`p15PricingChain`（目录/购物车/提交/快照/促销到期）；E2E `real-v1-pricing`（底价/等级/促销/例外/试算） | **PASS** | 长尾边界由 `p15PricingChain` 覆盖；**3C 上限/叠加/舍入 LEGACY 仍需 Owner 确认**（生产启用前） |
+| [AT12](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L40>) | 底价/例外/经理改底价再次认证/确认重校验 | P09、P12、P14、P15 | PG `pricingV1`、`p15PricingChain`（BELOW_FLOOR 审批、例外范围/过期/重校验）；E2E `real-v1-pricing` 真实 step-up 底价与例外；`v1BelowFloorApprovals` 单测 | **PASS** | BELOW_FLOOR 浏览器审批未跑（PG+单测覆盖）；**改底价“admin 必达通知”事件名错配 → 4 死信（G-24）** |
+| [AT13](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L41>) | 涨降价审批/数量编辑不清审批/改价不复用/计划重接受 | P15、P17 | PG `orderConfirmation`（价格审批 epoch/stale/数量编辑/拒绝）；E2E `real-order-confirmation`（PRICE_CHANGE 审批→买方接受→确认） | **PASS** | — |
+| [AT14](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L42>) | 促销到期保留参考报价/不重写/底价保护 | P14、P15 | PG `p15PricingChain`（促销到期后参考报价保留、底价回退/BELOW_FLOOR、快照）；`pricingV1` | **PASS** | 浏览器未单独跑；PG 覆盖 |
+| [AT15](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L43>) | 多仓按行分配/库存不足/过期授权/伪造价/重复确认/并发不超卖 | P07、P15、P17 | PG `orderConfirmation`（多仓/并发锁/缺重复未知分配/过期授权/伪造价/事务）；E2E `real-order-confirmation`（两仓确认） | **PASS** | — |
+| [AT16](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L44>) | 72h/240h/312h/超期保留/延期/并发/提醒去重 | P15、P16、P17 | PG `orderConfirmation`（deadline/extension/幂等/并发/提醒）；E2E `real-order-confirmation`（延期、批准释放） | **PASS** | 到期扫描 worker 浏览器/定时未跑（PG+`p28AfterSalesNotify`/`p30P35` 覆盖） |
+| [AT17](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L45>) | 停用产品/品牌/客户/撤会话/受控履约/仓库锁定 | P07、P10、P11、P24 | PG `catalogInventory`（停用/锁定）、`cartOrders`（品牌撤销/停用取消）、`authRbac`（停用+撤会话）、`catalogV1`；E2E `real-customers`（状态/会话） | **PASS** | UI 全组合未逐一浏览器化；Owner UAT |
+| [AT18](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L46>) | 财务授权录入/客户与未授权拒绝/本企业公开视图 | P10、P18、P19、P23 | PG `finance` AT18；E2E `real-v1-ops-finance`（销售只读+403、管理员录入银行账户）；`financeWorkbench` 单测 | **PASS** | — |
+| [AT19](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L47>) | 6000+3975+25 手续费结清/净业绩/两笔去重 | P18、P19、P22 | PG `finance` AT19 | **PASS** | 浏览器财务核销链路未跑（PG+组件覆盖）；Owner UAT |
+| [AT20](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L48>) | 超付 200 单列/退款审批+凭证/不计业绩 | P19、P20、P24 | PG `finance` AT20；`financeWorkbench` 单测（退款 step-up） | **PASS** | 浏览器退款审批未跑；**Owner 政策：超付前发货默认阻断（LEGACY 待确认）** |
+| [AT21](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L49>) | 重复流水/超额分配/币种/负数/凭证/幂等冲突 | P18 | PG `finance` AT21 | **PASS** | — |
+| [AT22](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L50>) | 部分到账超期锁定/补款结清/取消需退款+未出库释放 | P18、P19、P20、P21、P24 | PG `finance` AT22/AT24 | **PASS** | 真实资金/超 312h 恢复口径 Owner（LEGACY）；真实银行 UAT |
+| [AT23](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L51>) | 核销/台账/等级/业绩/锁定/outbox 同事务；必达通知 | P16、P19、P22 | PG `finance` AT23（故障注入回滚）、`notifications`（outbox/必达/死信） | **PASS** | 真实外部通道 Owner gate（AT39） |
+| [AT24](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L52>) | 冲销只追加/退款重复执行拒绝/出库不回滚 | P20、P21、P22、P24 | PG `finance` AT24（receipt/settlement reversal、execution）；`p29AnomaliesConcurrency`（异常/并发） | **PASS** | 已出库后退款/冲销的跨模块真实联验待补强（见 G-13）；**真实 runtime 幂等收尾受 G-07 影响** |
+| [AT25](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L53>) | 未抽查可发/异常冻结/冻结并发/已出库事实 | P21、P24 | PG `finance` AT25；`p29AnomaliesConcurrency`（并发/冻结/异常解决） | **PASS** | 浏览器抽查/冻结 UI 未跑；**真实 runtime 异常/损失幂等收尾受 G-07 影响** |
+| [AT26](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L54>) | 多仓 A200/B100 出库/整单未发/重试不重复/B 冻结 | P21、P24 | PG `p24P29Fulfillment`（原子出库/多仓/幂等）、`p29AnomaliesConcurrency`（owner/高权限连接）；QA `2dff901` 列权限复核：runtime 缺 `order_reservation_lines` UPDATE、`v1_action_idempotency` UPDATE → 真实 runtime 出库/幂等收尾失败（§5.5） | **FAIL**（G-07 runtime；PG owner/组件层 PASS） | **G-07 未修**；浏览器出库链路未跑；下一 SHA 需以真实 runtime API 复验 |
+| [AT27](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L55>) | 超原预留继续锁定/超期提醒不释放/未结清不能出库 | P19、P24、P27 | PG `p24P29Fulfillment`、`p28AfterSalesNotify`（promised overdue scan）；`fulfillmentWorkbench` 单测（未结清禁发） | **PASS** | 定时 worker 实跑未做 |
+| [AT28](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L56>) | 包装默认→SKU 覆盖→实际装箱/尾箱混装/重量 CBM/不反写 | P03、P25 | PG `p24P29Fulfillment`（packing）、`catalogV1`（packaging）；`fulfillmentWorkbench` 单测；QA `2dff901` 复核 runtime 对 `packing_cartons` 无 DELETE、`v1_action_idempotency` 无 UPDATE → 重新保存装箱失败（§5.5） | **FAIL**（G-07 runtime；PG owner/组件层 PASS） | **G-07 未修**；浏览器装箱未跑；P25 简化（measuredWeight/description 未落库）；下一 SHA 真实 runtime 复验 |
+| [AT29](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L57>) | 运输方式必需单据/版本冻结/新版本/客户仅本企业已公开/禁改金额 | P24、P26 | PG `p24P26DocumentsPdf`（PDF/版本/权限/customs）、`p24P29Fulfillment`（必需单据/发布/客户下载）；E2E 仅入口渲染；QA `2dff901` 复核 runtime 缺 `v1_action_idempotency` UPDATE（生成/发布收尾）与 `document_required_rules` DELETE（PUT 规则）（§5.5） | **FAIL**（G-07 runtime；PG owner/组件层 PASS） | **G-07 未修**；浏览器生成/下载 PDF 未跑；真实模板 Owner；下一 SHA 真实 runtime 复验 |
+| [AT30](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L58>) | 人工物流历史/签收证据/无证据不得完成 | P27 | PG `p24P29Fulfillment`（logistics/delivery-confirmation）；`fulfillmentWorkbench` 单测；QA `2dff901` 复核 runtime 缺 `v1_action_idempotency` UPDATE → 物流/签收收尾失败（§5.5） | **FAIL**（G-07 runtime；PG owner/组件层 PASS） | **G-07 未修**；浏览器物流/签收链路未跑；确认收货账户口径 Owner（O-10）；下一 SHA 真实 runtime 复验 |
+| [AT31](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L59>) | 售后退货/换货补发真实扣减/责任确认/更正审批执行通知 | P20、P28、P29 | PG `p24P29Fulfillment`、`p29AnomaliesConcurrency`、`p28AfterSalesNotify`（owner 连接）；QA `2dff901` 复核 runtime 对 `inventory_correction_requests` 的 INSERT 列缺 `status` → 创建更正申请失败；异常/损失收尾另受 `v1_action_idempotency` UPDATE 缺失影响（§5.5） | **FAIL**（G-07 runtime；PG owner/组件层 PASS） | **G-07 未修**；浏览器售后/更正全链未跑；真实入库/补发 Owner；下一 SHA 真实 runtime 复验 |
+| [AT32](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L60>) | 售后按 SKU/类型/数量统计/范围/不重复计数 | P28、P30 | PG `p24P29Fulfillment`（统计）；`fulfillmentWorkbench` 单测（统计）；E2E 售后视图/统计 tab 入口 | **PASS** | 浏览器统计数值未断言；P30 看板 UI 未挂载（见 AT36） |
+| [AT33](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L61>) | 逻辑删除保留事实/销售无删除权/管理员 step-up+原因+通知/已出库仅归档 | P09、P11、P35 | PG `p11Orders`（申请/审批/执行/保留事实/范围）；E2E `real-v1-ops-finance`（admin 直接/申请表单；销售无 direct、直删 403）；`v1AdminFlows` 单测 | **PASS** | 浏览器完整 step-up 删除执行未跑；审计保留/五年 LEGACY（AT47） |
+| [AT34](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L62>) | 等级晋升/保级/降级/停用迁移/线下采购/阈值历史/退款不重复扣 | P13、P19、P20、P22 | PG `p13TierLifecycle`（无历史/晋升/保级/降级/窗口）、`finance` AT34（线下采购/退款扣原业务员）、`pricingV1`（等级/迁移）；E2E `real-v1-pricing`（等级创建）；`v1Pricing` 单测（停用迁移） | **PASS** | **LEGACY 降级阈值需 Owner 确认**；浏览器生命周期未跑 |
+| [AT35](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L63>) | 净业绩/手续费不计/线下审批/跨月退款不追改 | P19、P20、P22、P31 | PG `finance` AT34/AT35 | **PASS** | P31 前端 UI 未挂载（不影响本 AT 后端证据） |
+| [AT36](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L64>) | 月/季/年目标/余额/确认/实收/净收/SKU 出库/周转/N/A/导出范围 | P23、P30、P31 | 后端：`p30P35` PG（P30 报表/钻取/N/A/定义、P30/P35 导出归属/过期/审计脱敏）+ E2E API 探测（`analytics/overview`、`sales-targets`、`ops/maintenance-windows`、`audit-exports` 200）；财务导出 CSV/XLSX 在 `be65b07` 修复后实测通过 | **FAIL**（部分） | **P30 Dashboard/目标/排名前端 UI 未挂载（NOT_IMPLEMENTED）**；AT36 经营端到端浏览器验收未完成 → 不能记 PASS；Owner 目标口径确认 |
+| [AT37](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L65>) | 待办→Drawer/已读不完成/内部客户备注/提醒/快速复购重验 | P08、P16、31、P32 | 工作台/消息中心 E2E 通过；PG `notifications`（workbench/notes/followup）、`p30P35`（P31 提醒 worker、P32 quick-order 重验） | **FAIL**（部分） | **P32 快速订货前端 UI 未挂载**；待办点开 Drawer 浏览器全链未逐一断言；Owner 真实提醒通道 |
+| [AT38](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L66>) | 分类铃铛/未读持久/倒序/深链权限/客户邮件/归属通知/转交后无详情 | P10、P16、P19、P31、P33 | PG `notifications`（分类/未读/偏好/必达/转交隐藏/多语言）；E2E `real-v1-ops-finance`（消息中心/偏好弹窗）、`real-p022-i18n`（客户通知四语言） | **PASS**（自动，站内） | 真实邮件/企业微信通道 NOT_RUN（Owner gate）；**改底价 admin 必达通知事件名错配 → 死信（G-24）**；铃铛未读深链浏览器全链未逐一跑 |
+| [AT39](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L67>) | Webhook/UserID/@当前负责人/无映射告警/最小摘要/URL 校验/密钥轮换 | P16、P33 | 后端 stub/配置/映射/死信由 PG `notifications`、`p30P35`（P33 通道/告警）覆盖；真实企业微信未连接、未发真实消息 | **NOT_RUN** | **Owner 提供真实企业微信租户/群/密钥与 UAT 批准**；不得以 stub 计 PASS |
+| [AT40](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L68>) | 企业微信 WebSocket 真租户/邮件/站内独立/外部探活 | P33、P34 | `monitor-health.mjs`/外部探活脚本可独立运行；真实 WS/SMTP/租户未接入（生产强制 disabled）；站内通道由 AT38 覆盖 | **NOT_RUN** | **Owner 环境**；真实通道与外部探活需在生产等价环境验证 |
+| [AT41](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L69>) | 全内部 2FA/首登提醒/12-15 密码/TOTP 重放/恢复码双花/暴力 | P02.1、P09 | PG `p09Security`（2FA/step-up/policy/重放/恢复码并发/限速）；E2E `real-p09-mfa`（真实 TOTP 首次绑定/恢复码/错误码/恢复登录/复用拒绝）、`real-p022-i18n`/`real-p09*` 登录提示、全部内部登录真实 TOTP；`passwordConcurrency` | **PASS** | 客户自愿 2FA 由 PG 覆盖；真实设备待 Owner |
+| [AT42](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L70>) | 会话 idle/absolute/停用与重置撤旧会话/受控恢复/审计 | P09、P10、P35 | PG `p09Security`（30m idle/12h absolute/DB 时钟/轮询不续）、`authRbac`（停用/改密撤会话）、`p10Rbac`（重置/会话）；E2E 安全中心我的安全/会话/审计渲染 | **PASS** | 浏览器会话过期长等待未跑（PG 覆盖）；**Owner 运维流程（R09-Q14 受控恢复）** |
+| [AT43](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L71>) | 高风险 step-up 失败/过期/replay/跨账户/审计无密钥 | P09、P10、P11、P12、P20、P21 | PG `p09Security`、`finance`、`pricingV1`、`p11AdminProxy`、`p30P35`（维护/阈值 step-up）；E2E 真实 step-up（底价、例外、团队建号、维护窗口 approve/start）与无 step-up 拒绝；`financeWorkbench`/`v1Pricing` 错误码单测 | **PASS** | 浏览器“错误码/过期 token”路径由单测/PG 覆盖；R-1/R-3 残留见 A3 |
+| [AT44](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L72>) | CSRF/IDOR/跨角色/跨租户/伪造权限/上传/XSS/SSRF/SQLi/runtime DB 权限 | P04、P06、P09、P10、P17、P23、P26、P33、P35 | PG `authRbac`/`p10Rbac`/`catalogV1`/`catalogInventory`/`p09Security`/`p30P35` 负向、`provision-runtime-role`/`db.test`（最小权限/无 DDL/审计改删）；CI smoke/isolation；`SECURITY_REVIEW.md` 独立复核；P23 缺陷即 runtime 列权限过窄导致功能失败（非越权）并已修复 | **PASS**（自动 + SEC 复核） | 渗透/真实环境安全测试、真实文件上传在线扫描为 Owner/Env 门禁；R-3/R-4 残留已接受（见 A3） |
+| [AT45](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L73>) | 生产 Real/HTTPS/Secure/缺密钥失败/PG/API 不公网 | P37、P39 | `verify-compose.sh`、`test-smoke-isolation.sh`（污染父 env/负向守卫/隔离 smoke）、`prod-preflight.mjs`、`Dockerfile.web` Real-only 断言、CI docker-smoke；QA/RC 本机 HTTP 用 `NODE_ENV=development` 覆盖（生产 overlay 仍 production+Secure） | **PASS**（本机门禁；生产部署 NOT_RUN） | **生产部署/HTTPS/证书/防火墙/Owner 环境 NOT_RUN**；UAT 旧 stack 本机 HTTP 模式未调；**PASS 仅限本机门禁，不等于生产验收** |
+| [AT46](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L74>) | 异地加密备份可校验/小时级恢复/隔离恢复一致/升级回滚 | P36、P37、P40 | `backup-encrypted.sh --verify`（AES-256-CBC/PBKDF2、解密回读 sha256）；**QA 在 `2dff901` 15 迁移重跑 `restore-drill.sh`：PASS**（15 迁移/146 表/45 订单/5096 审计/127 媒体文件 sha256 校验/`RTO 2.00s`/best-effort RPO 22s）；QA/RC 卷原地升级 15 迁移成功 | **PASS**（本地合成 15 迁移；异地+小时级 NOT_RUN） | 异地目标/PITR/小时级 RPO 需 Owner；真实生产备份恢复演练 Owner gate；**PASS 仅限本地合成，不等于异地/PITR 验收** |
+| [AT47](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L75>) | 365 日普通日志归档/关键证据保留/可检索/隐私删除审计 | P11、P35、P36 | 后端 `ops/audit-archives`、`audit/archive` 路由与 P35 审计导出存在；PG `p30P35`（审计过滤/脱敏/导出）；无 365 日归档任务实跑/恢复检索 | **NOT_RUN** | 归档任务实跑、证据保留/隐私删除流程需 Owner 环境与批准；**不得记 PASS** |
+| [AT48](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L76>) | 真实规模压测/低内存/批量图片 Excel/并发交易/资源记录 | P38 | RC 栈 `2dff901` 负载探针 `/api/catalog/products` 8 并发×20s：**9,485 请求/0 错误，p50 4.62ms、p95 77.5ms、p99 82.89ms**（`0fc04f4` 对照 10,450/0/p50 3.98/p95 78.84/p99 83.66；本机 loopback）；备份/恢复 RTO 2.00s（15 迁移）；npm/PG/E2E 并发运行稳定 | **FAIL**（目标容量未验） | **目标服务器 2vCPU/4GB 压测、低内存、批量图片/Excel、并发交易、长稳/磁盘 NOT_RUN** → 不能记 PASS；见 QA §7 评估建议 |
+| [AT49](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L77>) | CI 全量 + 真实设备 Safari/Chrome | P08、P17、P29、P37、P39 | `0fc04f4` 远端 CI 8/8；`06f4ffd` 1 个断言已修；`be65b07` real-e2e 密码 flake（`2dff901` 修）；**`2dff901` CI 重试因本机 Docker 地址池耗尽（多栈并行 32 网络；环境资源问题，未删他人网络）失败**；本地 `test-smoke-isolation.sh` PASS（`02d118a`）；clean `2dff901` lint/前端 877 pass/API 432/PG 226 全通过；**全量 81 项 E2E 已通过（56 pass/25 skip/0 fail）** | **FAIL**（部分） | **真实设备 Safari/Chrome NOT_RUN**；`2dff901`/最终 SHA 远端 CI 与全量 81 项 E2E 绿灯待确认 → 暂不能记 PASS |
+| [AT50](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L78>) | Owner 真实样本/阶段验收/RC 试运行/对账/生产批准/预案 | P39、P40 | 本报告提供自动化/隔离 RC 证据；生产预检/备份脚本/RC Runbook 已备 | **NOT_RUN** | **Owner 真实样本 UAT、试运行、对账、生产批准、合并 main/正式 tag** 均未执行，禁止宣称上线 |
+| [AT-UX-01](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L86>) | 购物车同 SKU 数量不增角标/新增移除正确；Logo 回列表状态不丢 | P01.1 | E2E `real-catalog`（购物车角标按 SKU 行数、移除/新增）、`real-orders`（共享购物车数量/角标）、`round2-admin`（Logo/导航/列表）；`round2Ui`/`orderEligibility` 单测 | **PASS**（自动） | 真机触屏/读屏器 Owner gate |
+| [AT-AUTH-01](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L87>) | 首登提醒可跳过/跨设备/改密撤旧会话/内部 2FA 始终必须 | P02.1、P09 | E2E `real-p09-mfa`（真实 TOTP 强制）、`real-p022-i18n`（首登提醒可跳过/账户级持久化）、`real-orders`/`real-customers`（改密）；PG `p09Security`/`authRbac`（首登提醒/策略/未登录与越权拒绝） | **PASS**（自动） | 真实设备/跨设备浏览器未跑（账户级由 PG/E2E 覆盖） |
+| [AT-I18N-01](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L88>) | 四语言所有客户页面/错误/空态/登录；英文回退；无裸键 | P02.2、P08、P13、P16、P23、P27、P28、P32、P39 | E2E `real-p022-i18n`（四语言/错误/空态/账户隔离/预览只读/购物车与 USD 保留）、`real-p022-gaps`（标题/西语筛选/可用量/日历/登录前语言/确认弹窗单复数）、`real-catalog`（无溢出）、`real-orders`；前端客户 i18n 守卫 77+ tests | **PASS**（自动，桌面+mobile 模拟） | 正式单据/邮件语言 Owner；读屏器/真实设备未验收；新 UI 面板（P30/P31/P32/P35）未挂载 — 其四语言待补 |
+| [AT-I18N-02](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L89>) | 切换/刷新/重登保留状态；账户隔离；预览不写偏好/购物车 | P02.2、P39 | E2E `real-p022-i18n`（账户持久化/重登/同企业 A/B 隔离/预览零写入/购物车与草稿保留）、`real-catalog`、`real-orders`；`authRbac` 语言测试 | **PASS**（自动） | 全量 81 项 E2E 中客户页面回归通过（`2dff901`）；未保存数量草稿跨语言未单测 |
+| [AT-I18N-03](<../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L90>) | 语言不改 USD/SKU/订单号/时区/正式单据；长文布局与无障碍 | P02.2、P26、P39 | E2E 四语言金额/SKU/订单号/ISO 日期保持；`real-catalog` 无溢出；`customerLanguage`/`customerPricing` 单测 | **PASS**（自动，桌面+mobile 模拟） | **正式单据语言为 Owner 决策**；读屏器/真实设备未验收；AT-I18N-03 正式单据语言不在浏览器覆盖 |
+
+> 说明：AT36/AT37 的 FAIL 属“部分完成”（后端/部分 UI 通过，前端未挂载）；AT48/AT49 属“目标容量/真实设备/最终 CI 未完成”。QA 报告 §6 列出的未运行/Owner 门禁清单与本表一致；QA 报告已回填（无占位），以 QA 报告为最终。**AT PASS ≠ Owner UAT/生产就绪**。
+
+---
+
+## 3. Owner / Environment 门禁（RC1）
+
+| Gate | 需要 Owner/Environment 提供或批准 | 影响需求 / AT | 当前状态 | 未满足时处理 | 需求时点 |
+|---|---|---|---|---|---|
+| **O-01** | 企业微信租户/机器人/群/UserID 映射/@ 字段能力、测试群批准 | P33、R09-S01；AT39 | 未提供 | 生产强制 disabled/stub；不向真实群/客户发送；安全默认+注入单测 | P33 真实验收/P39 |
+| **O-02** | 企业微信 WebSocket 租户/SDK/管理员接收；外部云监控账号/接收人/宕机演练批准 | P34、R08-S01/Q11；AT40 | 未提供 | WS 始终 disabled/`owner_gate_pending`；`monitor-health.mjs` 仅脚本；不伪造告警 | P34/P39 |
+| **O-03** | SMTP 服务器/发件人/收件人/邮件模板/语言规则；客户关键节点邮件 | P33、R09-Q13；AT38 | 未提供/口径待确认 | 邮件 stub/禁用；站内正常；不自动套 UI locale；不向真实客户发送 | P33/P39 |
+| **O-04** | 真实 PI/CI/PL 模板、公司/银行/受益人/出口/报关资料、单据语言/份数、运输必需单据 | P26、R06-Q03–Q06/Q11；AT29、AT50 | 未提供 | 合成模板测试通过但正式模板/版式/签章不验收；不计 AT29 PASS | P26 生产前/P39 |
+| **O-05** | 异地加密备份目标/凭据/密钥托管、WAL/PITR 小时级恢复、恢复责任人、生产等价隔离环境、季度演练批准 | P36、R08-Q06/Q14；AT46/47 | 未提供 | 本地合成备份/恢复演练（RTO 2.00s（15 迁移））；真实异地/PITR/恢复不验收 | P36 真实演练/P39 |
+| **O-06** | 正式域名/DNS/TLS/合规、目标服务器（Ubuntu 24.04/2vCPU/4GB 起）、SSH/网络、真实 `.env.production`、初始人员/授权、部署批准 | P37、P40、R08-Q09/Q10/Q12；AT45/50 | 未提供 | 生产 overlay/preflight/CI 配置可用；不实际部署；AT45 不计 PASS | P37/P39/P40 |
+| **O-07** | 真实设备 Safari/Chrome（桌面+移动）、真实样本/内部验收参与人 | P39、AT49/AT50；AT-I18N-03 | 未提供 | Chromium/模拟为限；挂 `Owner/Environment gate pending`；不宣称真机通过 | P39 |
+| **O-08** | 真实价格/底价/等级/促销/库存/人员/目标/真实数据规模；目标 2vCPU/4GB 压测环境与批准 | P38/P40、R08-Q10；AT48 | 未提供 | 本机隔离只读负载探针（5 场景+RC 探针）；不宣称目标容量；AT48 SKIP | P38/P39 |
+| **O-09** | 3C `AKD-BD-3C-001` 45+4 原文/修订与 LEGACY 口径（折扣上限 50%、叠加、舍入、18/12 月无采购、手续费计入等级、运税/报价、跨单、超付前发货、>312h 恢复、审计五年、业务时区） | P12–P15、P22、P30–P31、P35；AT11/20/22/34/36/47 | 未提供（`LEGACY.md` 原文缺失） | 可配置保守默认；受影响策略/生产启用阻断；不计相关 AT PASS | P12–P15/P22/P30 生产前；P39 |
+| **O-10** | 业务口径：R06-Q08 确认收货账户范围；客户可见备注/售后公开范围；R-2 库存更正 admin 自批/自执行 SoD；邮件/单据语言 | P27/P28/P31/P11/P29、R06-Q08/R07-Q12/R06-Q12；AT30/31/37/38 | 待确认（security 建议 Owner 确认 R-2） | 本企业有效客户账户+actor 记录；内部/客户可见严格分离；admin 自批标 privileged+step-up；记录待确认 | P27/P28/P29/P31 验收前 |
+| **O-11** | 法务/隐私：关键证据范围、审计保留期限（含五年提及）、隐私删除流程、客户同意/隐私文本 | P35/P36、R08-Q07/Q13；AT47 | 未提供 | 保留证据、不销毁；365 天归档≠删除；隐私删除独立受控；保守不删业务证据 | P35/P36/P39 |
+| **O-12** | 2FA 恢复责任人/预配置受控服务器/身份核实流程（R09-Q14） | P09、R09-Q14；AT42 | 未提供 | 本地真实 TOTP 流程可开发/测试；受控恢复生产启用挂起 | P09 生产/P39 |
+| **O-13** | 真实银行流水/退款/线下采购/异常处置 UAT；真实费率/手续费凭证 | P18–P23、R04-Q05/R05/R09-Q11/Q12；AT19/20/22/34/35 | 未提供（测试仅合成） | 合成凭证/流程测试；真实资金操作仅生产 UAT 经批准 | P18–P23 生产 UAT |
+| **O-14** | 真实客户试运行、生产部署/维护窗口、合并 main、正式 tag `v1.0.0` 与发布批准 | P40、R08-Q09/Q12；AT50 | 未授权/未执行 | 保持 Draft PR #22；不合并/不部署/不发版；仅 Owner 书面批准后 | P40 |
+| **O-15** | UAT Test Kit v2 完整演练/验收数据范围确认、外部 QA/RC 栈安装许可 | A1/P39；AT50 | 未闭环（TestKit 实测中） | 自有隔离栈继续；有交易拒绝物理卸载/retire；随机凭据 0600；未跑项不写 PASS | P39 |
+
+---
+
+## 4. 已知失败、WIP 与未挂载项（截至 2026-12-16 07:25 PT / HEAD `2dff901`；对齐 QA 07:07 版 + TestKit 07:12 报告）
+
+| ID | 项 | 证据/现象 | 影响 | 责任/状态 | 下一步 |
+|---|---|---|---|---|---|
+| **F-01** | P23 财务导出运行期权限缺陷（已修复并 QA 复测） | 根因：completion 更新 `report_exports.params`，runtime 角色无该列 UPDATE；`be65b07` 改为不更新 params、确定性 fileName；QA 复测：CSV 导出 UI 创建+下载、XLSX API 创建→`completed`→真实 `PK` 字节下载、其他内部用户 404；`report_exports` completed | P23；AT36 不再因 P23 导出失败（AT36 FAIL 主因是 P30/P31 UI 未挂载） | **已修复/QA 复测通过**（QA 实测 占位待 QA 回填；`be65b07` 提交） | QA 回填 QA 实测；P23 行可更新为“导出已闭环”；过期/时点由 PG 覆盖 |
+| **F-02** | `real-v1-ops-finance` 2 项超时（已修复/QA 复测） | `3ec8c35` 首轮 workbench/team validation、after-sales modal close 超时；QA 报告 §3 显示 `real-v1-ops-finance` 通过（workbench/消息/安全/团队/履约/售后/删除归档/财务导出）；QA 定向 20 pass/8 skip/0 fail | AT03/31/33/38 的真实浏览器证据 | **已修复/QA 复测通过**（QA 定向 20 pass/8 skip/0 fail、ops-finance 6/6） | QA 回填；若出现回归再登记 |
+| **F-03** | `real-catalog` 移动滚动恢复 diff=71px（已修复，QA 实测 PASS） | 根因：`CustomerTierProgressPanel` 在列表分支内随画廊卸载，返回重挂 loading 高度塌陷；`2dff901` 修复（目录缓存 tierSnapshot/同步 ready/加载最小高度）+ QA 稳定化；QA `2dff901` 实测：desktop 15.2s + mobile 35.4s 均通过，严格 `abs(scrollY - scrollBefore) <= 1`（`scrollBefore=64`） | AT08；P01/P08/P02.2 | **已关闭**（QA 实测通过；P01 已升 COMPLETE） | 无需回填；真机在 AT49/P39 另列 |
+| **F-04** | 最终提交 CI 绿灯/安全全量复跑待确认 | QA clean `2dff901`：lint 通过、前端 66 pass/5 skip（71 文件）/877 pass+27 skip（904 tests）、API 单测 19/432、PG 24 文件/226 tests 全通过（首轮 1 例 `p23RuntimeExport` 夹具 flake，单独 4/4，全量重跑全绿）；**全量 81 项 E2E 已通过（56 pass/25 skip/0 fail）**；RC 栈定向 E2E **21 pass/0 fail/0 skip（8.1m）** 已通过；**`2dff901` CI 重试因本机 Docker 地址池耗尽失败（环境资源问题）**；旧安全全量 23 文件 218/220（p13 瞬时，`be65b07` 已提交） | 全量验收、AT49、P17/A6/A3 | QA/Lead 回填中 | 回填 全量 81 项 E2E（56 pass/25 skip/0 fail）（67 项；RC 栈定向 21/0/0 已通过）；`2dff901`/最终提交 CI 全绿；最终 SHA 安全/全量复跑；更新 AT49/A6/A3 |
+| **F-05** | Test Kit v2 部分闭环、未提交、015 未复测 | `TEST_KIT_V2_TEST_REPORT.md`（07:33 定稿）：02d118a 实测闭环（§3/§4 已回填；**`--verify` 48/48 PASS**；完整安装/重复安装幂等/无交易卸载/有交易拒绝 exit 4/retire/retired 后 401+拒绝/守卫 5 类 exit 3/生产禁用/0600 凭据 PASS；证据 17 文件；batch `TK2-20261216-269EAF`；manifest SHA `03de3dea…`）；**§6.0：F1/F6 已修 `be65b07`；F2–F5+F5b 未修 → G-07（阻断）；F8 `PRICING_FLOOR_CHANGED`×4 死信 → G-24（高）；F9 02d118a `/api/admin/analytics/orders` 404（HEAD 已有路由，待复测）**；**015 栈 NOT RUN**（实测 `02d118a`/14 迁移）；QA/RC 栈安装 NOT RUN；未提交；`testkitGuards.test.ts` 未提交 | A1、P39、AT50、O-15；F2–F5→P24–P29/AT24–31；F8→G-24 | TestKit 已交定稿报告；QA/Lead 待复核/提交/015 复测；G-07/F8 已上报 Lead | 在 clean 最新 HEAD（015）复跑 install/verify/uninstall/retire；Lead 修 G-07/G-24 后复测；QA/Lead 复核；Lead 提交；更新 A1/AT50/G-04 |
+| **F-06** | followup router 截获后续 `/api/admin/*`（已修） | test-kit 实测发现；`be65b07` 已修：`app.ts` 挂 `/api/admin/followups`、`/api/sales/followups`；QA P30/P35 探针/真实审批验证通过；TestKit 报告 workaround 可移除 | P31/P10 授权路由 | **已修复并提交 `be65b07`** | TestKit/QA 复测最小权限审批人/auditor 回归；更新 TestKit 文档 |
+| **F-07** | 剩余 UI 未挂载（WIP，QA 确认 NOT_IMPLEMENTED） | P30 Dashboard、P31 目标/排名/跟进 UI、P35 AuditOps/SecurityCenter UI、P32 快速订货前端；`v1Analytics/`、`AuditOpsView.tsx`、`v1Ops` 调整为 WIP 未提交；QA 真实浏览器确认无 Dashboard/目标/快速订货/维护模式 UI 导航/tab（后端 API 200、维护/审计导出 API 实测通过）；`real-v1-ops-finance` 等新页面 spec 未提交 | AT36/37 FAIL、AT47 NOT_RUN；P30/P31/P32/P35；P39 | frontend-ops/frontend-admin 进行中；Lead 提交 | 提交/挂载 UI + 补 Dashboard/目标/快速订货/维护/AuditOps 浏览器用例；QA 复验；AT36/37/47 更新 |
+| **F-08** | 文档/CI/占位与最终提交未收口 | QA `RC_TEST_REPORT.md`（07:23 已回填无占位）与 `TEST_KIT_V2_TEST_REPORT.md`（07:19；§3/§4 待回填）已落盘但未提交；`PR_BODY`/`PR_READINESS`/`IMPLEMENTATION_STATUS` 仍 05:16 版本；`README` 05:53；`GO_NO_GO.md` 缺失；`TEST_REPORT` 已追加 RC 章节（07:23）；`be65b07` real-e2e flake 已由 `2dff901` 修，`2dff901` CI 重试因本机 Docker 地址池耗尽失败（环境资源；最终 CI 待确认）；最终提交未定 | A2/A5/A6/P40/汇报口径 | Lead/QA/PM 收口 | QA 回填占位并提交报告；Lead 同步 CI/提交 WIP/更新 PR 文档/补 GO_NO_GO；PM 更新三文件 |
+| **F-09** | RC/UAT 栈与本地 HTTP 模式 | QA 报告：QA 栈 `akdv1-p022-qa`（18090/55490）与 RC 栈 `akdv1-v1-rc`（**8090**/55492，因 8089 被 `akd-integrated-a-uat-web-1` 占用；clean `2dff901`，15 迁移）均健康；RC 负载探针 `2dff901` 9,485 req/0 err、p50 4.62/p95 77.5/p99 82.89ms；RC 栈定向 E2E **21 pass/0 fail/0 skip（8.1m）** 通过；**新 UAT 栈 `test_uat.py --docker` 未运行**；8088 旧栈/旧 env 未触碰；`rc-*` 脚本未提交 | A2/P39/AT45/AT46 | QA/Lead 收口 | QA 回填 RC 栈定向 E2E（21/0/0）；新 UAT 独立栈按 `RC_RUNBOOK` 验证；15 迁移后重跑 `restore-drill`；提交 `rc-*` |
+| **F-10** | P11/P15 浏览器深链未全跑 | QA：`real-v1-proxy-approvals` UI 冒烟通过（proxy banner、无买方接受、审批工作台）；BELOW_FLOOR 浏览器审批（原因+step-up）**NOT_RUN**；浏览器完整 step-up 删除执行未跑；`p11ProxySecurity` 回滚用例缺（R-10）；`real-v1-pricing` 覆盖配置/试算/step-up 底价与例外 | AT02/12/13/33、P11/P15 | QA/frontend-admin/backend-core | 补 BELOW_FLOOR 审批、完整 step-up 删除、P11 回滚 E2E/用例或由 SEC 接受；更新 P11/P15 |
+| **F-11** | 安全残留（非阻断，已接受；Conditional Go） | R-1 create-admin 审计直插（低）；R-2 库存更正 admin 可自批/自执行（低/待 Owner SoD 口径）；R-3 绑定列 UPDATE 留 runtime（中，已接受）；R-4 CSRF 未 session 绑定（中，已接受）；R-5 fail-open（设计）；R-6 actorLabel/历史；R-7 TestKit 文案（G-43）；R-8 preflight clean manifest；R-10 P11 回滚 | A3、AT43/44；P35/P11 | SEC 已记录；Owner 确认 R-2；后续跟进 | 不阻断 RC1 代码验收；最终提交后安全复跑；R-2 交 Owner 确认；R-1/R-3/R-4 后续版本跟进 |
+| **F-12** | 客户四语言/新 UI 面板/真实设备长尾 | QA：AT-I18N-01/02/03 判 PASS（桌面+mobile 模拟，四语言/错误/空态/预览零写入/购物车 USD 保留）；`real-p022-gaps` 通过；`2dff901` 增 i18n 测试；**新 UI 面板（P30/P31/P32/P35）未挂载**，其四语言待补；正式单据/邮件语言 Owner；读屏器/真实设备未验收；客户安全文案并入主词典 WIP | AT-I18N-01/03、P02.2/P30/P31/P32/P35 | FO/UX/QA/OWNER | 新 UI 面板挂载后补四语言/E2E；真机 P39；Owner 语言规则 |
+| **F-14** | **运行时角色必要授权缺失（阻断级 G-07；TestKit §6.0 F2–F5+status；QA §5.5 独立复核）** | **QA 已独立复核（07:20）并在 QA 栈 DB 查 `information_schema.column_privileges` 确认 `2dff901` 仍缺**；AT26/28/29/30/31 由 PASS 下调为 FAIL（PG owner/组件层 PASS 保留）。HEAD `2dff901` 复核未修：① `v1_action_idempotency` 缺 UPDATE（`shared.ts:174` finishIdempotency）；② `document_required_rules` 缺 DELETE（`service.ts:1567`）；③ `packing_cartons` 缺 DELETE（`service.ts:1015`）；④ `order_reservation_lines` 无 UPDATE 列授权（`service.ts:699` SELECT FOR UPDATE）；⑤ `inventory_correction_requests` 列级 INSERT 缺 `status`（`service.ts:4004-4008`）。TestKit 自有栈手动 GRANT 绕过；QA PG 用 owner 连接、E2E 只走页面/入口，此前未暴露；**阻断 RC 放行** | P24/P25/P26/P29 真实运行写路径；AT24–AT31（AT26/28/29/30/31 已 FAIL）；A3/A6；真实仓库/上线 | Lead/backend-ops/backend-core/SEC/QA；**未修（阻断）** | 补 5 项最小授权或改 upsert/锁方式；新增 runtime 角色集成测试；QA 用真实 runtime 会话重验 AT24–31；更新 SECURITY_REVIEW/TestKit/矩阵 |
+| **F-15** | **改底价 admin 必达通知事件名错配（高危 G-24，TestKit F8）** | `pricing/service.ts:604` 发 `PRICING_FLOOR_CHANGED`；通知模板/outbox 映射仅 `PRICE_FLOOR_CHANGED`（`notifications/outbox.ts:208`、`messages.ts:1275`）→ worker 未知事件 **dead_letter（config_error）**；TestKit 02d118a 实测 4 死信；`pricingV1.test.ts:313-316` 断言了错误事件名（测试掩盖）；HEAD `2dff901` 复核未修 | P12（改底价经理必达 admin 通知）、P16、AT12/AT38 | Lead/backend-core/backend-intel；**未修（高，建议随 G-07 同修）** | 改为发 `PRICE_FLOOR_CHANGED`（或加兼容映射）+ 更新 `pricingV1` 断言为 `PRICE_FLOOR_CHANGED` + worker 投递验证；QA 在下一 SHA 用真实改底价复验 outbox delivered、无死信；更新 P12/P16/AT12/AT38 |
+
+---
+
+## 5. 可写入最终汇报的验收数字与口径（供 Lead；对齐 QA RC_TEST_REPORT + 最终提交后更新）
+
+### 5.1 建议引用数字（2026-12-16 07:25 PT 快照；全量 81 项 E2E（56 pass/25 skip/0 fail）回填/最终提交后以最终版为准；RC 栈定向 21/0/0 已通过）
+
+- **需求行**：49 行（P01–P40+子项 43 + 追加 A1–A6 6）。
+  - **COMPLETE 4**（P01、P01.1、P02、P02.1）；**PARTIAL 44**；**NOT_STARTED 0**；**BLOCKED_OWNER 1**（P40）；**FAILED（行级）0**。
+  - 说明：P01 因 `2dff901` 修复 + QA 实测 desktop 15.2s/mobile 35.4s（scrollY ±1）升 COMPLETE；P32 后端已提交 `be65b07`，前端 WIP 未挂载 → PARTIAL。
+- **AT/专项（55 项，对齐 QA `RC_TEST_REPORT.md` §4 07:20 版）**：**PASS 42 · FAIL 9 · NOT_RUN 4 · SKIP 0**。
+  - PASS 42 = AT01–AT25（25）+ AT27 + AT32–AT35（4）+ AT38 + AT41–AT46（6）+ 5 专项（AT-UX-01、AT-AUTH-01、AT-I18N-01/02/03）= 25+1+4+1+6+5=42。
+  - FAIL 9：**AT26/AT28/AT29/AT30/AT31（G-07 runtime 权限缺口；PG owner/组件层 PASS）**、AT36/AT37（P30/P31/P32/P35 前端未挂载）、AT48（目标容量）、AT49（真机 + 全量/最终 CI；`2dff901` CI 重试因 Docker 地址池耗尽失败）。
+  - NOT_RUN 4：AT39/AT40（真实企业微信/WS/SMTP）、AT47（365 天归档/隐私删除）、AT50（Owner 验收/试运行/发布）。
+  - AT45/AT46 计 PASS（本机门禁 / 15 迁移本地 `restore-drill` PASS：RTO 2.00s、RPO 22s），但生产部署/异地+PITR 明确 NOT_RUN。
+  - **PASS 为自动化证据，不等于 Owner UAT/生产就绪**；全量 81 项 E2E（56 pass/25 skip/0 fail）（67 项；RC 栈定向 21/0/0 已通过）回填前以 QA 报告最终版为准。
+- **测试证据（QA RC_TEST_REPORT / SECURITY_REVIEW / TEST_KIT_V2_TEST_REPORT 实际记录）**：
+  - 真实浏览器：`02d118a` 全量 53 项 41 pass/12 skip/0 fail；`39d6785` 有效 42 pass/11 skip/0 意外失败（+1 已知 `test.fail`）；`3ec8c35` 定向 38 项 22 pass/13 skip/3 fail（均修复）；**`2dff901` 定向有效 20 pass/8 skip/0 fail**（`real-catalog` desktop 15.2s+mobile 35.4s 通过、`real-p022-gaps` 桌面 6/6、`real-v1-ops-finance` 6/6、`real-v1-proxy-approvals` 通过）；新页面 catalog-ops 4/4、pricing 3/3；**RC 栈定向 **21 pass/0 fail/0 skip（8.1m）** 通过；全量 81 项 E2E 已通过（56 pass/25 skip/0 fail）**。
+  - PG/API：**clean `2dff901` PG 集成 24 文件/226 tests 全通过**（首轮 23/24 文件 224/225，唯一 `p23RuntimeExport` 夹具 flake，单独 4/4，全量重跑全绿）；API 单测 19 文件/**432**；安全独立 12 文件 **65/65**、受影响 15 文件 **119/119**；旧全量 23 文件 218/220（`p13TierLifecycle` 2 例瞬时、单跑 3/3；最终 SHA 需复跑）；`db.test` 6/6、`orderNumberCompatibility` 3/3 等。
+  - 前端：clean `2dff901`：lint 通过、**66 passed/5 skipped（71 文件）；877 passed/27 skipped（904 tests）**；历史 `39d6785` 54 文件/758。
+  - CI：`0fc04f4` 远端 4/4 job → PR checks 8/8；`06f4ffd` 3/4（1 项断言已修）；`be65b07` 4/4 中 real-e2e 因随机密码 flake 失败（`2dff901` 加固生成器）；**`2dff901` CI 重试因本机 Docker 地址池耗尽失败（环境资源问题）**；本地 `test-smoke-isolation.sh` PASS。
+  - 负载：RC 栈 `2dff901` 探针 9,485 req/0 err、p50 4.62/p95 77.5/p99 82.89ms（`0fc04f4` 对照 10,450/0/3.98/78.84/83.66）；`02d118a` 5 场景（RCD §8）；**非目标 2vCPU/4GB**。
+  - 备份/恢复：本地加密备份 `--verify` 通过；`restore-drill` 14 迁移/146 表、媒体校验、RTO 2.00s（15 迁移）（合成/一次性容器）；15 迁移 restore-drill PASS（RTO 2.00s/RPO 22s）。
+  - TestKit v2：`akdv1-testkit-v2`（`02d118a`/14 迁移，07:33 定稿）：02d118a 实测闭环——**`--verify` 48/48 PASS**、完整安装/幂等/无交易卸载/有交易拒绝/retire/守卫/0600 凭据 PASS、证据 17 文件（batch `TK2-20261216-269EAF`）；**F1/F6 已修；F2–F5+F5b 未修 → G-07（阻断）；F8 死信 → G-24（高）；F9 02d118a analytics/orders 404（HEAD 已有路由）**；**015 栈未复测**（仅 014）；未提交；QA/RC 栈安装未做。
+- **安全**：Conditional Go（既有范围）；阻断 0、开放高危 0；已修/闭环 6；中残留 2（R-3/R-4 已接受）；低残留 7；未验证/Owner 门禁 5 组。**安全复核 PARTIAL**；**新增 G-07：运行时角色 5 项必要授权缺失**（TestKit F2–F5+status；`runtimeLeastPrivilege` 6/6 未覆盖），属运行时功能/权限缺陷，需补授权 + runtime 角色测试后重评。
+- **Owner/Env 门禁**：15 组（§3 O-01–O-15）；无一项完成真实外发/异地备份/真机/目标机压测/生产部署/试运行/合并/发布。
+
+### 5.2 建议结论措辞（不夸大、不提前宣称 COMPLETE）
+
+> "V1.0-RC1 在唯一开发分支 `feat/aoking-direct-v1-complete` / Draft PR #22 上完成 P01–P40 与追加项的代码/自动测试主体交付（HEAD `2dff901`），并通过独立安全复核（Conditional Go：阻断 0、开放高危 0，2 项中残留已接受、7 项低残留）。QA 自动化验收初判（07:20 版）：AT01–AT50+专项 PASS 42 / FAIL 9 / NOT_RUN 4；49 个验收需求行中 4 项 COMPLETE（P01、P01.1、P02、P02.1）、44 项 PARTIAL、1 项 BLOCKED_OWNER（P40）。已关闭：AT08 移动滚动（`2dff901`+QA 实测）、P23 导出（`be65b07`+QA 复测）、ops-finance 超时、p13 瞬时（clean PG 24 文件/226 tests 全过）、15 迁移 `restore-drill`（RTO 2.00s）；clean `2dff901` 前端 877 pass/API 432 通过。**新增阻断 G-07**：运行时角色 5 项必要授权缺失（TestKit §6.0 F2–F5+F5b；HEAD `2dff901` 复核未修；QA 独立复核并将 AT26/28/29/30/31 由 PASS 下调 FAIL）→ 真实 runtime 下 P24–P29 出库/装箱重存/单据规则/文档生成/物流/签收/异常损失/更正/幂等收尾 409/500，须修复+真实 runtime 重验；**新增高危 G-24**：改底价 `PRICING_FLOOR_CHANGED` 事件名错配 → 4 死信、admin 必达通知未投递（F8；建议随 G-07 同修 1 行）；未关闭：P30/P31/P32/P35 前端 UI 未挂载（AT36/AT37 FAIL）、目标容量（AT48）、真实设备与最终 CI/全量 81 项 E2E（AT49；全量 81 项 E2E 已通过，真机/最终 CI 未完成）、Owner/Env 门禁（AT39/40/47/50；AT45/46 仅本机/本地 PASS，生产/异地 NOT_RUN）；Test Kit v2 015 栈/§3/§4/提交待收口。**真实企业微信/邮件/WS、真实模板、异地加密备份/小时级恢复、真实设备、目标机容量、真实客户试运行、生产部署、合并 main 与正式发布均未执行/未授权**；因此当前不可上线、不可合并、不可发正式 tag，PR 保持 Draft。"
+
+### 5.3 与 Lead/QA/TestKit/Security 的收口待办（更新触发点）
+
+0. **Lead/backend/SEC/QA（最高优先）**：修 **G-07**（补 5 项 runtime 最小授权或改 upsert/锁方式）+ runtime 角色集成测试；同修 **G-24**（发 `PRICE_FLOOR_CHANGED` 或兼容映射 + 更新 `pricingV1` 断言）；QA 用真实 runtime 会话重验出库/装箱重存/单据规则/文档生成/物流/签收/更正/幂等收尾，并用真实改底价验证 outbox delivered/无死信；更新 AT24–31/AT12/AT38/安全复核/TestKit 报告。
+1. QA 回填剩余占位（全量 81 项 E2E（56 pass/25 skip/0 fail） 全量 81 项）→ 确认 AT49/AT48/AT36/AT37 最终结论；提交 `RC_TEST_REPORT.md` 并追加 `TEST_REPORT.md`；**用真实 runtime 会话重验 AT26/28/29/30/31**（修 G-07 后恢复结论）。
+2. Lead 提交剩余 WIP（P30/P31/P35 UI、P32 前端、TestKit、新 E2E、RC 脚本、RC_TEST_REPORT/TEST_KIT_V2_TEST_REPORT/文档）→ 更新 Commit SHA、行状态、`F-*` 闭环；同步 `2dff901`/最终提交 CI；更新 `PR_BODY`/`PR_READINESS`/`IMPLEMENTATION_STATUS`/`DEVELOPMENT_STATUS`/`README`；补 `GO_NO_GO.md`。
+3. TestKit：02d118a 已定稿闭环；在 clean 最新 HEAD（015）重建 `akdv1-testkit-v2` 复跑 install/verify/uninstall/retire（含 G-07/G-24 修复后复测）；QA/Lead 复核并提交；更新 A1/AT50/G-04。
+4. 安全最终版复核（最终提交后复跑）→ 更新 A3/残留；R-2 SoD 交 Owner。
+5. frontend-ops/admin：提交/挂载 P30/P31/P32/P35 UI；QA 补 Dashboard/目标/快速订货/维护/AuditOps 浏览器用例，复验 AT36/37/47；`real-v1-ops-finance`/`real-v1-proxy-approvals`/`v1Support` 等新 spec 提交。
+6. 15 迁移后重跑 `restore-drill`；新 UAT 独立栈按 `RC_RUNBOOK` 验证；Owner 门禁逐项推进。
+
+---
+
+## 附录 A：基线规则追溯（编写时点 `6ee3c81`；历史快照）
+
+> 本附录保留 2026-12-15 编写（task-1）的 95 条规则 / AT01–AT50 / 5 项专项追溯与当时状态（HEAD `6ee3c81`：P02.2 继承、P03–P40 待实施）。它是需求映射与历史基线，**不是 RC1 当前验收状态**；RC1 状态以顶部 §0–§5 与 [ACCEPTANCE_RC_SUMMARY.md](ACCEPTANCE_RC_SUMMARY.md) 为准。以下正文中的“当前/基线/本文件”均指 2026-12-15 当时口径；当时引用的“拟新增”模块/迁移/权限多数已在 010–015 实现，以实现代码与 `V1_ARCHITECTURE.md` 为准。
+
+## A.1 基线追溯正文：AOKING Direct V1.0 — 验收追溯矩阵（89+6 规则 / AT01–AT50 / 5 项专项）
 
 版本：2026-12-15 · 编写：PM（`pm-product`，task-1）· 状态：**当前基线登记 + 验收依据；不是通过报告**
 
@@ -9,9 +293,9 @@
 
 ---
 
-## 0. 图例、状态与使用方式
+### 0. 图例、状态与使用方式
 
-### 0.1 测试层级与证据
+#### 0.1 测试层级与证据
 
 | 代号 | 层级 | 说明 / 现有入口（基线） |
 |---|---|---|
@@ -24,7 +308,7 @@
 | **L6** | 运维/恢复/容量 | 现有备份/恢复/媒体/Compose 脚本；拟小时级/异地恢复、目标机压测、Real-only 验证 |
 | **L7** | Owner UAT / 真实环境 | 真实设备、真实外部通道、真实样本、试运行、生产部署与发布（**Owner/Environment gate**） |
 
-### 0.2 状态与门禁用词
+#### 0.2 状态与门禁用词
 
 - **代码/测试状态**：`待实施`（无实现/无真实测试）｜`待补验`（已有部分实现或基础，未满足当前规则/未验证）｜`待回归`（既有发布行为需按修订规则/新链路重新验证）｜`自动测试部分通过`（部分自动测试已有真实记录，但完整验收未完成）｜`自动测试通过`（适用测试实际通过并留证）｜`进行中`（当前有任务在执行）｜`阻塞`（明确外部/依赖阻塞）｜`Owner UAT 待验`｜`生产门禁待验`。
 - **四层 DoD 分开**：① 代码完成；② 自动测试通过（附命令/SHA/环境/通过-失败-skip）；③ Owner UAT；④ 生产/外部环境门禁。矩阵状态栏如写 `待实施` 表示 ①–④ 均未成立；`自动测试部分通过` 不等于可上线。
@@ -32,13 +316,13 @@
 - **规则/AT 锚点**：链接到 `../v1-final-freeze/` 对应行；场景摘要仅用于查找，完整通过标准以冻结原文为准。
 - **状态判定原则**：本表不沿用“所有未跑=待验”的笼统写法；对有代码基础的规则按实际区分 `待补验/待回归/自动测试部分通过`，对无实现的一律 `待实施`；与 M00 [RULE_TRACEABILITY](RULE_TRACEABILITY.md) 的状态差异以本表为准，并注明实际证据。
 
-### 0.3 路径与角色简写
+#### 0.3 路径与角色简写
 
 - `api/` = `apps/api/src/`；`mig/` = `apps/api/migrations/`；`view/` = `src/real/views/`；`i18n/` = `src/i18n/`；`fe-tests/` = 仓库根 `tests/`；`api-tests/` = `apps/api/tests/`。
 - P 任务编号见 [Backlog](PRODUCT_BACKLOG.md)；「拟新增」= ARCH 010–014 草案/后续实现，**不是已存在**；现有模块给出真实路径。
 - 角色：admin（最高管理员）、经理（business_admin）、业务员（sales/`sales_writer` 等技术角色兼容保留）、客户（customer）、财务/库存/发货/单据等以独立 permission 授权。
 
-### 0.4 基线快照（编写时点，非完成声明）
+#### 0.4 基线快照（编写时点，非完成声明）
 
 - **P01/P01.1/P02/P02.1**：历史补丁已继承；`74ad58c` 记录前端/API 静态检查、前端单测 182/182、API 单测 30/30、PG 141/141、Real 22 通过/9 视口 skip；无真实设备结论。
 - **P02.2**：009 迁移 + 账户语言 API + P02.2a/b 已继承（`c924aa4`、`9174d31`）；`9174d31` 自述本地类型检查/构建、188 前端单测、30 API 单测通过；**Real 浏览器/持久化/完整四语言/移动端/真机未验收**（QA task-3 进行中）。具体缺口见 §5。
@@ -48,9 +332,9 @@
 
 ---
 
-## 1. 规则逐项追溯（89 条 Q + 6 条 S = 95）
+### 1. 规则逐项追溯（89 条 Q + 6 条 S = 95）
 
-### R02 权限及业务边界（8 Q + 2 S = 10）
+#### R02 权限及业务边界（8 Q + 2 S = 10）
 
 | 规则 | 冻结要求（摘要） | P | 实现模块（现有 → 拟新增） | 测试层级（现有入口 → 拟新增） | AT | 当前状态 · 缺口 | 门禁 |
 |---|---|---|---|---|---|---|---|
@@ -65,7 +349,7 @@
 | [R02-S01](../v1-final-freeze/01_Frozen_Business_Rules.md#L18) | 财务核销完成后通知最高管理员，允许线下抽查。 | P16、P19、P21 | 无 → 拟 `011` `domain_outbox`/`notifications` + `012` `order_settlements`/`finance_reviews` | 无 → L3/L4 核销必达通知/抽查不阻发/渠道失败隔离 | AT23、AT25 | **待实施** · 无核销、outbox、必达通知与抽查 | — |
 | [R02-S02](../v1-final-freeze/01_Frozen_Business_Rules.md#L19) | 最高管理员消息中心分类展示。 | P16 | 现有 `api/orders/notifications.ts` 仅记录 → 拟 `011` `notifications`/`notification_categories`、UI 铃铛 | 无 → L2/L4 分类/未读/倒序/已读/深链 | AT38 | **待实施** · 无消息中心/分类/未读计数；旧 `order_notifications` 过渡方案待定 | — |
 
-### R03 产品资料（7）
+#### R03 产品资料（7）
 
 | 规则 | 冻结要求（摘要） | P | 实现模块（现有 → 拟新增） | 测试层级（现有入口 → 拟新增） | AT | 当前状态 · 缺口 | 门禁 |
 |---|---|---|---|---|---|---|---|
@@ -77,7 +361,7 @@
 | [R03-Q06](../v1-final-freeze/01_Frozen_Business_Rules.md#L29) | 发布至少有产品主图及每个可售颜色对应图。 | P04、P06 | 现有 `setProductPublished` 仅校验 active SKU≥1 + 图片≥1 → 拟 `010` 发布条件校验（主图+每可售色图） | L3 `catalogInventory`（发布前置） → L3/L4 主图/每色图/删图/停 SKU/并发/已发布导入 | AT07、AT09 | **待补验** · 当前只要求 ≥1 张图；主图与每可售色图、删图/停用/导入后仍满足未实现 | — |
 | [R03-Q07](../v1-final-freeze/01_Frozen_Business_Rules.md#L30) | 字段前后值及图片变更历史保留。 | P03、P04、P05、P06 | 现有仅零散 `audit_logs` → 拟 `010` `catalog_change_events`、图片版本/历史 | L3 `catalogInventory` 审计 → L3/L4 字段/图片/发布历史查询与不可变 | AT06、AT07、AT09 | **待实施** · 无产品字段/图片变更历史；审计仅覆盖部分动作 | — |
 
-### R04 商业规则（10）
+#### R04 商业规则（10）
 
 | 规则 | 冻结要求（摘要） | P | 实现模块（现有 → 拟新增） | 测试层级（现有入口 → 拟新增） | AT | 当前状态 · 缺口 | 门禁 |
 |---|---|---|---|---|---|---|---|
@@ -92,7 +376,7 @@
 | [R04-Q09](../v1-final-freeze/01_Frozen_Business_Rules.md#L43) | 促销过期保留原提交参考价，人工修改仍须审批。 | P14、P15 | 现有 `api/orders/planService.ts` 计划/审批（无促销） → 拟 `011` `order_pricing_snapshots` + 引擎/确认复验 | L3 `orderConfirmation`（价格审批） → L3/L5 过期保留参考价/重审/客户接受 | AT13、AT14 | **待实施** · 无促销过期/参考价/复验链路；旧审批不可复用需扩展 | LEGACY |
 | [R04-Q10](../v1-final-freeze/01_Frozen_Business_Rules.md#L44) | 实际退款从有效采购额扣除，保留记录（仅扣实际对应采购金额，超付退回不冲减原采购）。 | P19、P20、P22 | 无 → 拟 `012` `purchase_ledger`/`refund_requests`/`refund_executions`、`011` 等级台账 | 无 → L3 实退扣减/超付不冲减/原采购关联/防重复 | AT20、AT24、AT34 | **待实施** · 无退款/采购台账；超付退回与原采购扣减边界未实现 | LEGACY |
 
-### R05 财务（11）
+#### R05 财务（11）
 
 | 规则 | 冻结要求（摘要） | P | 实现模块（现有 → 拟新增） | 测试层级（现有入口 → 拟新增） | AT | 当前状态 · 缺口 | 门禁 |
 |---|---|---|---|---|---|---|---|
@@ -108,7 +392,7 @@
 | [R05-Q10](../v1-final-freeze/01_Frozen_Business_Rules.md#L58) | 财务明细导出限最高管理员及独立授权财务人员。 | P10、P23 | 无 → 拟 `012` `finance.export`（独立于核销）+ `014` `report_exports`；CSV 安全转义 | 无 → L3/L5 导出权/范围/列过滤/公式注入/审计 | AT36、AT44 | **待实施** · 无财务导出/权限/审计；`finance.export` 与核销分离 | — |
 | [R05-Q11](../v1-final-freeze/01_Frozen_Business_Rules.md#L59) | 财务授权业务员可核销自己客户，日志及最高管理员通知必需。 | P18、P19 | 无 → 拟 `012` 实收/核销 + `011` outbox/notifications；权限范围校验 | 无 → L3/L5 本人范围/越权拒绝/日志/admin 必达通知 | AT18、AT23、AT38 | **待实施** · 无财务授权业务员核销/通知；与 R02-Q07 默认矩阵联动 | — |
 
-### R06 履约（12 Q + 1 S = 13）
+#### R06 履约（12 Q + 1 S = 13）
 
 | 规则 | 冻结要求（摘要） | P | 实现模块（现有 → 拟新增） | 测试层级（现有入口 → 拟新增） | AT | 当前状态 · 缺口 | 门禁 |
 |---|---|---|---|---|---|---|---|
@@ -126,7 +410,7 @@
 | [R06-Q12](../v1-final-freeze/01_Frozen_Business_Rules.md#L75) | V1 仅售后事件、退款、实际退货入库，不建设完整售后系统。 | P20、P28、P29 | 无 → 拟 `013` `after_sales_cases`/`after_sales_case_lines`/`after_sales_events`、`inventory_correction_*`；`012` 退款 | 无 → L3/L4 事件/退款/实际入库分离、不自动联动、不重复计数 | AT24、AT31、AT32 | **待实施** · 无售后事件/退货入库/补发/更正；不建设完整售后系统 | — |
 | [R06-S01](../v1-final-freeze/01_Frozen_Business_Rules.md#L76) | 最高管理员售后监管界面，按 SKU 统计换货、退货及缺货补发数量。 | P28、P30 | 无 → 拟 `013` 售后事件/行 + `014` 统计/`analytics.read` | 无 → L2/L3/L4 按 SKU/类型/数量/时间/责任统计/下钻/去重 | AT32 | **待实施** · 无售后统计/监管界面/去重口径 | — |
 
-### R07 经营管理（12）
+#### R07 经营管理（12）
 
 | 规则 | 冻结要求（摘要） | P | 实现模块（现有 → 拟新增） | 测试层级（现有入口 → 拟新增） | AT | 当前状态 · 缺口 | 门禁 |
 |---|---|---|---|---|---|---|---|
@@ -143,7 +427,7 @@
 | [R07-Q11](../v1-final-freeze/01_Frozen_Business_Rules.md#L91) | 经理配置销售、库存、客户、履约阈值；最高管理员配置财务、安全阈值。 | P30、P34、P35 | 无 → 拟 `014` `threshold_settings`、`thresholds.business.manage`（经理）/`thresholds.finance_security.manage`（admin）；P34 告警消费 | 无 → L3/L4/L5 分权/审计/告警联动 | AT36、AT40、AT44 | **待实施** · 无阈值配置/分权/告警 | — |
 | [R07-Q12](../v1-final-freeze/01_Frozen_Business_Rules.md#L92) | 客户跟进、下次联系提醒、内部/客户可见备注及修改历史。 | P16、P31 | 无 → 拟 `014` `customer_followups`、`customer_notes`(+versions)、`followups.write`；P16 提醒 | 无 → L2/L3/L4/L5 备注可见性/历史/转交隔离/提醒 | AT37、AT38、AT44 | **待实施** · 无跟进/提醒/备注/历史；可见性隔离需重点测 | — |
 
-### R08 安全与上线（14 Q + 1 S = 15）
+#### R08 安全与上线（14 Q + 1 S = 15）
 
 | 规则 | 冻结要求（摘要） | P | 实现模块（现有 → 拟新增） | 测试层级（现有入口 → 拟新增） | AT | 当前状态 · 缺口 | 门禁 |
 |---|---|---|---|---|---|---|---|
@@ -163,7 +447,7 @@
 | [R08-Q14](../v1-final-freeze/01_Frozen_Business_Rules.md#L110) | 每月安全及备份检查。每季度独立恢复演练。 | P36、P40 | 无 → 拟 `014` `restore_drills`、巡检/演练 Runbook；监控（P34） | 无 → L6/L7 月度检查/季度演练/实测 RPO/RTO | AT46、AT50 | **待实施** · 无巡检/演练记录；恢复演练依赖真实环境 | Owner/Env |
 | [R08-S01](../v1-final-freeze/01_Frozen_Business_Rules.md#L111) | 最高管理员可通过企业微信 WebSocket 接收系统异常告警。 | P34 | 无 → 拟 `014` `alert_incidents`/WS 客户端（参考官方 SDK/协议，实施前核验）；`alerts.manage` | 无 → L3/L7 真租户连接/心跳/重连/回执/失败；`AT40` | AT40 | **待实施** · 无 WS 告警；真实租户/SDK 能力未验证 | Owner/Env |
 
-### R09 最终冻结（15 Q + 2 S = 17）
+#### R09 最终冻结（15 Q + 2 S = 17）
 
 | 规则 | 冻结要求（摘要） | P | 实现模块（现有 → 拟新增） | 测试层级（现有入口 → 拟新增） | AT | 当前状态 · 缺口 | 门禁 |
 |---|---|---|---|---|---|---|---|
@@ -187,7 +471,7 @@
 
 ---
 
-## 2. AT01–AT50 组合验收追溯
+### 2. AT01–AT50 组合验收追溯
 
 > 当前状态仅记录基线（HEAD `6ee3c81`）与仓库已有测试记录；“部分通过”指已有相关自动回归记录，不等于该 AT 组合验收通过；真实设备/外部通道/生产项标注门禁。完整通过标准见 [验收 Runbook](../v1-final-freeze/03_Roadmap_Acceptance_Runbook.md#L23)。
 
@@ -246,7 +530,7 @@
 
 ---
 
-## 3. 5 项专项验收（不重编号 AT01–AT50）
+### 3. 5 项专项验收（不重编号 AT01–AT50）
 
 | 专项 | 通过标准（摘要） | P | 实现模块 / 测试层级 | 当前状态 · 缺口 | 门禁 |
 |---|---|---|---|---|---|
@@ -258,11 +542,11 @@
 
 ---
 
-## 4. P02.2 剩余真实浏览器与四语言缺口（单列）
+### 4. P02.2 剩余真实浏览器与四语言缺口（单列）
 
 > 对应任务：`P02.2 收口`（Backlog §7）；规则 [R09-S02](../v1-final-freeze/01_Frozen_Business_Rules.md#L133)；专项 AT-I18N-01/02/03、AT-AUTH-01/AT08 相关；QA task-3 正在独立环境执行真实浏览器回归。**本节是编写时点（HEAD `6ee3c81`）的缺口快照，不是最终验收结论；QA 完成后须以 TEST_REPORT 证据更新。**
 
-### 4.1 已继承的实现与证据边界
+#### 4.1 已继承的实现与证据边界
 
 - **提交**：`c924aa4`（009 账户语言迁移 + 账户级语言 API）、`9174d31`（P02.2a/b 客户四语言核心界面；提交信息自述本地前端类型检查/构建、188 前端单测、API 类型检查、30 API 单测通过）、`6ee3c81`（QA `authRbac` 合成账号清理，仅测试）。任务下发时 HEAD 为 `9174d31`。
 - **已有实现**：`mig/009_customer_locale.sql`（`customer_users.preferred_locale`，CHECK 仅 `en/zh-CN/es/fr`，不回填公司语言）；`PUT /api/auth/locale`（`authRequired`+`csrfRequired`+`expectedAccountId`）；`GET /api/auth/session` 返回 `preferredLocale`；`src/auth/api.ts` `saveCustomerLocale`；`i18n/customerMessages.ts`（237 键 + `customerText/customerContent/customerUsd/customerDate/customerMessage/customerSystemNote/customerCountryName/customerCalendarMonth/customerCalendarWeekdays`）；`i18n/customerLanguage.tsx`（Provider/Select/PreviewLanguageProvider）；已接入登录/密码提醒、目录/图库、购物车、订单、账户设置、客户预览、工作台壳/顶栏。
@@ -270,7 +554,7 @@
 - **Real 浏览器基线**：74ad58c 记录 Real Playwright 22 通过/9 视口 skip（P02.2 之前）。9174d31 在 `tests/e2e-real/real-catalog.spec.ts` 增加四语言切换/搜索保留/刷新保持断言，在 `tests/e2e-real/real-orders.spec.ts` 增加语言切换后国家/日期/运输/数量/草稿保留断言；**这些断言尚未实际运行**。
 - **词典静态扫描**（非浏览器验收）：`customerMessages.ts` 237 个键；对客户/预览相关文件以 `t()/text()/customerMessage()/customerSystemNote()` 提取 233 个不同键，其中 72 个未收录（多数位于 `OrdersView` 内部 sales/admin 分支；内部中文走 `text(en,zh)`，不依赖词典）。**已确认或高度可疑的客户可见缺口见下表**，最终以 QA 逐页核对为准。
 
-### 4.2 缺口清单（按优先级）
+#### 4.2 缺口清单（按优先级）
 
 | ID | 缺口 / 证据 | 影响（规则/AT） | 责任 | 收口要求 | 门禁 |
 |---|---|---|---|---|---|
@@ -287,7 +571,7 @@
 | **P022-G11** | **邮件/正式单据语言规则待确认**：规范要求“邮件与 PI/CI/PL、报关正式单据的语言规则暂保持原规范，不把 UI locale 自动套用正式文件”；具体模板语言/收件人策略需 Owner 确认。 | R09-S02；AT-I18N-03；R09-Q13、R06-Q05/Q06 | PM → Owner；P26/P33 | Owner 确认邮件/单据语言与收件人规则；实现不自动套用 UI locale；正式单据按模板/原规范；测试不改变 | Owner |
 | **P022-G12** | **P01/P02/P02.1 回归需与 P02.2 同批复跑**：P02.2 改动了登录、目录、图库、购物车、订单、账户、预览、工作台壳；旧 Real 记录在 `74ad58c`（P02.2 前）。 | AT08、AT-UX-01、AT-AUTH-01、AT49 | QA | 同一隔离 Real 栈复跑旧用例 + P02.2 新断言；旧测试不弱化；结果记录；失败修复 | — |
 
-### 4.3 P02.2 收口定义（Exit Criteria）
+#### 4.3 P02.2 收口定义（Exit Criteria）
 
 1. **Real 证据**：在 QA 隔离 Real 栈实际运行 P02.2a/b 相关 E2E（账户语言持久化、四语言切换、刷新/重登、多账户隔离、预览只读、购物车/订单草稿保留、P02.2b 日期/国家/运输/校验）并记录命令/SHA/通过-失败-skip；失败修复复跑；写入 `TEST_REPORT` 与矩阵。
 2. **文案与错误**：G2/G3/G4 关闭或逐项说明剩余项（已知自由文本/业务资料英文回退除外）；现有客户页面无裸 key/undefined；客户历史事件/已知原因本地化；错误码映射框架建立。
@@ -300,9 +584,9 @@
 
 ---
 
-## 5. 当前缺口、Owner/Environment 门禁与阶段出口
+### 5. 当前缺口、Owner/Environment 门禁与阶段出口
 
-### 5.1 当前主要缺口（按领域；完整逐条见 §1–§4 与 [Backlog](PRODUCT_BACKLOG.md)）
+#### 5.1 当前主要缺口（按领域；完整逐条见 §1–§4 与 [Backlog](PRODUCT_BACKLOG.md)）
 
 | 领域 | 基线事实（HEAD `6ee3c81`） | 关键缺口 | 主要 P | 门禁 |
 |---|---|---|---|---|
@@ -316,7 +600,7 @@
 | 经营/通知/运维 | 无真实经营指标/目标/跟进；仅 `order_notifications`；无 Webhook/WS/邮件；无小时级/异地备份/归档/维护模式；`VITE_REAL_AUTH=false` 默认 | 全部 4B-09；生产 Real-only/CI/压测 | P16、P30–P38 | WeCom/SMTP/备份/服务器/容量/设备（Owner/Env） |
 | 验收/交付 | P03–P40 未实施；RC/UAT Test Kit v2/PR 未开始 | 全量 AT、真机、UAT 包、历史 3C、Draft PR | P39、P40 | 全部 Owner/Env |
 
-### 5.2 Owner / Environment 门禁清单
+#### 5.2 Owner / Environment 门禁清单
 
 | Gate | 需要 Owner/Environment 提供或批准 | 影响规则 / AT | 当前状态 | 未满足时的保守处理 | 需求时点 / 责任 |
 |---|---|---|---|---|---|
@@ -337,7 +621,7 @@
 | **GATE-15** | 真实银行流水/退款凭证/线下采购凭证与审批政策（测试只用合成；生产由 Owner/财务执行） | R04-Q05、R05、R09-Q11/Q12；AT19/20/34/35 | 未提供（真实资金操作永不在测试执行） | 合成凭证/流程测试；真实资金/退款/线下采购仅生产 UAT 经批准 | P18–P22 生产 UAT；BO/FO → Owner |
 | **GATE-16** | 真实 UAT Test Kit 数据/账户/图片/标签范围确认与迁移后测试包审批（不覆盖既有 009 安装清单/真实数据） | P39；AT50 | 未开始 | 在隔离环境按新迁移迭代；有交易数据时安全停用不物理删除；随机密码本地 0600 | P39；QA → Owner |
 
-### 5.3 阶段出口规则（验收侧，与 Backlog §15.5 呼应）
+#### 5.3 阶段出口规则（验收侧，与 Backlog §15.5 呼应）
 
 | 阶段 | 必须通过的规则/AT（摘要） | 不得跨过的红线 | 外部门禁 |
 |---|---|---|---|
@@ -348,7 +632,7 @@
 | 4B-09 | R07、R08（除 Owner/Env 项）、R09-S01；AT33–AT48；AT38/39/40 的真实通道部分（获准后） | 指标可追溯、不伪造；真实告警/恢复/压测/生产门禁未过不得宣称上线；密钥/日志/审计安全 | WeCom/SMTP/备份/服务器/容量/真机 |
 | RC | 全部 95 条规则 + AT01–AT50 + 5 专项；全部 P0/门禁 | 未跑/skip/外部未验不得写通过；未获 Owner 批准不试运行/不部署/不正式发布；PR 保持 Draft | 全部 Owner/Environment gate |
 
-### 5.4 验收执行建议顺序（与 QA 协作）
+#### 5.4 验收执行建议顺序（与 QA 协作）
 
 1. **先收口 P02.2**（§4）并沉淀隔离 Real 环境/证据模板；随后每个 P 交付即补对应矩阵行与测试，不把验证堆到阶段末。
 2. **安全/权限类先行**：P06/P09/P10/P11/P17 的负向/并发测试与 SEC 复核；AT02/43/44 早暴露问题。
@@ -358,9 +642,9 @@
 
 ---
 
-## 6. 统计、完整性校验与维护
+### 6. 统计、完整性校验与维护
 
-### 6.1 完整性校验
+#### 6.1 完整性校验
 
 - **规则**：R02 10（8Q+2S）、R03 7、R04 10、R05 11、R06 13（12Q+1S）、R07 12、R08 15（14Q+1S）、R09 17（15Q+2S） = **95 条**（89 Q + 6 S）。§1 逐条列出，无遗漏、无合并。
 - **AT**：AT01–AT50 = **50 条**（§2）；专项 AT-UX-01、AT-AUTH-01、AT-I18N-01、AT-I18N-02、AT-I18N-03 = **5 条**（§3）；不重编号。
@@ -368,7 +652,7 @@
 - **P03–P40**：全部在 [Backlog](PRODUCT_BACKLOG.md) 有需求项、依赖、权限、数据/接口、验收、风险与外部依赖；P02.2 收口单列。
 - **外部门禁**：§5.2 列出 16 项，覆盖 3C、模板、WeCom/WS、邮件、备份、服务器/域名/人员/数据、真机、2FA 恢复、试运行/发布、法务、业务时区、业务口径、外部监控、容量、真实资金、UAT 包。
 
-### 6.2 当前状态统计（按本表状态列机器统计）
+#### 6.2 当前状态统计（按本表状态列机器统计）
 
 - **规则（95 条）**：`待实施` **67** · `待补验` **25** · `待回归` **2** · `自动测试部分通过` **1**（仅 R09-S02；本文件编写时点）。按族：R02 10、R03 7、R04 10、R05 11、R06 13、R07 12、R08 15、R09 17。
 - **AT（50 条）**：`未执行` **41** · `部分通过`（历史自动回归，不构成组合验收）**9** · `进行中` **0**。`部分通过` 为 AT01、AT03、AT05、AT08、AT13、AT15、AT16、AT17、AT49。
@@ -379,7 +663,7 @@
 
 > 统计说明：规则状态按 §1 “当前状态”首个状态词计；AT 按 §2/§3 “当前状态”首个状态词计；“部分通过”= 有历史自动回归但不构成组合/阶段验收通过；“进行中”= P02.2 相关；`待补验/待回归` 表示已有部分实现但未满足修订规则/未验证；`待实施` 表示无真实实现。统计会随任务推进变化，更新时须同步重算；不要手工调整数字而对不上表格。
 
-### 6.3 状态更新规则（必须遵守）
+#### 6.3 状态更新规则（必须遵守）
 
 1. **谁能改**：任务实现者/QA 提交更新建议与证据；PM 或 LEAD 审核后更新本表；SEC 对 AT43/44/45 与安全相关行独立复核；P02.2 由 QA 完成 Real 后更新 §4。
 2. **何时可改为 `自动测试通过`**：适用测试实际运行且通过；记录命令、环境、Commit SHA、通过/失败/skip、日志/报告链接；Real 功能必须有 Real 栈证据（不能以 Mock/组件测试代替）；skip 必须写明理由。
@@ -389,7 +673,7 @@
 6. **变更**：Owner 修订规则须更新 `01_Frozen_Business_Rules.md`、`RULE_TRACEABILITY.md`、本表、Backlog 与测试；新增验收项不重编号 AT01–AT50，作为专项/补充条目记录；本表版本与 HEAD 在顶部更新。
 7. **与 `TEST_REPORT` 的关系**：本表是“映射与状态总览”；`TEST_REPORT` 是“实际执行记录”；任何状态变更须能指向 TEST_REPORT/CI/PR 中的证据；PR 正文按本表汇总“已实现/自动测试/Owner UAT/环境门禁”四类统计，不以 Commit 数替代。
 
-### 6.4 本文件与 P02.2/后续任务的关系
+#### 6.4 本文件与 P02.2/后续任务的关系
 
 - P02.2 收口只关闭 §4 与 AT-I18N 的“现有页面”部分；**新客户页面（P08/P13/P16/P23/P27/P28/P32）必须继承 §4/Backlog §13.4 合约**，否则 AT-I18N-01 不关闭。
 - P03–P40 的验收以 [Backlog](PRODUCT_BACKLOG.md) 的需求项为单位、以本表规则/AT 为追溯；阶段出口 = 规则/AT 证据 + 旧测试回归 + 安全复核 + 外部门禁清单，不以单个 P 的 Commit 数为准。

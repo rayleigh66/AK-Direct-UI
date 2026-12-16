@@ -30,7 +30,17 @@ import type {
   OrderFulfillmentDetailDto,
   V1FinanceScope,
 } from '../../typesV1Finance';
-import { EmptyBlock, PanelError, SubHeading, financeErrorMessage, financeEventLabel, fmtDateTime, usd } from '../v1Finance/financeShared';
+import {
+  EmptyBlock,
+  PanelError,
+  SubHeading,
+  afterSalesEventLabel,
+  financeErrorMessage,
+  financeEventLabel,
+  fmtDateTime,
+  fulfillmentEventLabel,
+  usd,
+} from '../v1Finance/financeShared';
 import { CustomerTimeline } from './CustomerOrderFulfillmentPanel';
 
 export interface OrderActivityPanelProps {
@@ -127,7 +137,12 @@ export const OrderActivityPanel: React.FC<OrderActivityPanelProps> = ({ orderId,
     }
     const detail = state.data?.detail;
     if (detail) {
-      for (const event of detail.events ?? []) push(event.createdAt, 'fulfilment', event.eventType, [event.warehouseName, event.actorLabel].filter(Boolean).join(' · '));
+      for (const event of detail.events ?? []) {
+        const details = event.details ?? {};
+        const extra: string[] = [];
+        if (typeof details.estimatedLossCents === 'number') extra.push(`${t('Est. loss', '预估损失')} ${usd(details.estimatedLossCents)}`);
+        push(event.createdAt, 'fulfilment', fulfillmentEventLabel(event.eventType, t), [event.warehouseName, event.actorLabel, ...extra].filter(Boolean).join(' · '));
+      }
       for (const dispatch of detail.dispatches) {
         push(dispatch.postedAt, 'fulfilment', t('Dispatch posted', '登记出库'), `${dispatch.warehouseCode ?? dispatch.warehouseId} · ${(dispatch.lines ?? []).reduce((sum, line) => sum + line.quantity, 0)} PCS`);
       }
@@ -147,7 +162,13 @@ export const OrderActivityPanel: React.FC<OrderActivityPanelProps> = ({ orderId,
     for (const caseItem of state.data?.cases ?? []) {
       push(caseItem.openedAt, 'after-sales', t('After-sales case registered', '登记售后'), caseItem.summary);
       for (const event of caseItem.events ?? []) {
-        push(event.createdAt, 'after-sales', event.eventType, [event.quantity ? `${event.quantity} PCS` : '', event.actorLabel].filter(Boolean).join(' · '));
+        const isSystemOverdue = event.eventType === 'NOTE_ADDED' && event.details?.systemReminder === 'AFTER_SALES_OVERDUE';
+        push(
+          event.createdAt,
+          'after-sales',
+          isSystemOverdue ? t('Overdue reminder (system)', '超期提醒（系统）') : afterSalesEventLabel(event.eventType, t),
+          [event.quantity ? `${event.quantity} PCS` : '', event.actorLabel].filter(Boolean).join(' · ')
+        );
       }
     }
     for (const correction of state.data?.corrections ?? []) {

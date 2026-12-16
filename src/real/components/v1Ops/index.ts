@@ -4,6 +4,7 @@
  */
 export { PageHeader, type PageHeaderProps } from './PageHeader';
 export { SectionCard, type SectionCardProps } from './SectionCard';
+export { KpiCard, type KpiCardProps } from './KpiCard';
 export { StatusBadge, RoleBadge, type StatusBadgeProps, type StatusTone } from './StatusBadge';
 export {
   EmptyState,

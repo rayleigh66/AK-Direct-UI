@@ -3,7 +3,7 @@
  * `security`, `team`, `customer-requests`, `workbench`, `notifications`,
  * `order-deletion` (see the handoff notes for props/permission mapping).
  */
-export { SecurityCenterView, type SecurityCenterViewProps } from './SecurityCenterView';
+export { SecurityCenterView, type SecurityCenterViewProps, type SecurityTab } from './SecurityCenterView';
 export { AccountSecurityPanel, type AccountSecurityPanelProps } from './AccountSecurityPanel';
 export { TeamView, type TeamViewProps } from './TeamView';
 export { CustomerRequestsView, type CustomerRequestsViewProps } from './CustomerRequestsView';
@@ -22,6 +22,7 @@ export {
   type CustomerNotificationBellProps,
 } from './CustomerNotifications';
 export { useMyMfaState } from './useMyMfa';
+export { AuditOpsView, type AuditOpsViewProps, type AuditOpsTabKey } from './AuditOpsView';
 
 export { CustomerTierProgressPanel, type CustomerTierProgressPanelProps } from './CustomerTierProgressPanel';
 export {

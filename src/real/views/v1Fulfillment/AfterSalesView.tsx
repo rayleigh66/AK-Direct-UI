@@ -42,6 +42,7 @@ import {
   inputClass,
 } from '../v1Finance/financeShared';
 import { AfterSalesOrderPanel } from './AfterSalesOrderPanel';
+import { AfterSalesOverdueScanCard } from './OverdueScanCards';
 
 export const AFTER_SALES_VIEW_PERMISSIONS: string[] = [
   'after_sales.register',
@@ -103,6 +104,8 @@ const AfterSalesView: React.FC<AfterSalesViewProps> = ({ can, scope = 'admin', i
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [openCaseOrderId, setOpenCaseOrderId] = useState<string | null>(null);
+  // P28 overdue reminder scan results: caseId -> ageDays (internal hint only).
+  const [overdueCases, setOverdueCases] = useState<Record<string, number>>({});
   const [registerOpen, setRegisterOpen] = useState(false);
   const [registerOrderId, setRegisterOrderId] = useState('');
   const [registerItems, setRegisterItems] = useState<OrderItemOptionDto[] | null>(null);
@@ -218,6 +221,17 @@ const AfterSalesView: React.FC<AfterSalesViewProps> = ({ can, scope = 'admin', i
             {item.orderNo ?? item.orderId}
           </button>
           <div className="text-[11px] text-[var(--muted)]">{item.companyName ?? '—'}</div>
+          {overdueCases[item.id] ? (
+            <div className="mt-1">
+              <span
+                className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-900"
+                data-testid={`after-sales-overdue-badge-${item.id}`}
+                title={t('Open beyond the overdue-reminder threshold (from the last scan)', '超过逾期提醒阈值（来自最近一次扫描）')}
+              >
+                {t('Overdue', '超期')} {overdueCases[item.id]}d
+              </span>
+            </div>
+          ) : null}
         </div>
       ),
     },
@@ -370,6 +384,12 @@ const AfterSalesView: React.FC<AfterSalesViewProps> = ({ can, scope = 'admin', i
 
       {tab === 'cases' && (
         <TabPanel tabKey="cases" testId="after-sales-panel-cases">
+          <div className="mb-4">
+            <AfterSalesOverdueScanCard
+              can={can}
+              onScanned={result => setOverdueCases(Object.fromEntries(result.cases.map(item => [item.caseId, item.ageDays])))}
+            />
+          </div>
           {listState.error ? <PanelError error={listState.error} onRetry={listState.reload} testId="after-sales-list-error" /> : null}
           <SectionCard
             title={t('After-sales cases', '售后单队列')}

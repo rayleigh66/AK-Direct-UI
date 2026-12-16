@@ -4,7 +4,7 @@
 目标环境：Ubuntu 24.04 LTS + Docker Engine / Compose v2（初始规格 2 vCPU / 4 GB RAM）；域名 + HTTPS（Caddy 自动证书）。
 **状态：RC 候选部署文档。生产部署、真实域名/DNS、真实凭据和正式发布均为 Owner 门禁；未经 Owner 书面批准不得执行。** 本手册不替代 [RC_RUNBOOK.md](RC_RUNBOOK.md)（验收/恢复）与 [RC_BACKUP_ROLLBACK.md](RC_BACKUP_ROLLBACK.md)。
 
-> 严禁把本地 8087 原项目、8088 既有 UAT（`akd-v1-uat`）、18889/55489 等既有容器、卷、数据库当作部署目标或测试环境；禁止 `docker compose down -v` 删除业务卷。RC 隔离栈使用独立项目 `akdv1-v1-rc`、Web 8089、PostgreSQL 55492、独立卷与独立 env/密钥。
+> 严禁把本地 8087 原项目、8088 既有 UAT（`akd-v1-uat`）、18889/55489 等既有容器、卷、数据库当作部署目标或测试环境；禁止 `docker compose down -v` 删除业务卷。RC 隔离栈使用独立项目 `akdv1-v1-rc`、Web **8090**（8089 已被既有 `akd-integrated-a-uat-web-1` 占用，勿占用/触碰）、PostgreSQL 55492、独立卷与独立 env/密钥；本地 RC 栈统一用 `scripts/v1/rc-stack.sh` 启停（见 [RC_RUNBOOK.md](RC_RUNBOOK.md)）。
 
 ## 1. 组件与端口
 
@@ -14,7 +14,7 @@
 | `migrate` | `apps/api/Dockerfile` | 一次性任务：`migrate`（001→最新）+ `provision-runtime-role`（runtime 最小权限） | 无端口；`restart: "no"` |
 | `api` | `apps/api/Dockerfile` | Express API（真实认证/2FA/step-up/业务域） | 内网 4000；健康检查 `/api/health`；`mem_limit 256m`、`cpus 0.5` |
 | `web` | `Dockerfile.web` + Caddy | 构建 Real-only SPA（`VITE_REAL_AUTH=true`）；Caddy TLS 终止与静态资源 | 生产 overlay 仅发布 `80/443`；`caddy_data`/`caddy_config` 卷 |
-| `backup` | 同 API 镜像 | 加密备份任务（`scripts/v1/backup-encrypted.sh` 调度） | 宿主备份目录 `BACKUP_HOST_DIR`（仓库外，建议 0700） |
+| `backup` | `postgres:16.4-alpine` + `scripts/backup-container.sh` | 每日本地备份：`pg_dump -Fc` + 媒体 tar（**本地明文**、按 `BACKUP_RETENTION_DAYS` 清理；生产 `up` 即启动循环并立即首跑）；加密副本/异地由宿主人工或 cron 另行执行 `scripts/v1/backup-encrypted.sh` | 宿主备份目录 `BACKUP_HOST_DIR`（仓库外，建议 0700）；RC 隔离栈通过 `rc.compose.yml` 停用此服务 |
 
 ## 2. 前置条件（全部满足前不得部署）
 
@@ -22,7 +22,7 @@
 2. Ubuntu 24.04 LTS；Docker Engine + Compose v2 可用；防火墙仅开放 80/443（以及 Owner 批准的运维入口）；时间同步 NTP。
 3. 域名 A/AAAA 记录指向服务器；Owner 确认 TLS 证书签发方式与隐私/同意条款。
 4. 服务器容量：初始 2 vCPU / 4 GB RAM / ≥40 GB 磁盘（含备份与 Docker 镜像）；建议独立数据盘；实际容量按 §8 评估，不得直接假定足够。
-5. 宿主备份目录（仓库外，如 `/var/lib/aoking-backups`，0700）与异地加密备份目标（Owner 依赖，未提供前仅本地加密备份；**不得宣称已完成异地备份/PITR**）。
+5. 宿主备份目录（仓库外，如 `/var/lib/aoking-backups`，0700）与异地加密备份目标（Owner 依赖）。未提供前：Compose `backup` 仅生成本地明文 `pg_dump`/媒体 tar；需在宿主人工或 cron 执行 `scripts/v1/backup-encrypted.sh` 生成并校验加密副本；**不得宣称已完成异地备份/PITR**。
 6. 通过安全通道提供全部真实配置值（不得提交仓库、不得复用 8087/8088 `.env`）。
 7. 已阅读 [RC_RUNBOOK.md](RC_RUNBOOK.md)、[RC_BACKUP_ROLLBACK.md](RC_BACKUP_ROLLBACK.md)、[GO_NO_GO.md](GO_NO_GO.md)。
 
@@ -153,7 +153,7 @@ curl -fsS https://$DOMAIN/api/health && curl -fsS https://$DOMAIN/api/ready
 | 服务状态 | `docker compose -p aoking-v1-rc ... ps`；`db`/`api`/`web` healthy；`migrate` exit 0 |
 | 健康/就绪 | `curl -fsS https://$DOMAIN/api/health`、`/api/ready`；数据库/schema 版本/迁移校验在 ready 中 |
 | 日志 | `docker compose ... logs --tail=200 api web db migrate backup`；日志不打印密码/token/TOTP/恢复码/DSN；建议 Docker `json-file` 限制（如 `max-size=10m,max-file=3`）并在宿主做脱敏采集；保留策略 Owner 确认 |
-| 备份 | `scripts/v1/backup-encrypted.sh`（加密+校验+manifest；可接 rclone/rsync 目标需 Owner 配置）；定时任务由基础设施/宿主 cron 承担；见 RC_BACKUP_ROLLBACK |
+| 备份 | Compose `backup` 服务每日本地明文备份（`pg_dump -Fc` + 媒体 tar，写入 `BACKUP_HOST_DIR`）；升级前可用一次性命令立即备份：`docker compose ... run --rm --no-deps --entrypoint /bin/sh backup /scripts/backup-container.sh`（`run --rm backup` 会进入常驻循环不退出）。加密+校验+manifest/异地：`scripts/v1/backup-encrypted.sh` 由宿主人工或 cron 执行（可接 rclone/rsync，需 Owner 配置）；见 RC_BACKUP_ROLLBACK |
 | 恢复演练 | 隔离一次性容器 `scripts/v1/restore-drill.sh`（不覆盖生产卷）；流程见 RC_BACKUP_ROLLBACK |
 | 外部监控 | `scripts/v1/monitor-health.mjs --health-url ... --ready-url ...` 独立探活；告警目标需 Owner 配置并授权；无凭据时安全跳过 |
 | 维护模式 | P35 提供 REQUESTED→APPROVED→ACTIVE→COMPLETED/CANCELLED 流程（高权限 + step-up）；ACTIVE 时业务写返回 503 `maintenance_mode`，健康/认证/运维读按白名单豁免；**是否启用与窗口由 Owner/运维批准** |
@@ -196,7 +196,7 @@ curl -fsS https://$DOMAIN/api/health && curl -fsS https://$DOMAIN/api/ready
 | 403/404 越权 | 按当前归属/角色/品牌/仓库范围；销售仅当前归属；越权统一 404/403，勿绕过改前端 |
 | 文件上传/下载失败 | 检查 `MEDIA_ROOT` 卷权限/容量、MIME/大小限制、私有附件鉴权；PDF/单据/附件 Storage Key；恢复演练不覆盖生产卷 |
 | Caddy 证书/HTTPS | DNS 指向、80/443 防火墙、Caddy 日志；`DOMAIN` 与 `.env.production` 一致；禁止用 IP/自签绕过 HSTS/安全 cookie 验收 |
-| 备份/恢复失败 | 检查 `BACKUP_HOST_DIR` 0700、加密密钥/文件、空间、`backup-encrypted.sh --verify`；恢复只在隔离容器演练；生产恢复由 Owner 批准 |
+| 备份/恢复失败 | 检查 `BACKUP_HOST_DIR` 0700、备份容器日志（`docker compose ... logs backup`）、空间；加密副本检查 `BACKUP_ENCRYPTION_KEY_FILE`（0600、≥32B）与 `backup-encrypted.sh --verify`；恢复只在隔离容器演练（`scripts/v1/restore-drill.sh`）；生产恢复由 Owner 批准 |
 | 外部通知未发送 | 检查渠道配置/密钥/映射/allowlist/生产禁用开关与告警；真实租户/凭据未验收前保持禁用；查看 outbox 状态/重试/死信；不得用真实群/邮箱做测试 |
 | 性能变慢 | `docker stats`、DB 慢查询/索引、目录/订单数据量、备份/导出并发；参考 §8；必要时升配并复跑负载测试 |
 

@@ -37,11 +37,17 @@ import type {
   CustomerPaymentRecordDto,
   CustomerTimelineDto,
   DeliveryEvidenceDto,
+  DispatchAnomalyListDto,
+  DispatchAnomalyRecordDto,
+  DispatchAnomalyRegistrationResultDto,
+  DispatchAnomalyReportInput,
   DispatchDto,
   DocType,
+  DocumentDownloadFormat,
   DocumentRequiredRuleDto,
   DocumentTemplateDto,
   DocumentTemplateVersionDto,
+  DraftDocumentPatchInput,
   FeeApprovalDto,
   FinanceAnomalyDto,
   FinanceApiErrorInfo,
@@ -51,7 +57,13 @@ import type {
   FinanceOrderLedgerDto,
   FinanceReviewDto,
   FinancialState,
+  FulfillmentOverdueScanInput,
   FulfillmentQueueRowDto,
+  AfterSalesOverdueCaseDto,
+  AfterSalesOverdueScanInput,
+  AfterSalesOverdueScanResultDto,
+  ShipmentOverdueOrderDto,
+  ShipmentOverdueScanResultDto,
   InventoryPickerRowDto,
   LogisticsDto,
   LogisticsHistoryEntryDto,
@@ -642,6 +654,8 @@ function normalizeExport(raw: unknown): FinanceExportDto {
   };
 }
 
+export { normalizeExport as normalizeFinanceExport };
+
 /* -------------------------------------------------------------------------- */
 /* Fulfilment · normalisers                                                   */
 /* -------------------------------------------------------------------------- */
@@ -784,6 +798,7 @@ export function normalizeOrderDocument(raw: unknown): OrderDocumentDto {
     fileName: pickOptString(source, ['fileName']),
     mimeType: pickOptString(source, ['mimeType', 'storageMimeType']),
     byteSize: pickOptNumber(source, ['byteSize', 'storageByteSize']),
+    note: pickNullableString(source, ['note']),
   };
 }
 
@@ -1240,10 +1255,13 @@ export function normalizeCustomerDocuments(raw: unknown): CustomerDocumentDto[] 
       docType: (pickString(source, ['docType'], 'PI') as DocType) || 'PI',
       version: pickNumber(source, ['version'], 1),
       documentNo: pickOptString(source, ['documentNo']),
+      status: pickOptString(source, ['status']),
       issuedAt: pickNullableString(source, ['issuedAt']),
       publishedAt: pickNullableString(source, ['publishedAt']),
       fileName: pickOptString(source, ['fileName']),
       mimeType: pickOptString(source, ['mimeType']),
+      byteSize: pickOptNumber(source, ['byteSize', 'fileByteSize']) ?? null,
+      snapshotDigest: pickOptString(source, ['snapshotDigest']),
     };
   });
 }
@@ -2154,8 +2172,41 @@ export async function supersedeDocument(
   return normalizeOrderDocument(oneFrom(body, ['document']));
 }
 
-export async function downloadOrderDocument(docId: string): Promise<void> {
-  await downloadPrivateFile(`/api/admin/fulfillment/documents/${encodeURIComponent(docId)}/download`, 'document');
+/**
+ * Download an issued/superseded document. `format` defaults to `native`
+ * (PDF for V1 documents, HTML for legacy rows); `pdf` / `html` are rendered on
+ * demand from the same immutable snapshot by the backend. Drafts and cancelled
+ * versions are rejected server-side with 409 `document_not_issued`.
+ */
+export async function downloadOrderDocument(docId: string, format?: DocumentDownloadFormat): Promise<void> {
+  const suffix = format && format !== 'native' ? qs({ format }) : '';
+  await downloadPrivateFile(
+    `/api/admin/fulfillment/documents/${encodeURIComponent(docId)}/download${suffix}`,
+    format === 'html' ? 'document.html' : 'document.pdf'
+  );
+}
+
+/**
+ * Print-only customs declaration sheet (PDF) generated from the current
+ * order/final lines, customs facts and packing facts. Does not create or
+ * mutate an `order_documents` version; every download is audited. The server
+ * responds with `${orderNo}-CUSTOMS.pdf`.
+ */
+export async function downloadCustomsPrint(orderId: string): Promise<void> {
+  await downloadPrivateFile(
+    `/api/admin/fulfillment/orders/${encodeURIComponent(orderId)}/customs-print`,
+    'customs.pdf'
+  );
+}
+
+/**
+ * PATCH a DRAFT document. Only note / terms / buyerReference / consignee are
+ * editable; prices, totals, customs snapshot and template body are immutable
+ * (`document_field_not_editable`). Issued versions require a new version.
+ */
+export async function patchDraftDocument(docId: string, input: DraftDocumentPatchInput): Promise<OrderDocumentDto> {
+  const body = await apiJson<unknown>('PATCH', `/api/admin/fulfillment/documents/${encodeURIComponent(docId)}`, input);
+  return normalizeOrderDocument(oneFrom(body, ['document']));
 }
 
 export async function listDocumentTemplates(): Promise<DocumentTemplateDto[]> {
@@ -2527,8 +2578,17 @@ export async function confirmCustomerReceipt(orderId: string, idempotencyKey: st
   );
 }
 
-export async function downloadCustomerDocument(docId: string): Promise<void> {
-  await downloadPrivateFile(`/api/customer/documents/${encodeURIComponent(docId)}/download`, 'document');
+/**
+ * Download a published customer document in `native` (default), `pdf` or
+ * `html`. Only ISSUED/SUPERSEDED documents published to the customer's own
+ * company are downloadable; everything else is a 404.
+ */
+export async function downloadCustomerDocument(docId: string, format?: DocumentDownloadFormat): Promise<void> {
+  const suffix = format && format !== 'native' ? qs({ format }) : '';
+  await downloadPrivateFile(
+    `/api/customer/documents/${encodeURIComponent(docId)}/download${suffix}`,
+    format === 'html' ? 'document.html' : 'document.pdf'
+  );
 }
 
 export async function listCustomerAfterSales(orderId?: string): Promise<CustomerAfterSalesCaseDto[]> {
@@ -2542,6 +2602,285 @@ export async function createCustomerAfterSales(
 ): Promise<CustomerAfterSalesCaseDto[]> {
   await apiJson<unknown>('POST', `/api/customer/orders/${encodeURIComponent(orderId)}/after-sales`, input);
   return listCustomerAfterSales(orderId);
+}
+
+/* -------------------------------------------------------------------------- */
+/* P24/P29 long-tail · dispatch anomalies, losses and overdue scans           */
+/* -------------------------------------------------------------------------- */
+
+function normalizeAnomalyRecord(raw: unknown): DispatchAnomalyRecordDto {
+  const source = rec(raw);
+  const correction = rec(source.correction);
+  const anomaly = rec(source.anomaly);
+  return {
+    recordId: pickString(source, ['recordId', 'id', 'eventId']),
+    kind: pickString(source, ['kind'], 'ANOMALY'),
+    anomalyType: pickString(source, ['anomalyType'], 'OTHER'),
+    severity: pickNullableString(source, ['severity']),
+    reason: pickNullableString(source, ['reason']),
+    estimatedLossCents: pickNumber(source, ['estimatedLossCents']),
+    lines: arr(source.lines).map(line => rec(line)),
+    correctionRequestId: pickNullableString(source, ['correctionRequestId']),
+    correction: Object.keys(correction).length
+      ? {
+          id: pickString(correction, ['id']),
+          status: pickString(correction, ['status'], 'PENDING'),
+          requestedAt: pickNullableString(correction, ['requestedAt']),
+          decidedByLabel: pickNullableString(correction, ['decidedByLabel']),
+          executedAt: pickNullableString(correction, ['executedAt']),
+          executedByLabel: pickNullableString(correction, ['executedByLabel']),
+        }
+      : null,
+    anomaly: Object.keys(anomaly).length
+      ? {
+          id: pickString(anomaly, ['id']),
+          status: pickString(anomaly, ['status'], 'OPEN'),
+          sourceType: pickOptString(anomaly, ['sourceType']),
+          resolvedAt: pickNullableString(anomaly, ['resolvedAt']),
+          resolutionNote: pickNullableString(anomaly, ['resolutionNote']),
+        }
+      : null,
+    evidenceSha256: pickNullableString(source, ['evidenceSha256']),
+    riskFreezeId: pickNullableString(source, ['riskFreezeId']),
+    skuFreezeIds: arr(source.skuFreezeIds).map(value => String(value)),
+    accountingBoundary: pickOptString(source, ['accountingBoundary']),
+    recordedAt: pickNullableString(source, ['recordedAt']),
+    recordedBy: pickNullableString(source, ['recordedBy']),
+    eventId: pickOptString(source, ['eventId']),
+  };
+}
+
+export function normalizeDispatchAnomalyList(raw: unknown): DispatchAnomalyListDto {
+  const source = rec(raw);
+  return {
+    anomalies: arr(source.anomalies).map(normalizeAnomalyRecord),
+    losses: arr(source.losses).map(normalizeAnomalyRecord),
+  };
+}
+
+function normalizeAnomalyRegistrationResult(raw: unknown): DispatchAnomalyRegistrationResultDto {
+  const source = rec(raw);
+  const record = rec(source.record);
+  const anomaly = rec(source.anomaly);
+  const correction = rec(source.correction);
+  const freezes = rec(source.freezes);
+  const riskState = rec(freezes.riskState);
+  const orderFreeze = rec(freezes.orderFreeze);
+  return {
+    record: Object.keys(record).length
+      ? {
+          recordId: pickOptString(record, ['recordId']),
+          kind: pickOptString(record, ['kind']),
+          anomalyType: pickOptString(record, ['anomalyType']),
+          severity: pickOptString(record, ['severity']),
+          reason: pickOptString(record, ['reason']),
+          estimatedLossCents: pickOptNumber(record, ['estimatedLossCents']),
+          correctionRequestId: pickOptString(record, ['correctionRequestId']),
+          anomalyId: pickOptString(record, ['anomalyId']),
+          recordedAt: pickOptString(record, ['recordedAt']),
+        }
+      : undefined,
+    anomaly: Object.keys(anomaly).length
+      ? {
+          id: pickOptString(anomaly, ['id']),
+          status: pickOptString(anomaly, ['status']),
+          severity: pickOptString(anomaly, ['severity']),
+          sourceType: pickOptString(anomaly, ['sourceType']),
+          anomalyCreated: pickOptBool(anomaly, ['anomalyCreated']),
+          riskState: pickOptString(anomaly, ['riskState']),
+          riskFreezeId: pickNullableString(anomaly, ['riskFreezeId']),
+          correctionRequestId: pickOptString(anomaly, ['correctionRequestId']),
+          createdAt: pickOptString(anomaly, ['createdAt']),
+        }
+      : undefined,
+    correction: Object.keys(correction).length
+      ? {
+          id: pickOptString(correction, ['id']),
+          status: pickOptString(correction, ['status']),
+          reason: pickOptString(correction, ['reason']),
+          lineCount: pickOptNumber(correction, ['lineCount']),
+        }
+      : undefined,
+    freezes: Object.keys(freezes).length
+      ? {
+          riskState: Object.keys(riskState).length
+            ? { from: pickOptString(riskState, ['from']), to: pickOptString(riskState, ['to']) }
+            : undefined,
+          orderFreeze: Object.keys(orderFreeze).length
+            ? { id: pickOptString(orderFreeze, ['id']), created: pickOptBool(orderFreeze, ['created']), status: pickOptString(orderFreeze, ['status']) }
+            : undefined,
+          skuFreezes: arr(freezes.skuFreezes).map(item => {
+            const entry = rec(item);
+            return { id: pickString(entry, ['id']), status: pickOptString(entry, ['status']), created: pickOptBool(entry, ['created']) };
+          }),
+        }
+      : undefined,
+    accountingBoundary: pickOptString(source, ['accountingBoundary']),
+  };
+}
+
+/**
+ * Register a dispatch anomaly (P24/P29). The server atomically creates a
+ * DISPATCH_ERROR inventory correction (PENDING), a FROZEN_DISPATCH finance
+ * anomaly, an order risk freeze and SKU freeze(s). The corrective stock
+ * movement happens only when the correction is approved and executed through
+ * the inventory-corrections endpoints (which auto-resolve the anomaly and
+ * release the linked freezes). `estimatedLossCents` is optional here.
+ */
+export async function reportDispatchAnomaly(
+  orderId: string,
+  input: DispatchAnomalyReportInput
+): Promise<DispatchAnomalyRegistrationResultDto> {
+  const body = await apiJson<unknown>(
+    'POST',
+    `/api/admin/fulfillment/orders/${encodeURIComponent(orderId)}/dispatch-anomalies`,
+    input
+  );
+  return normalizeAnomalyRegistrationResult(body);
+}
+
+/** Register a dispatch loss (P24/P29): same chain as anomalies, `estimatedLossCents` required. */
+export async function registerDispatchLoss(
+  orderId: string,
+  input: DispatchAnomalyReportInput
+): Promise<DispatchAnomalyRegistrationResultDto> {
+  const body = await apiJson<unknown>(
+    'POST',
+    `/api/admin/fulfillment/orders/${encodeURIComponent(orderId)}/losses`,
+    input
+  );
+  return normalizeAnomalyRegistrationResult(body);
+}
+
+export async function listDispatchAnomalies(
+  orderId: string,
+  kind: 'all' | 'anomaly' | 'loss' = 'all'
+): Promise<DispatchAnomalyListDto> {
+  const body = await apiJson<unknown>(
+    'GET',
+    `/api/admin/fulfillment/orders/${encodeURIComponent(orderId)}/dispatch-anomalies${qs({ kind: kind === 'all' ? undefined : kind })}`
+  );
+  return normalizeDispatchAnomalyList(body);
+}
+
+export async function listDispatchLosses(
+  orderId: string
+): Promise<{ losses: DispatchAnomalyRecordDto[]; accountingBoundary?: string }> {
+  const body = await apiJson<unknown>(
+    'GET',
+    `/api/admin/fulfillment/orders/${encodeURIComponent(orderId)}/losses`
+  );
+  const source = rec(body);
+  return {
+    losses: arr(source.losses).map(normalizeAnomalyRecord),
+    accountingBoundary: pickOptString(source, ['accountingBoundary']),
+  };
+}
+
+export function normalizeShipmentOverdueScan(raw: unknown): ShipmentOverdueScanResultDto {
+  const source = rec(raw);
+  const confirmation = rec(source.customerConfirmation);
+  const receipt = rec(source.receiptOverdue);
+  return {
+    asOf: pickString(source, ['asOf']),
+    graceHours: pickNumber(source, ['graceHours']),
+    dryRun: pickBool(source, ['dryRun'], false),
+    scanned: pickNumber(source, ['scanned']),
+    enqueued: pickNumber(source, ['enqueued']),
+    deduped: pickNumber(source, ['deduped']),
+    orders: arr(source.orders).map(item => {
+      const row = rec(item);
+      return {
+        orderId: pickString(row, ['orderId']),
+        orderNo: pickString(row, ['orderNo']),
+        companyId: pickOptString(row, ['companyId']),
+        companyName: pickOptString(row, ['companyName']),
+        status: pickOptString(row, ['status']),
+        financialState: pickOptString(row, ['financialState']),
+        fulfillmentState: pickOptString(row, ['fulfillmentState']),
+        promisedShipDate: pickNullableString(row, ['promisedShipDate']),
+        expectedShipDate: pickNullableString(row, ['expectedShipDate']),
+        dueDate: pickNullableString(row, ['dueDate']),
+        daysOverdue: pickOptNumber(row, ['daysOverdue']),
+        hoursOverdue: pickOptNumber(row, ['hoursOverdue']),
+      } as ShipmentOverdueOrderDto;
+    }),
+    customerConfirmation: Object.keys(confirmation).length
+      ? {
+          policy: pickOptString(confirmation, ['policy']),
+          definition: pickOptString(confirmation, ['definition']),
+          completedOrders: pickOptNumber(confirmation, ['completedOrders']),
+          customerConfirmedOrders: pickOptNumber(confirmation, ['customerConfirmedOrders']),
+          internallyConfirmedOrders: pickOptNumber(confirmation, ['internallyConfirmedOrders']),
+          awaitingReceiptOrders: pickOptNumber(confirmation, ['awaitingReceiptOrders']),
+        }
+      : undefined,
+    receiptOverdue: Object.keys(receipt).length
+      ? {
+          thresholdDays: pickOptNumber(receipt, ['thresholdDays']),
+          count: pickOptNumber(receipt, ['count']),
+          orders: arr(receipt.orders).map(item => {
+            const row = rec(item);
+            return {
+              orderId: pickString(row, ['orderId']),
+              orderNo: pickString(row, ['orderNo']),
+              shippedAt: pickNullableString(row, ['shippedAt']),
+              daysSinceShipped: pickOptNumber(row, ['daysSinceShipped']),
+            };
+          }),
+        }
+      : undefined,
+  };
+}
+
+export function normalizeAfterSalesOverdueScan(raw: unknown): AfterSalesOverdueScanResultDto {
+  const source = rec(raw);
+  return {
+    asOf: pickString(source, ['asOf']),
+    olderThanDays: pickNumber(source, ['olderThanDays']),
+    dryRun: pickBool(source, ['dryRun'], false),
+    scanned: pickNumber(source, ['scanned']),
+    enqueued: pickNumber(source, ['enqueued']),
+    deduped: pickNumber(source, ['deduped']),
+    cases: arr(source.cases).map(item => {
+      const row = rec(item);
+      return {
+        caseId: pickString(row, ['caseId', 'id']),
+        orderId: pickString(row, ['orderId']),
+        orderNo: pickString(row, ['orderNo']),
+        companyId: pickOptString(row, ['companyId']),
+        companyName: pickOptString(row, ['companyName']),
+        status: pickOptString(row, ['status']),
+        ageDays: pickNumber(row, ['ageDays']),
+        openedAt: pickNullableString(row, ['openedAt']),
+        summary: pickOptString(row, ['summary']),
+      } as AfterSalesOverdueCaseDto;
+    }),
+  };
+}
+
+/**
+ * Shipment/receipt overdue reminder scan. Idempotent daily dedupe; reminder
+ * only — never releases stock, auto-cancels or auto-completes delivery.
+ * `dryRun: true` previews without enqueuing notifications.
+ */
+export async function runShipmentOverdueScan(
+  input: FulfillmentOverdueScanInput = {}
+): Promise<ShipmentOverdueScanResultDto> {
+  const body = await apiJson<unknown>('POST', '/api/admin/fulfillment/overdue-scan', input);
+  return normalizeShipmentOverdueScan(body);
+}
+
+/**
+ * After-sales pending/overdue reminder scan. Idempotent daily dedupe; enqueues
+ * one reminder per overdue open case (and records a system NOTE_ADDED event).
+ * `dryRun: true` previews without enqueuing.
+ */
+export async function runAfterSalesOverdueScan(
+  input: AfterSalesOverdueScanInput = {}
+): Promise<AfterSalesOverdueScanResultDto> {
+  const body = await apiJson<unknown>('POST', '/api/admin/after-sales/overdue-scan', input);
+  return normalizeAfterSalesOverdueScan(body);
 }
 
 /* -------------------------------------------------------------------------- */

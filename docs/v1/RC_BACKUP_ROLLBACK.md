@@ -7,23 +7,25 @@
 
 | 对象 | 内容 | 方式 | 保留/位置 |
 |---|---|---|---|
-| PostgreSQL | 业务库（订单/财务/库存/审计/配置等） | `pg_dump -Fc`（Compose `backup` 服务/运维脚本） | 本地 `BACKUP_HOST_DIR`（仓库外 0700）+ 加密副本；建议 ≥30 天；关键财务/审计证据依 Owner 保留策略，不自动删除关键证据 |
-| 媒体 | 产品图、私有财务凭证、履约/单据/售后附件、证据 | 媒体归档（tar）+ checksum 清单 | 与数据库同批次；私有文件不可公开静态访问；备份介质加密 |
+| PostgreSQL | 业务库（订单/财务/库存/审计/配置等） | `pg_dump -Fc`（Compose `backup` 服务使用 `postgres:16.4-alpine` + `scripts/backup-container.sh`，每日本地首跑；运维脚本/`backup-container.sh` 亦可一次性执行） | 本地 `BACKUP_HOST_DIR`（仓库外 0700，**明文**，默认保留 30 天）+ `backup-encrypted.sh` 生成的加密副本；关键财务/审计证据依 Owner 保留策略，不自动删除关键证据 |
+| 媒体 | 产品图、私有财务凭证、履约/单据/售后附件、证据 | 媒体归档（tar，`backup-container.sh` 随库同批生成）+ checksum 清单 | 与数据库同批次；私有文件不可公开静态访问；Compose 产物为本地明文，加密/异地由 `backup-encrypted.sh` 覆盖 |
 | 加密副本 | 上述备份 + 校验清单 | `scripts/v1/backup-encrypted.sh --verify`（AES-256-GCM/openssl；密钥来自 `BACKUP_ENCRYPTION_KEY_FILE` 0600，仓库外） | `BACKUP_ENCRYPTED_DIR`；可选 rclone/rsync 到 Owner 批准的异地目标 |
 | 审计归档 | >365 天审计加密归档 | `scripts/v1/archive-audit.mjs`（AES-256-GCM/HKDF；默认 dry-run；`--apply --confirm=ARCHIVE-AUDIT`） | 加密归档 + manifest；**不删除/不更新 `audit_logs`**；归档回写/检索为维护角色步骤 |
 | 配置/密钥 | `.env.production`、`SECURITY_ENCRYPTION_KEY`、备份密钥、Caddy 配置 | Owner 密钥库/密码管理器/只读 secrets（**不入库、不随备份介质同处**） | 丢失 `SECURITY_ENCRYPTION_KEY` 将无法解密 TOTP/渠道凭据；必须演练恢复 |
 | 发布清单 | commit、迁移 SHA、镜像 digest、构建时间 | `scripts/v1/release-manifest.mjs --json` | 随发布记录归档 |
 
-**RPO/RTO（当前证据状态）**：本地加密备份可人工/定时执行；可用增量备份间隔决定 RPO（未配置 WAL 连续归档/PITR 前，RPO = 最近一次备份）；隔离恢复演练实测 **RTO 1.82s**（空载基线；不含镜像拉取/生产数据量/人工决策），见 TEST_REPORT；**小时级 PITR、真实异地加密备份与恢复、生产量级 RTO 仍为 Owner/Environment 门禁，尚未验收**。
+**RPO/RTO（当前证据状态）**：Compose `backup` 服务每日本地明文备份（生产 `up` 即启动循环并立即首跑）；加密副本与异地复制需宿主人工或 cron 执行 `scripts/v1/backup-encrypted.sh`（默认仅本地；异地需 Owner 配置 rclone/rsync 并 `--apply`）。未配置 WAL 连续归档/PITR 前 RPO = 最近一次备份；隔离恢复演练实测基线 **RTO 1.82s**（P36 空载；不含镜像拉取/生产数据量/人工决策），见 TEST_REPORT；**小时级 PITR、真实异地加密备份与恢复、生产量级 RTO 仍为 Owner/Environment 门禁，尚未验收**。
 
 ## 2. 备份（每次发布/升级前必须）
 
 ```bash
 # 1) 数据库/媒体备份（按实际 Compose 项目与 env；不要对 8087/8088 执行）
-#   备份任务由 backup 服务或宿主 cron 执行；产物写入 BACKUP_HOST_DIR（仓库外，0700）
+#    生产 `up -d` 会启动 backup 服务常驻循环（立即首跑，此后每日一次）；
+#    升级前需立即备份时用下面的一次性命令（执行完即退出；`run --rm backup`
+#    会进入 while 循环不退出，不能当作一次备份使用）：
 docker compose -p aoking-v1-rc --env-file /srv/aoking/.env.production \
   -f docker-compose.yml -f deploy/docker-compose.production.yml \
-  run --rm backup
+  run --rm --no-deps --entrypoint /bin/sh backup /scripts/backup-container.sh
 
 # 2) 校验备份文件/清单完整，并记录 SHA-256、时间、commit/迁移版本
 ls -lh /var/lib/aoking-backups
@@ -37,6 +39,7 @@ bash scripts/v1/backup-encrypted.sh --verify
 ```
 
 - 备份目录与密钥分离保存；备份文件权限 0600/目录 0700；不得把备份/密钥提交仓库或放公开共享盘。
+- 注意：Compose `backup` 产物为**本地明文**（`*.dump`/`*_media_*.tar.gz`）；`backup-encrypted.sh` 只读取源备份生成 `.enc` 副本+manifest，不删除明文源文件；如要求“仅加密备份留存”，需由 Owner 规定明文保留/清理策略（脚本不自动删除源备份）。
 - 记录本次备份文件名、SHA-256、大小、时间、数据库 schema 版本/最新迁移、媒体校验清单、操作者；写入发布/运维记录。
 - `backup-encrypted.sh` 不创建/删除源备份、不连接数据库、不打印密钥；无 `--apply` 时异地步骤为 dry-run；真实异地复制需 Owner 批准并验收。
 
@@ -52,7 +55,7 @@ bash scripts/v1/restore-drill.sh
 
 - 脚本只启动一次性 PostgreSQL 16 容器（随机 loopback 端口、tmpfs 数据目录、**无持久卷**），恢复 dump、执行完整性查询、可选校验媒体 SHA-256、测量 RTO，结束后仅删除自己的一次性容器；**不连接/停止既有栈、不删除任何卷**。
 - 完整性检查：迁移数/最新迁移、`schema_version=v1.0`、关键表行数/外键/审计只追加、财务台账平衡、预留/库存一致性、媒体文件数量与校验；结果与耗时记录到 TEST_REPORT/RC_TEST_REPORT。
-- 最近记录（P36）：恢复 14 迁移/146 表、媒体归档校验通过、RTO 1.82s；**新增迁移 015 后的恢复演练需在 RC 阶段复跑并记录最新表数/迁移数**（以 TEST_REPORT/RC_TEST_REPORT 最新记录为准）。
+- 最近记录（P36）：恢复 16 迁移/146 表、媒体归档校验通过、RTO 1.82s。**RC 复验（2026-12-16，架构师独立执行，隔离一次性容器）**：以含 015 的 RC 等价库备份（`pg_dump -Fc` + 媒体 tar + SHA-256 清单）恢复 **15 迁移 / 146 表 / 3 订单 / 96 审计**、媒体 6 文件校验通过、RTO **1.94s**（空载基线）；同一备份经 `backup-encrypted.sh --verify` 加密并解密回验通过；仅本地基线，不含生产数据量/异地/PITR（Owner gate）。
 - 生产恢复（如发生）必须：Owner 书面批准 → 维护模式/停写 → 保留故障现场与最新备份 → 在隔离环境验证恢复方案 → 按批准步骤恢复到目标实例 → 应用启动/健康/完整性/权限/安全冒烟 → 业务方复核；**禁止直接覆盖生产卷做“试恢复”**。
 
 ## 4. 回滚方案

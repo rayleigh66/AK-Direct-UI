@@ -1699,6 +1699,14 @@ export const AnomalyResolveDialog: React.FC<AnomalyResolveDialogProps> = ({ anom
             '处理完成后会释放关联风险冻结（如无其他生效冻结）并通知管理员；已出库事实保留，不会回滚实物库存。'
           )}
         </InlineAlert>
+        {anomaly.sourceType === 'FROZEN_DISPATCH' && (
+          <InlineAlert tone="info" testId="finance-anomaly-resolve-dispatch-note">
+            {t(
+              'This anomaly came from a dispatch anomaly/loss (P24/P29). Normally it is auto-resolved when the linked inventory correction is approved and executed, which also releases the linked order/SKU freezes and voids reversed dispatch lines. Resolving it here manually closes the finance anomaly and releases the linked order freeze, but does NOT execute the corrective stock movement — approve/execute the correction separately in Inventory corrections.',
+              '该异常来自出库异常/损失（P24/P29）。通常会在关联库存更正经审批并执行后自动解决，同时解除关联订单/SKU 冻结并作废被反向出库行；在此手工处理会关闭财务异常并释放关联订单冻结，但不会执行库存更正——仍须在“库存更正”中审批并执行对应更正。'
+            )}
+          </InlineAlert>
+        )}
         <FormField id="anomaly-resolution" label={t('Resolution', '处理结果')} required>
           <select
             id="anomaly-resolution"
@@ -1784,6 +1792,14 @@ export const FreezeReleaseDialog: React.FC<FreezeReleaseDialogProps> = ({ freeze
             '冻结记录保留不删除；仅当无其他生效冻结、异常或财务阻断时才可出库；关联异常未解决时会被拒绝。'
           )}
         </InlineAlert>
+        {freeze.freezeType === 'FINANCE_ANOMALY' && (
+          <InlineAlert tone="info" testId="finance-freeze-release-anomaly-note">
+            {t(
+              'If this freeze was created by a dispatch anomaly/loss, it is released automatically when the linked inventory correction executes. Releasing it manually requires the linked anomaly to be resolved first (otherwise the server rejects with anomaly_not_resolved); releasing a freeze never executes a correction or moves stock.',
+              '若该冻结由出库异常/损失创建，会在关联库存更正执行后自动解除；手工解除前必须先处理关联异常（否则服务端返回 anomaly_not_resolved）；解除冻结不会执行更正或变动库存。'
+            )}
+          </InlineAlert>
+        )}
         <FormField id="freeze-release-reason" label={t('Release reason', '解除原因')} required>
           <textarea
             id="freeze-release-reason"

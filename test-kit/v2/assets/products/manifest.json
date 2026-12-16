@@ -1,0 +1,857 @@
+{
+  "kit": "AOKING TestKit v2",
+  "generator": "generate-product-images.py",
+  "products": [
+    {
+      "code": "TK2-URBAN-01",
+      "label": "Urban Commuter 22L",
+      "type": "backpack",
+      "images": [
+        {
+          "file": "front.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 105929,
+          "sha256": "8c0759a73f0092ea4a8c37b409e9ae351b958c5dc511bb8a197dca8aa92fcaee",
+          "angle": "front",
+          "colorKey": "obsidian",
+          "colorHex": "#1d1e20",
+          "primary": true
+        },
+        {
+          "file": "angle45.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 123438,
+          "sha256": "e079ea809ca3fc9662c5bb265ad97c73d9af8d1140c00772410185bc65e54a02",
+          "angle": "angle45",
+          "colorKey": "obsidian",
+          "colorHex": "#1d1e20",
+          "primary": false
+        },
+        {
+          "file": "side.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 147798,
+          "sha256": "9c51203d19c7a63570d4c368eb3a475b325387cc5f7f539780aa427bfb73c824",
+          "angle": "side",
+          "colorKey": "obsidian",
+          "colorHex": "#1d1e20",
+          "primary": false
+        },
+        {
+          "file": "back.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 103580,
+          "sha256": "5322ec8dae6f4b0bc2c88457e78fbf1e42def4ac94a10d09c967fe569d96bfe1",
+          "angle": "back",
+          "colorKey": "obsidian",
+          "colorHex": "#1d1e20",
+          "primary": false
+        },
+        {
+          "file": "detail-material.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 255699,
+          "sha256": "e25cb2b1d60e8ab3e0ef0006e9b4a5fbaac16c133b4869d2df0574bab3f37e95",
+          "angle": "detail-material",
+          "colorKey": "obsidian",
+          "colorHex": "#1d1e20",
+          "primary": false
+        },
+        {
+          "file": "detail-function.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 168793,
+          "sha256": "73de5fe5fbd2714a59b84222bd150df43677fd1fa544fdb9a2b0a0dc7acace0d",
+          "angle": "detail-function",
+          "colorKey": "obsidian",
+          "colorHex": "#1d1e20",
+          "primary": false
+        },
+        {
+          "file": "front-slate.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 115301,
+          "sha256": "5da4630cc9bd860daba6864014a764576f8d68ab7873776884aa742d9232049f",
+          "angle": "front",
+          "colorKey": "slate",
+          "colorHex": "#5a626c",
+          "primary": false
+        },
+        {
+          "file": "front-navy.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 110311,
+          "sha256": "3bad2fafe338ed64027756e96592b2609b904fd8ff7bd5fa18bd27ddde427454",
+          "angle": "front",
+          "colorKey": "navy",
+          "colorHex": "#1f2d4a",
+          "primary": false
+        }
+      ]
+    },
+    {
+      "code": "TK2-TREK-02",
+      "label": "Trail Ridge 35L",
+      "type": "hiking",
+      "images": [
+        {
+          "file": "front.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 117707,
+          "sha256": "b13eb85622a315fc4d9a80259a69792096e069111f76569e8a21c4e522b1ba2e",
+          "angle": "front",
+          "colorKey": "moss",
+          "colorHex": "#3f5a3a",
+          "primary": true
+        },
+        {
+          "file": "angle45.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 126577,
+          "sha256": "2f4d43b36a8bcb281b7d8b1e09a6e4a16335210a3f7ad4e2661a0abc22e43bfc",
+          "angle": "angle45",
+          "colorKey": "moss",
+          "colorHex": "#3f5a3a",
+          "primary": false
+        },
+        {
+          "file": "side.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 142954,
+          "sha256": "cb8b3b9eae2127350fdd71261bf811202e18bac19ca3ee06db0bb1848dd9ac13",
+          "angle": "side",
+          "colorKey": "moss",
+          "colorHex": "#3f5a3a",
+          "primary": false
+        },
+        {
+          "file": "back.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 105079,
+          "sha256": "dd219d4c11d959f8f0e6460e5399f7e5eca4e229e42cfaa7cafa018946493f9a",
+          "angle": "back",
+          "colorKey": "moss",
+          "colorHex": "#3f5a3a",
+          "primary": false
+        },
+        {
+          "file": "detail-material.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 240864,
+          "sha256": "1aea69e6d37c7649733ca52d0e359a00df3dbe385af76c93c396de12e63703b0",
+          "angle": "detail-material",
+          "colorKey": "moss",
+          "colorHex": "#3f5a3a",
+          "primary": false
+        },
+        {
+          "file": "detail-function.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 165920,
+          "sha256": "4872453c14ca14c9ea118ff04f0b797303f4a3be58067405a9c412e4853fbe7f",
+          "angle": "detail-function",
+          "colorKey": "moss",
+          "colorHex": "#3f5a3a",
+          "primary": false
+        },
+        {
+          "file": "front-sand.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 125826,
+          "sha256": "4b5d569fabc35def4c84c4493ff1b2eae0fe1c20ba6d65e34b2b7a9411470d7c",
+          "angle": "front",
+          "colorKey": "sand",
+          "colorHex": "#c7b08a",
+          "primary": false
+        }
+      ]
+    },
+    {
+      "code": "TK2-VOYAGE-03",
+      "label": "Voyage Carry-On 20\"",
+      "type": "luggage",
+      "images": [
+        {
+          "file": "front.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 87477,
+          "sha256": "697aba0dbeae90d5adda4b21eb2d8dff49c4408d1e3318c3bc1b90f121d374a4",
+          "angle": "front",
+          "colorKey": "silver",
+          "colorHex": "#c8ccd0",
+          "primary": true
+        },
+        {
+          "file": "angle45.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 96162,
+          "sha256": "b00baad8a2a3208568236630966322224179ad1448bce67b1e6faf148f8d1126",
+          "angle": "angle45",
+          "colorKey": "silver",
+          "colorHex": "#c8ccd0",
+          "primary": false
+        },
+        {
+          "file": "side.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 80233,
+          "sha256": "a266ddb29e4b573cf16c1a3f46815ba12a36ab450c88b92184be2a6de5cc02d3",
+          "angle": "side",
+          "colorKey": "silver",
+          "colorHex": "#c8ccd0",
+          "primary": false
+        },
+        {
+          "file": "back.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 83432,
+          "sha256": "73075dd5b1b3e010f8e5594fa8f9bcf7265d1d93831ee222231c5ab8377a1c52",
+          "angle": "back",
+          "colorKey": "silver",
+          "colorHex": "#c8ccd0",
+          "primary": false
+        },
+        {
+          "file": "detail-material.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 96266,
+          "sha256": "826c6b41c23122b396480e591daf820e6157164161e92ec5fbadb4d0a6b68252",
+          "angle": "detail-material",
+          "colorKey": "silver",
+          "colorHex": "#c8ccd0",
+          "primary": false
+        },
+        {
+          "file": "detail-function.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 74485,
+          "sha256": "8b6e65154742cf67c40415b0f9cea9fe74380cec4b5d20091b1fe18551cea5a9",
+          "angle": "detail-function",
+          "colorKey": "silver",
+          "colorHex": "#c8ccd0",
+          "primary": false
+        },
+        {
+          "file": "front-champagne.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 89988,
+          "sha256": "c3e1b52b4e9fceb657327a57b553835b6ee8879fa7f0845db11b82f2369a9996",
+          "angle": "front",
+          "colorKey": "champagne",
+          "colorHex": "#c9a98a",
+          "primary": false
+        }
+      ]
+    },
+    {
+      "code": "TK2-EXPAND-04",
+      "label": "Voyage Check-In 28\"",
+      "type": "luggage",
+      "images": [
+        {
+          "file": "front.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 92065,
+          "sha256": "ebc19d2dd33d0ad920831301ddb87429f7a1595143540e1dbdd6568b7031ca73",
+          "angle": "front",
+          "colorKey": "graphite",
+          "colorHex": "#3a3f45",
+          "primary": true
+        },
+        {
+          "file": "angle45.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 102435,
+          "sha256": "707e4c37bdeb3f3e364588ee676a312149a9417c24ed525519f7cf2298642920",
+          "angle": "angle45",
+          "colorKey": "graphite",
+          "colorHex": "#3a3f45",
+          "primary": false
+        },
+        {
+          "file": "side.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 81492,
+          "sha256": "d71b28d54912c33db4513c5ffef805a673a2126c7d95ec18a187741f4917a5ff",
+          "angle": "side",
+          "colorKey": "graphite",
+          "colorHex": "#3a3f45",
+          "primary": false
+        },
+        {
+          "file": "back.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 88492,
+          "sha256": "c7eb446e9c7d30a8a4de61f73bb403aeb1023986e1e914e73eea17dd7de6110d",
+          "angle": "back",
+          "colorKey": "graphite",
+          "colorHex": "#3a3f45",
+          "primary": false
+        },
+        {
+          "file": "detail-material.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 106753,
+          "sha256": "7f5e2208707cf5a036677cfaf5f159ee104e10f76bc45a06a35f67449045ed18",
+          "angle": "detail-material",
+          "colorKey": "graphite",
+          "colorHex": "#3a3f45",
+          "primary": false
+        },
+        {
+          "file": "detail-function.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 86862,
+          "sha256": "74d9bbea20fc82ccdea8f440f6de44b873994ade6d784527c7c7a4d52692eb97",
+          "angle": "detail-function",
+          "colorKey": "graphite",
+          "colorHex": "#3a3f45",
+          "primary": false
+        },
+        {
+          "file": "front-ivory.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 94842,
+          "sha256": "13dcf9edbcedc46dea931772dffc440896826d92e6a8f61b3275cd1f3fee91db",
+          "angle": "front",
+          "colorKey": "ivory",
+          "colorHex": "#e6dfd1",
+          "primary": false
+        }
+      ]
+    },
+    {
+      "code": "TK2-MEET-05",
+      "label": "Executive Briefcase 15.6\"",
+      "type": "briefcase",
+      "images": [
+        {
+          "file": "front.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 114330,
+          "sha256": "8e70aab0faddcb9a4055af5622e1d20a02b6385f6d8228022f7d793efeb9ff3a",
+          "angle": "front",
+          "colorKey": "espresso",
+          "colorHex": "#4a3428",
+          "primary": true
+        },
+        {
+          "file": "angle45.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 125728,
+          "sha256": "e2b8cb9ab92db02655d6f5428e7025e093d853dd3824861308e2574447b700d1",
+          "angle": "angle45",
+          "colorKey": "espresso",
+          "colorHex": "#4a3428",
+          "primary": false
+        },
+        {
+          "file": "side.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 141669,
+          "sha256": "d48e2f31f24f4a4d0e8e4d67158ae256301b6f8ea0b7825fdc49017103e58797",
+          "angle": "side",
+          "colorKey": "espresso",
+          "colorHex": "#4a3428",
+          "primary": false
+        },
+        {
+          "file": "back.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 114368,
+          "sha256": "fba250005201c7dbc278a89f66320a8cbc105f3f6f5ee15e7b2cd0b135013abd",
+          "angle": "back",
+          "colorKey": "espresso",
+          "colorHex": "#4a3428",
+          "primary": false
+        },
+        {
+          "file": "detail-material.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 339094,
+          "sha256": "816bbb939712710ea4d28f5c32adcdc66266c0da55b2c54f6bd15c8988d13233",
+          "angle": "detail-material",
+          "colorKey": "espresso",
+          "colorHex": "#4a3428",
+          "primary": false
+        },
+        {
+          "file": "detail-function.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 295417,
+          "sha256": "5c1bcba2c27d983877c9d11e18a726984f3a3aa8fd1eef9cfc19cc26ca54ff9a",
+          "angle": "detail-function",
+          "colorKey": "espresso",
+          "colorHex": "#4a3428",
+          "primary": false
+        },
+        {
+          "file": "front-charcoal.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 112720,
+          "sha256": "6d3cd603645b4a6c01f63e986eaa4a9e16dd7fa62bfbbf667917c538e90e45c5",
+          "angle": "front",
+          "colorKey": "charcoal",
+          "colorHex": "#2b2d31",
+          "primary": false
+        }
+      ]
+    },
+    {
+      "code": "TK2-DUFFEL-06",
+      "label": "Weekender Duffel 45L",
+      "type": "duffel",
+      "images": [
+        {
+          "file": "front.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 125253,
+          "sha256": "4aa05553078efc80094404b5eb6b90fb4ba28ececa9b30bd517f40601b07ff43",
+          "angle": "front",
+          "colorKey": "olive",
+          "colorHex": "#555a3d",
+          "primary": true
+        },
+        {
+          "file": "angle45.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 143050,
+          "sha256": "abe8e30a784b6416710f1ad791646e13e64136b1ed2897c22e182d1cf8c3b479",
+          "angle": "angle45",
+          "colorKey": "olive",
+          "colorHex": "#555a3d",
+          "primary": false
+        },
+        {
+          "file": "side.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 169655,
+          "sha256": "d4c5c8d496158b3e2cdda653a1a76a91c75773a1a31ee20ba7abf67b60d1b63c",
+          "angle": "side",
+          "colorKey": "olive",
+          "colorHex": "#555a3d",
+          "primary": false
+        },
+        {
+          "file": "back.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 125168,
+          "sha256": "f806e9ee53ed64f155d345b95a4ecf331c8057910a63f4bbdc35a0bea15db7a4",
+          "angle": "back",
+          "colorKey": "olive",
+          "colorHex": "#555a3d",
+          "primary": false
+        },
+        {
+          "file": "detail-material.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 356947,
+          "sha256": "47cce146a9cdec83c1d5f18615af7404c2d5f69464f28276e5dd6bf17a8a63a0",
+          "angle": "detail-material",
+          "colorKey": "olive",
+          "colorHex": "#555a3d",
+          "primary": false
+        },
+        {
+          "file": "detail-function.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 354842,
+          "sha256": "c2d36ec26402392f431d81faf3e52b5d92fc7539375e1f5142f6d29fd764e5c7",
+          "angle": "detail-function",
+          "colorKey": "olive",
+          "colorHex": "#555a3d",
+          "primary": false
+        },
+        {
+          "file": "front-black.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 118998,
+          "sha256": "66421f3ba306261b5531a18fea3587cb1d7060ee5c7cc8168f46cebaa52b3bd2",
+          "angle": "front",
+          "colorKey": "black",
+          "colorHex": "#1f2022",
+          "primary": false
+        }
+      ]
+    },
+    {
+      "code": "TK2-SLING-07",
+      "label": "Crossbody Sling 8L",
+      "type": "sling",
+      "images": [
+        {
+          "file": "front.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 127716,
+          "sha256": "7e63b8531b3ee0a774da12963dd2ce345fb4493e528dbc8924c98d059e14073d",
+          "angle": "front",
+          "colorKey": "signal",
+          "colorHex": "#d9642a",
+          "primary": true
+        },
+        {
+          "file": "angle45.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 137242,
+          "sha256": "1d7511f6be667f437019f7c70dbdd14483ee9cd944c8ff172fc154d4a719c12b",
+          "angle": "angle45",
+          "colorKey": "signal",
+          "colorHex": "#d9642a",
+          "primary": false
+        },
+        {
+          "file": "side.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 150747,
+          "sha256": "152bc0fe40311abf92bb48aa217995d7de123d79ded34fa68f13309f3527824f",
+          "angle": "side",
+          "colorKey": "signal",
+          "colorHex": "#d9642a",
+          "primary": false
+        },
+        {
+          "file": "back.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 127495,
+          "sha256": "957b35ce85cfefc4845c3d7e2689c14f6d824c71971816b667ea160539dc9d01",
+          "angle": "back",
+          "colorKey": "signal",
+          "colorHex": "#d9642a",
+          "primary": false
+        },
+        {
+          "file": "detail-material.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 273162,
+          "sha256": "c0df43500bf68c63714bf7ed2094c2e584d68b3167195ced5269ad06ae22b8de",
+          "angle": "detail-material",
+          "colorKey": "signal",
+          "colorHex": "#d9642a",
+          "primary": false
+        },
+        {
+          "file": "detail-function.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 243031,
+          "sha256": "a44d3d1f18a76dd3871cc6da4cb7d755219b28b51fa838985a21097dd290ddb7",
+          "angle": "detail-function",
+          "colorKey": "signal",
+          "colorHex": "#d9642a",
+          "primary": false
+        },
+        {
+          "file": "front-jet.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 113023,
+          "sha256": "73504bed76e32e8afa402f8812f41475d94b6fcb58de7ac7879f0130d450a2f0",
+          "angle": "front",
+          "colorKey": "jet",
+          "colorHex": "#1a1a1c",
+          "primary": false
+        }
+      ]
+    },
+    {
+      "code": "TK2-ORGANIZER-08",
+      "label": "Tech Travel Organizer",
+      "type": "organizer",
+      "images": [
+        {
+          "file": "front.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 123325,
+          "sha256": "9b5b70c75ffe4d3c14239738282707a20e0a36b6bf256371910b0cfb967977e1",
+          "angle": "front",
+          "colorKey": "slateblue",
+          "colorHex": "#4b5f73",
+          "primary": true
+        },
+        {
+          "file": "angle45.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 141422,
+          "sha256": "6f9fe53088c209ec2006775807f0b82d0c01d310fced68f011dc0d724b3bf7a6",
+          "angle": "angle45",
+          "colorKey": "slateblue",
+          "colorHex": "#4b5f73",
+          "primary": false
+        },
+        {
+          "file": "side.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 160445,
+          "sha256": "9a6a3bd1a255e3806ad4fa9cbce9076f4699f92cd28c750f1b069b90e2f68181",
+          "angle": "side",
+          "colorKey": "slateblue",
+          "colorHex": "#4b5f73",
+          "primary": false
+        },
+        {
+          "file": "back.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 123313,
+          "sha256": "a493d283d5f30cd4a5a5735fe85f57137d789a7f2e86f90d90a19fbb7903948b",
+          "angle": "back",
+          "colorKey": "slateblue",
+          "colorHex": "#4b5f73",
+          "primary": false
+        },
+        {
+          "file": "detail-material.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 253477,
+          "sha256": "d2ee381ebca8f6435e0cc31474aa7eb57760e1274dc4eae95e7687847eb64542",
+          "angle": "detail-material",
+          "colorKey": "slateblue",
+          "colorHex": "#4b5f73",
+          "primary": false
+        },
+        {
+          "file": "detail-function.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 203874,
+          "sha256": "1568725dea6bcb44647e1ab082eb881343a2114df6edd5e4ee1575736b6253d3",
+          "angle": "detail-function",
+          "colorKey": "slateblue",
+          "colorHex": "#4b5f73",
+          "primary": false
+        },
+        {
+          "file": "front-graphite.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 121228,
+          "sha256": "f07958c3c69360d65833228c16f8c96689cea3fbc067e53f3bdd9851c33eeb8a",
+          "angle": "front",
+          "colorKey": "graphite",
+          "colorHex": "#2a2c2e",
+          "primary": false
+        }
+      ]
+    },
+    {
+      "code": "TK2-COOLER-09",
+      "label": "Trail Cooler Tote 18L",
+      "type": "cooler",
+      "images": [
+        {
+          "file": "front.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 101916,
+          "sha256": "fa19f25a3dc1cafd6de4266a24e5128d36254c9d3c3ab8bbec68eb5820d7521c",
+          "angle": "front",
+          "colorKey": "forest",
+          "colorHex": "#2f4a3a",
+          "primary": true
+        },
+        {
+          "file": "angle45.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 110824,
+          "sha256": "ba4e922bcb6a81a5de189f5d0c1c4be083fd60bbdafca22284d9b62dfd7c3e07",
+          "angle": "angle45",
+          "colorKey": "forest",
+          "colorHex": "#2f4a3a",
+          "primary": false
+        },
+        {
+          "file": "side.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 121979,
+          "sha256": "9651997c4efd6fd326b03cea69aadfc4c9948c08934ae67621c74d0c25426aa1",
+          "angle": "side",
+          "colorKey": "forest",
+          "colorHex": "#2f4a3a",
+          "primary": false
+        },
+        {
+          "file": "back.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 101864,
+          "sha256": "542feee3a44a2cdc6e68c3c0b293894bad3e14fdedf471c0a3c297d2104d9a92",
+          "angle": "back",
+          "colorKey": "forest",
+          "colorHex": "#2f4a3a",
+          "primary": false
+        },
+        {
+          "file": "detail-material.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 154839,
+          "sha256": "97eec202fb4f76801a9ef403d517106390c7e4f51c214cb6cdacb5918ec7143d",
+          "angle": "detail-material",
+          "colorKey": "forest",
+          "colorHex": "#2f4a3a",
+          "primary": false
+        },
+        {
+          "file": "detail-function.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 138165,
+          "sha256": "834658af7776f3d194b0b8c531fb6fb534ed3d0da2e6b5c793b5af1be1c04095",
+          "angle": "detail-function",
+          "colorKey": "forest",
+          "colorHex": "#2f4a3a",
+          "primary": false
+        },
+        {
+          "file": "front-cream.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 104738,
+          "sha256": "b655de03f6c3555341bfa63c1b6d464c9c9f010506482769649d881d371e775d",
+          "angle": "front",
+          "colorKey": "cream",
+          "colorHex": "#e5dcc8",
+          "primary": false
+        }
+      ]
+    },
+    {
+      "code": "TK2-KIDS-10",
+      "label": "Junior School Backpack 16L",
+      "type": "schoolbag",
+      "images": [
+        {
+          "file": "front.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 126703,
+          "sha256": "1573053222b6d4becde0f60f0d611fbaf602712e1f84a63ea5da767b56b07f42",
+          "angle": "front",
+          "colorKey": "sky",
+          "colorHex": "#4f86b8",
+          "primary": true
+        },
+        {
+          "file": "angle45.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 151615,
+          "sha256": "c3af59a1a9fd9dd18175cbf5599a6070ddd72ee64d65ad08b7e708022fb6a2d9",
+          "angle": "angle45",
+          "colorKey": "sky",
+          "colorHex": "#4f86b8",
+          "primary": false
+        },
+        {
+          "file": "side.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 185687,
+          "sha256": "bcc866fbb35f5ab33f78cb0178eaa12cb7b36a2a34310739a3eeda280e82b352",
+          "angle": "side",
+          "colorKey": "sky",
+          "colorHex": "#4f86b8",
+          "primary": false
+        },
+        {
+          "file": "back.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 113497,
+          "sha256": "0f25d11ff89e8d9d078e944cc3503cb7b04985073999b44679dc3d20bf0a4651",
+          "angle": "back",
+          "colorKey": "sky",
+          "colorHex": "#4f86b8",
+          "primary": false
+        },
+        {
+          "file": "detail-material.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 302934,
+          "sha256": "97fa5e2243475028b72e718babe7889cb80ac35228bfad3cd1a83cabecbfc1c5",
+          "angle": "detail-material",
+          "colorKey": "sky",
+          "colorHex": "#4f86b8",
+          "primary": false
+        },
+        {
+          "file": "detail-function.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 244492,
+          "sha256": "1532db3b4a382259dfa4725f3ec4d49d399c853b04aa316888d77c62012d1c99",
+          "angle": "detail-function",
+          "colorKey": "sky",
+          "colorHex": "#4f86b8",
+          "primary": false
+        },
+        {
+          "file": "front-coral.jpg",
+          "width": 1200,
+          "height": 1200,
+          "bytes": 127643,
+          "sha256": "9fb529c2b34315c3678cc5ad46bf50c40bc47bb9cfcac2973f09d160586353ac",
+          "angle": "front",
+          "colorKey": "coral",
+          "colorHex": "#d97a86",
+          "primary": false
+        }
+      ]
+    }
+  ]
+}

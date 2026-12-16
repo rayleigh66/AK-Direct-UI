@@ -9,7 +9,7 @@
  * only uses the customer download endpoint for published documents.
  */
 import React, { useMemo, useRef, useState } from 'react';
-import { Download, FileText, Plus, RefreshCw, Send, ShieldCheck } from 'lucide-react';
+import { Download, FileText, Pencil, Plus, Printer, RefreshCw, Send, ShieldCheck } from 'lucide-react';
 import { useInternalLanguage } from '../../internalLanguage';
 import { useCustomerLanguage } from '../../../i18n/customerLanguage';
 import { customerDate } from '../../../i18n/customerMessages';
@@ -20,6 +20,7 @@ import { ConfirmDialog } from '../../components/v1Ops/ConfirmDialog';
 import { FormField } from '../../components/v1Ops/FormField';
 import { EmptyState, ErrorState, InlineAlert, LoadingState } from '../../components/v1Ops/states';
 import {
+  downloadCustomsPrint,
   downloadCustomerDocument,
   downloadOrderDocument,
   generateDocument,
@@ -29,12 +30,14 @@ import {
   listDocumentTemplates,
   listOrderDocuments,
   makeIdempotencyKey,
+  patchDraftDocument,
   publishDocument,
   supersedeDocument,
 } from '../../api/v1Finance';
 import type {
   DocumentTemplateDto,
   DocType,
+  DraftDocumentPatchInput,
   OrderDocumentDto,
   OrderFulfillmentDetailDto,
   V1FinanceScope,
@@ -46,9 +49,11 @@ import {
   FinanceBadge,
   PanelError,
   SubHeading,
+  documentFormatTag,
   financeErrorMessage,
   fmtDate,
   fmtDateTime,
+  formatBytes,
   inputClass,
 } from '../v1Finance/financeShared';
 import { customerTx, customerTxEnum } from '../v1Finance/customerTransactionMessages';
@@ -68,6 +73,8 @@ export const CustomerDocumentsList: React.FC<{ orderId: string }> = ({ orderId }
   const { locale } = useCustomerLanguage();
   const tx = (en: string, values?: Record<string, string | number>) => customerTx(locale, en, values);
   const state = useAsyncData(() => getCustomerOrderDocuments(orderId), [orderId]);
+  const [downloading, setDownloading] = useState<{ id: string; format: 'pdf' | 'html' } | null>(null);
+  const [downloadError, setDownloadError] = useState('');
 
   if (state.error && !state.data) {
     return (
@@ -93,9 +100,29 @@ export const CustomerDocumentsList: React.FC<{ orderId: string }> = ({ orderId }
     );
   }
   const docs = state.data;
+
+  const handleDownload = async (docId: string, format: 'pdf' | 'html') => {
+    if (downloading) return;
+    setDownloadError('');
+    setDownloading({ id: docId, format });
+    try {
+      // Published PDF (default) or HTML rendering of the same immutable snapshot.
+      await downloadCustomerDocument(docId, format);
+    } catch (caught) {
+      setDownloadError(customerErrorMessage(caught, locale));
+    } finally {
+      setDownloading(null);
+    }
+  };
+
   return (
     <section data-testid="customer-documents-panel" className="space-y-3" aria-label={tx('Order documents')}>
       <h3 className="text-sm font-bold text-[var(--ink)]">{tx('Order documents')}</h3>
+      {downloadError && (
+        <div role="alert" data-testid="customer-documents-download-error" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900">
+          {downloadError}
+        </div>
+      )}
       {docs.length === 0 ? (
         <p className="rounded-xl border border-dashed border-[var(--line)] bg-[var(--subtle-bg)]/60 px-3 py-4 text-xs leading-relaxed text-[var(--muted)]" data-testid="customer-documents-empty">
           {tx('No documents are available yet.')} {tx('Order documents are available to download once published.')}
@@ -104,25 +131,56 @@ export const CustomerDocumentsList: React.FC<{ orderId: string }> = ({ orderId }
         <ul className="space-y-2">
           {docs.map(doc => {
             const typeLabel = customerTxEnum(locale, 'docType', doc.docType, 'Order documents');
+            const formatTag = documentFormatTag(doc.mimeType, doc.fileName);
+            const size = formatBytes(doc.byteSize);
+            const busy = downloading?.id === doc.id;
             return (
-              <li key={doc.id} data-testid={`customer-document-${doc.id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-white p-3 text-xs">
-                <div className="min-w-0">
-                  <div className="font-bold">
-                    {typeLabel} · {tx('Version {version}', { version: String(doc.version) })}
+              <li key={doc.id} data-testid={`customer-document-${doc.id}`} className="rounded-xl border border-[var(--line)] bg-white p-3 text-xs">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-bold">
+                      {typeLabel} · {tx('Version {version}', { version: String(doc.version) })}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[var(--muted)]">
+                      {doc.documentNo ? `${doc.documentNo} · ` : ''}
+                      {customerDate(locale, doc.publishedAt ?? doc.issuedAt)}
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--muted)]">
+                      <span
+                        data-testid={`customer-document-format-${doc.id}`}
+                        className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-bold text-slate-700"
+                      >
+                        {formatTag}
+                      </span>
+                      {size && <span>{size}</span>}
+                      {doc.fileName && <span className="break-all font-mono">{doc.fileName}</span>}
+                    </div>
                   </div>
-                  <div className="mt-0.5 text-[11px] text-[var(--muted)]">
-                    {doc.documentNo ? `${doc.documentNo} · ` : ''}
-                    {customerDate(locale, doc.publishedAt ?? doc.issuedAt)}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleDownload(doc.id, 'pdf')}
+                      disabled={busy}
+                      aria-label={`${tx('Download')} PDF`}
+                      data-testid={`customer-document-download-pdf-${doc.id}`}
+                      className="fo-btn fo-btn-primary inline-flex min-h-[42px] items-center gap-1.5 text-xs disabled:opacity-50"
+                    >
+                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                      {tx('Download')} PDF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDownload(doc.id, 'html')}
+                      disabled={busy}
+                      aria-label={`${tx('Download')} HTML`}
+                      data-testid={`customer-document-download-html-${doc.id}`}
+                      className="fo-btn inline-flex min-h-[42px] items-center gap-1.5 text-xs disabled:opacity-50"
+                    >
+                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                      {tx('Download')} HTML
+                    </button>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void downloadCustomerDocument(doc.id).catch(() => undefined)}
-                  className="fo-btn min-h-[42px] text-xs"
-                  data-testid={`customer-document-download-${doc.id}`}
-                >
-                  <Download className="h-3.5 w-3.5" aria-hidden="true" /> {tx('Download')}
-                </button>
               </li>
             );
           })}
@@ -158,12 +216,18 @@ export const DocumentsOrderPanel: React.FC<DocumentsOrderPanelProps> = ({ orderI
     can('fulfillment.logistics.write') ||
     can('fulfillment.template.manage') ||
     can('fulfillment.defaults.manage') ||
+    can('after_sales.register') ||
+    can('after_sales.liability.confirm') ||
+    can('inventory.correction.request') ||
+    can('inventory.correction.approve') ||
+    can('inventory.correction.execute') ||
     can('orders.read_all') ||
     can('sales.read_all') ||
     can('sales.read_assigned') ||
     can('orders.operate_on_behalf');
   const canWrite = can('fulfillment.document.write');
-  const canDownload = canWrite || can('orders.read_all') || can('fulfillment.dispatch') || can('fulfillment.pack') || can('fulfillment.logistics.write');
+  // Backend docRead = document.write | orders.read_all | FULFILLMENT_READ.
+  const canDownload = canRead;
 
   const state = useAsyncData(async () => {
     const [documents, detail, templates] = await Promise.all([
@@ -186,6 +250,56 @@ export const DocumentsOrderPanel: React.FC<DocumentsOrderPanelProps> = ({ orderI
   const [actionBusy, setActionBusy] = useState(false);
   const [actionDialogError, setActionDialogError] = useState('');
   const actionKey = useRef('');
+
+  // P26 long-tail: draft editing (note / terms / buyerReference / consignee only).
+  const [editDoc, setEditDoc] = useState<OrderDocumentDto | null>(null);
+  const [editNote, setEditNote] = useState('');
+  const [editTerms, setEditTerms] = useState('');
+  const [editBuyerReference, setEditBuyerReference] = useState('');
+  const [editConsignee, setEditConsignee] = useState({ name: '', address: '', contact: '', phone: '', email: '' });
+  const [editBusy, setEditBusy] = useState(false);
+  const [editError, setEditError] = useState('');
+  const editKey = useRef('');
+
+  const openEditDraft = (doc: OrderDocumentDto) => {
+    editKey.current = makeIdempotencyKey('document-edit');
+    setEditNote(doc.note ?? '');
+    setEditTerms('');
+    setEditBuyerReference('');
+    setEditConsignee({ name: '', address: '', contact: '', phone: '', email: '' });
+    setEditError('');
+    setEditDoc(doc);
+  };
+
+  const submitEditDraft = async () => {
+    if (!editDoc || editBusy) return;
+    const payload: DraftDocumentPatchInput = { idempotencyKey: editKey.current };
+    const currentNote = editDoc.note ?? '';
+    if (editNote !== currentNote) payload.note = editNote;
+    if (editTerms.trim()) payload.terms = editTerms.trim();
+    if (editBuyerReference.trim()) payload.buyerReference = editBuyerReference.trim();
+    const consignee: NonNullable<DraftDocumentPatchInput['consignee']> = {};
+    for (const key of ['name', 'address', 'contact', 'phone', 'email'] as const) {
+      const value = editConsignee[key].trim();
+      if (value) consignee[key] = value;
+    }
+    if (Object.keys(consignee).length > 0) payload.consignee = consignee;
+    if (payload.note === undefined && !payload.terms && !payload.buyerReference && !payload.consignee) {
+      setEditError(t('No changes to save. Edit the note, or fill terms / buyer reference / consignee fields (blank keeps the current value).', '没有可保存的修改：请修改备注，或填写条款/买方参考号/收货人字段（留空表示保持原值）。'));
+      return;
+    }
+    setEditBusy(true);
+    setEditError('');
+    try {
+      await patchDraftDocument(editDoc.id, payload);
+      setEditDoc(null);
+      refresh(t('Draft updated; the stored file was regenerated from the new snapshot. Issue the version when ready.', '草稿已更新；已按新快照重新生成文件。核对后请出具版本。'));
+    } catch (caught) {
+      setEditError(financeErrorMessage(caught, t));
+    } finally {
+      setEditBusy(false);
+    }
+  };
 
   const documents = state.data?.documents ?? [];
   const detail = state.data?.detail ?? null;
@@ -313,8 +427,8 @@ export const DocumentsOrderPanel: React.FC<DocumentsOrderPanelProps> = ({ orderI
       <SectionCard
         title={t('Trade documents (PI / CI / PL)', '贸易单据（PI / CI / PL）')}
         description={t(
-          'Issued versions are immutable — changes create a new version and supersede the old one. CI goods amounts must equal the approved order snapshot (409 ci_amount_mismatch). Drafts and internal versions are never visible to the customer; only published ISSUED/SUPERSEDED versions can be downloaded by the customer.',
-          '已出具版本不可修改——变更需生成新版本并替代旧版本；CI 金额必须等于已批准成交快照（409 ci_amount_mismatch）；草稿与内部版本对客户不可见，仅已发布的 ISSUED/SUPERSEDED 版本可供客户下载。'
+          'Issued versions are immutable — changes create a new version and supersede the old one. V1 documents are stored as real PDF; issued versions can be downloaded as PDF or HTML (same immutable snapshot) and customers can download published versions in both formats. Drafts may only edit note / terms / buyerReference / consignee (prices, totals, customs facts and template content are immutable) and cannot be downloaded before issue. CI goods amounts must equal the approved order snapshot (409 ci_amount_mismatch). The customs print is a print-only declaration sheet from current facts and does not create a document version.',
+          '已出具版本不可修改——变更需生成新版本并替代旧版本；V1 单据以真实 PDF 存储，已出具版本可下载 PDF 或 HTML（同一不可变快照），客户亦可下载已发布版本的两种格式；草稿仅可修改备注/条款/买方参考号/收货人（价格、金额、报关数据与模板内容不可改），出具前不可下载；CI 金额必须等于已批准成交快照（409 ci_amount_mismatch）；报关打印按当前事实生成打印件，不产生单据版本。'
         )}
         actions={
           <div className="flex flex-wrap items-center gap-1.5">
@@ -322,6 +436,15 @@ export const DocumentsOrderPanel: React.FC<DocumentsOrderPanelProps> = ({ orderI
               <button type="button" className="fo-btn fo-btn-primary min-h-[38px] text-[11px]" data-testid="documents-generate-open" onClick={openGenerate}>
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" /> {t('Generate document', '生成单据')}
               </button>
+            )}
+            {canDownload && (
+              <DownloadButton
+                compact
+                label={t('Customs print (PDF)', '报关打印（PDF）')}
+                title={t('Download print-only customs declaration sheet (PDF)', '下载报关打印件（PDF）')}
+                onClick={() => downloadCustomsPrint(orderId)}
+                testId="documents-customs-print"
+              />
             )}
             <button type="button" className="fo-btn min-h-[38px] text-[11px]" onClick={state.reload} data-testid="documents-refresh">
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /> {t('Refresh', '刷新')}
@@ -402,6 +525,13 @@ export const DocumentsOrderPanel: React.FC<DocumentsOrderPanelProps> = ({ orderI
                       {doc.issuedAt ? ` · ${t('Issued', '出具')} ${fmtDateTime(doc.issuedAt)}${doc.issuedByLabel ? ` (${doc.issuedByLabel})` : ''}` : ` · ${t('Created', '创建')} ${fmtDateTime(doc.createdAt)}`}
                       {doc.publishedAt ? ` · ${t('Published', '发布')} ${fmtDateTime(doc.publishedAt)}` : ''}
                     </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--muted)]" data-testid={`documents-order-file-${doc.id}`}>
+                      <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-bold text-slate-700">
+                        {documentFormatTag(doc.mimeType, doc.fileName)}
+                      </span>
+                      {formatBytes(doc.byteSize) && <span>{formatBytes(doc.byteSize)}</span>}
+                      {doc.fileName && <span className="break-all font-mono">{doc.fileName}</span>}
+                    </div>
                     {doc.supersedesDocumentId && (
                       <div className="mt-0.5 text-[10px] text-[var(--muted)]">
                         {t('Supersedes', '替代')} <span className="font-mono">{doc.supersedesDocumentId.slice(0, 8)}…</span>
@@ -414,6 +544,11 @@ export const DocumentsOrderPanel: React.FC<DocumentsOrderPanelProps> = ({ orderI
                     )}
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
+                    {canWrite && doc.status === 'DRAFT' && (
+                      <button type="button" className="fo-btn min-h-[34px] px-2.5 text-[11px]" data-testid={`documents-edit-open-${doc.id}`} onClick={() => openEditDraft(doc)}>
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" /> {t('Edit draft', '编辑草稿')}
+                      </button>
+                    )}
                     {canWrite && doc.status === 'DRAFT' && (
                       <button type="button" className="fo-btn fo-btn-primary min-h-[34px] px-2.5 text-[11px]" data-testid={`documents-issue-${doc.id}`} onClick={() => openAction({ kind: 'issue', document: doc })}>
                         <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" /> {t('Issue', '出具')}
@@ -430,7 +565,27 @@ export const DocumentsOrderPanel: React.FC<DocumentsOrderPanelProps> = ({ orderI
                       </button>
                     )}
                     {canDownload && doc.status !== 'DRAFT' && doc.status !== 'CANCELLED' && (
-                      <DownloadButton compact label={t('Download', '下载')} onClick={() => downloadOrderDocument(doc.id)} testId={`documents-download-${doc.id}`} />
+                      <>
+                        <DownloadButton
+                          compact
+                          label="PDF"
+                          title={t('Download PDF', '下载 PDF')}
+                          onClick={() => downloadOrderDocument(doc.id, 'pdf')}
+                          testId={`documents-download-pdf-${doc.id}`}
+                        />
+                        <DownloadButton
+                          compact
+                          label="HTML"
+                          title={t('Download HTML', '下载 HTML')}
+                          onClick={() => downloadOrderDocument(doc.id, 'html')}
+                          testId={`documents-download-html-${doc.id}`}
+                        />
+                      </>
+                    )}
+                    {doc.status === 'DRAFT' && (
+                      <span className="text-[10px] text-[var(--muted)]" data-testid={`documents-draft-note-${doc.id}`}>
+                        {t('Drafts cannot be downloaded; issue first.', '草稿不可下载；请先出具。')}
+                      </span>
                     )}
                   </div>
                 </div>
@@ -438,11 +593,19 @@ export const DocumentsOrderPanel: React.FC<DocumentsOrderPanelProps> = ({ orderI
             ))}
           </ul>
         )}
-        <div className="mt-3 text-[11px] leading-relaxed text-[var(--muted)]">
-          {t(
-            'HS codes and customs declaration elements are verified by authorised staff; the system never classifies or declares them automatically. Formal document language does not follow the UI locale.',
-            'HS Code 与申报要素由授权人员核实，系统不自动归类或申报；正式单据语言不随界面语言变化。'
-          )}
+        <div className="mt-3 space-y-1 text-[11px] leading-relaxed text-[var(--muted)]">
+          <div>
+            {t(
+              'HS codes and customs declaration elements are verified by authorised staff; the system never classifies or declares them automatically. Formal document language does not follow the UI locale.',
+              'HS Code 与申报要素由授权人员核实，系统不自动归类或申报；正式单据语言不随界面语言变化。'
+            )}
+          </div>
+          <div>
+            {t(
+              'Customs print (PDF) is generated from the current order, customs and packing facts and is audited; it never creates or mutates a document version. Draft editing is limited to note, terms, buyerReference and consignee; prices, totals, customs facts and template content stay immutable.',
+              '报关打印（PDF）按当前订单、报关与装箱事实生成并审计，不创建或修改单据版本；草稿仅可改备注、条款、买方参考号与收货人，价格、金额、报关数据与模板内容不可变。'
+            )}
+          </div>
         </div>
       </SectionCard>
 
@@ -458,8 +621,8 @@ export const DocumentsOrderPanel: React.FC<DocumentsOrderPanelProps> = ({ orderI
             <div className="space-y-3 px-4 py-4">
               <InlineAlert tone="info">
                 {t(
-                  'The draft snapshots the approved order lines, prices, packing and customs facts, consignee/exporter defaults and template version. It can be reviewed before issuing. CI amounts are checked against the approved snapshot.',
-                  '草稿将快照已批准订单行、价格、装箱/报关事实、收货人/出口商默认资料及模板版本；出具前可核对；CI 金额会与已批准快照校验。'
+                  'The draft snapshots the approved order lines, prices, packing and customs facts, consignee/exporter defaults and template version, and is stored as a real PDF (HTML can be rendered on demand). It can be reviewed and limited fields edited before issuing. CI amounts are checked against the approved snapshot.',
+                  '草稿将快照已批准订单行、价格、装箱/报关事实、收货人/出口商默认资料及模板版本，并以真实 PDF 存储（HTML 可按需渲染）；出具前可核对并有限编辑；CI 金额会与已批准快照校验。'
                 )}
               </InlineAlert>
               <FormField id="doc-generate-type" label={t('Document type', '单据类型')} required>
@@ -505,6 +668,79 @@ export const DocumentsOrderPanel: React.FC<DocumentsOrderPanelProps> = ({ orderI
         </div>
       )}
 
+      {editDoc && (
+        <div className="fixed inset-0 z-[100] flex items-end justify-center bg-black/40 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={t('Edit document draft', '编辑单据草稿')} data-testid="documents-edit-dialog">
+          <div className="relative z-10 flex max-h-[94dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl">
+            <div className="flex items-start justify-between gap-2 border-b border-[var(--line)] px-4 py-3">
+              <div>
+                <h2 className="text-sm font-extrabold">{t('Edit document draft', '编辑单据草稿')}</h2>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--muted)]">
+                  {t(
+                    'Draft-only: note, terms, buyerReference and consignee (name/address/contact/phone/email) can be edited. Prices, totals, customs facts and template content are immutable (PATCH rejects other fields); issued versions require a new version. Leave a field blank to keep its current value (except note, which is prefilled).',
+                    '仅草稿可编辑：备注、条款、买方参考号与收货人（name/address/contact/phone/email）。价格、金额、报关数据与模板内容不可改（PATCH 会拒绝其他字段）；已出具版本需生成新版本。除已预填的备注外，留空表示保持当前值。'
+                  )}
+                </p>
+              </div>
+              <button type="button" className="fo-btn min-h-[36px] text-xs" onClick={() => setEditDoc(null)} disabled={editBusy} data-testid="documents-edit-close">
+                {t('Close', '关闭')}
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4">
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--muted)]">
+                <FinanceBadge kind="docType" value={editDoc.docType} />
+                <span className="font-mono font-bold">v{editDoc.version}</span>
+                <span className="font-mono">{editDoc.documentNo}</span>
+              </div>
+              <FormField id="documents-edit-note" label={t('Note', '备注')} hint={t('Prefilled with the current note. Clear it to remove the note.', '已预填当前备注；清空可移除备注。')}>
+                <textarea id="documents-edit-note" value={editNote} onChange={event => setEditNote(event.target.value)} rows={2} maxLength={1000} className={inputClass} data-testid="documents-edit-note" />
+              </FormField>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <FormField id="documents-edit-terms" label={t('Terms (blank = keep current)', '条款（留空=保持当前）')}>
+                  <textarea id="documents-edit-terms" value={editTerms} onChange={event => setEditTerms(event.target.value)} rows={3} maxLength={2000} className={inputClass} data-testid="documents-edit-terms" />
+                </FormField>
+                <FormField id="documents-edit-buyer-ref" label={t('Buyer reference (blank = keep current)', '买方参考号（留空=保持当前）')}>
+                  <input id="documents-edit-buyer-ref" value={editBuyerReference} onChange={event => setEditBuyerReference(event.target.value)} maxLength={120} className={inputClass} data-testid="documents-edit-buyer-reference" />
+                </FormField>
+              </div>
+              <div className="rounded-xl border border-[var(--line)] p-3">
+                <SubHeading title={t('Consignee (blank = keep current)', '收货人（留空=保持当前）')} hint={t('Only provided fields are updated; existing fields stay unchanged.', '仅更新填写的字段，未填写字段保持不变。')} />
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <FormField id="documents-edit-consignee-name" label={t('Consignee name', '收货人名称')}>
+                    <input id="documents-edit-consignee-name" value={editConsignee.name} onChange={event => setEditConsignee(prev => ({ ...prev, name: event.target.value }))} maxLength={160} className={inputClass} data-testid="documents-edit-consignee-name" />
+                  </FormField>
+                  <FormField id="documents-edit-consignee-contact" label={t('Contact person', '联系人')}>
+                    <input id="documents-edit-consignee-contact" value={editConsignee.contact} onChange={event => setEditConsignee(prev => ({ ...prev, contact: event.target.value }))} maxLength={120} className={inputClass} data-testid="documents-edit-consignee-contact" />
+                  </FormField>
+                  <FormField id="documents-edit-consignee-phone" label={t('Phone', '电话')}>
+                    <input id="documents-edit-consignee-phone" value={editConsignee.phone} onChange={event => setEditConsignee(prev => ({ ...prev, phone: event.target.value }))} maxLength={60} className={inputClass} data-testid="documents-edit-consignee-phone" />
+                  </FormField>
+                  <FormField id="documents-edit-consignee-email" label={t('Email', '邮箱')}>
+                    <input id="documents-edit-consignee-email" value={editConsignee.email} onChange={event => setEditConsignee(prev => ({ ...prev, email: event.target.value }))} maxLength={160} className={inputClass} data-testid="documents-edit-consignee-email" />
+                  </FormField>
+                </div>
+                <FormField id="documents-edit-consignee-address" label={t('Address', '地址')} className="mt-2">
+                  <textarea id="documents-edit-consignee-address" value={editConsignee.address} onChange={event => setEditConsignee(prev => ({ ...prev, address: event.target.value }))} rows={2} maxLength={500} className={inputClass} data-testid="documents-edit-consignee-address" />
+                </FormField>
+              </div>
+              {editError && (
+                <InlineAlert tone="danger" live="assertive" testId="documents-edit-error">
+                  {editError}
+                </InlineAlert>
+              )}
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-[var(--line)] bg-[var(--subtle-bg)]/50 px-4 py-3">
+              <button type="button" className="fo-btn min-h-[42px]" onClick={() => setEditDoc(null)} disabled={editBusy}>
+                {t('Cancel', '取消')}
+              </button>
+              <button type="button" className="fo-btn fo-btn-primary min-h-[42px] inline-flex items-center gap-1.5" onClick={() => void submitEditDraft()} disabled={editBusy} data-testid="documents-edit-submit">
+                {editBusy && <RefreshCw className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />}
+                {t('Save draft changes', '保存草稿修改')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {pending && (
         <ConfirmDialog
           open
@@ -541,13 +777,13 @@ export const DocumentsOrderPanel: React.FC<DocumentsOrderPanelProps> = ({ orderI
               {pending.kind === 'issue'
                 ? t('Issuing freezes the snapshot: the version cannot be edited afterwards. Any change requires a new version that supersedes it.', '出具后快照冻结，不可再修改；如需变更须生成新版本替代。')
                 : pending.kind === 'publish'
-                  ? t('Publishing makes this issued version downloadable by the customer for this company. Drafts and internal versions stay hidden.', '发布后该已出具版本可供本企业客户下载；草稿与内部版本保持不可见。')
+                  ? t('Publishing makes this issued version downloadable by the customer for this company (PDF or HTML of the same immutable snapshot). Drafts and internal versions stay hidden; draft downloads are rejected until issued.', '发布后该已出具版本可供本企业客户下载（同一不可变快照的 PDF 或 HTML）；草稿与内部版本保持不可见，出具前下载会被拒绝。')
                   : t('A new draft version is created with the same snapshot; the current version becomes SUPERSEDED. Already-issued historical versions are never overwritten.', '将基于当前快照生成新草稿版本，当前版本标记为 SUPERSEDED；历史已出具版本不会被覆盖。')}
             </InlineAlert>
             {pending.kind === 'publish' && (
               <div className="flex items-start gap-2 text-[11px] text-[var(--muted)]">
                 <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>{t('The customer sees the document type, version, issue/publish date and can download the private file. Storage paths are never exposed.', '客户可见单据类型、版本、出具/发布时间并下载私有文件；不暴露存储路径。')}</span>
+                <span>{t('The customer sees the document type, version, issue/publish date, format and file name, and can download PDF or HTML. Storage paths are never exposed; drafts and unpublished versions are 404 for customers.', '客户可见单据类型、版本、出具/发布时间、格式与文件名，并可下载 PDF 或 HTML；不暴露存储路径；草稿与未发布版本对客户返回 404。')}</span>
               </div>
             )}
           </div>

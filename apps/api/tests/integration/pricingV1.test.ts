@@ -310,10 +310,10 @@ describeDb('V1 pricing P12–P15 configuration, step-up, promotions, exceptions 
     ]);
     // Mandatory admin outbox notification is enqueued in the same transaction.
     const outbox = await pool.query(
-      "SELECT event_type, category_id, mandatory, payload FROM domain_outbox WHERE event_type = 'PRICING_FLOOR_CHANGED'"
+      "SELECT event_type, category_id, mandatory, payload FROM domain_outbox WHERE event_type = 'PRICE_FLOOR_CHANGED'"
     );
     expect(outbox.rows).toHaveLength(1);
-    expect(outbox.rows[0]).toMatchObject({ event_type: 'PRICING_FLOOR_CHANGED', category_id: 'approval', mandatory: true });
+    expect(outbox.rows[0]).toMatchObject({ event_type: 'PRICE_FLOOR_CHANGED', category_id: 'approval', mandatory: true });
     expect(outbox.rows[0].payload).toMatchObject({
       skuId: sku1.skuId,
       oldFloorPriceCents: null,

@@ -64,6 +64,7 @@ describeDb('PostgreSQL migrations and readiness', () => {
       '013_v1_fulfillment.sql',
       '014_v1_intelligence_ops.sql',
       '015_security_hardening.sql',
+      '016_release_risk_guard.sql',
     ]);
     expect(first.skipped).toEqual([]);
 
@@ -85,6 +86,7 @@ describeDb('PostgreSQL migrations and readiness', () => {
       '013_v1_fulfillment.sql',
       '014_v1_intelligence_ops.sql',
       '015_security_hardening.sql',
+      '016_release_risk_guard.sql',
     ]);
 
     const client = new Client({ connectionString: databaseUrl() });
@@ -97,7 +99,7 @@ describeDb('PostgreSQL migrations and readiness', () => {
     );
     await client.end();
 
-    expect(migrations.rowCount).toBe(15);
+    expect(migrations.rowCount).toBe(16);
     expect(migrations.rows[0]?.checksum).toMatch(/^[a-f0-9]{64}$/);
     expect(metadata.rows[0]?.value).toBe('v1.0');
   }, 20_000);

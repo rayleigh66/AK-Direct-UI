@@ -85,6 +85,14 @@ function oneOf<T extends readonly string[]>(value: unknown, allowed: T, field: s
 
 function mapPgError(error: unknown): never {
   if (error instanceof HttpError) throw error;
+  // A PG permission error means the runtime role is missing a grant or the SQL
+  // touches an unauthorised column. It is a server configuration fault, never a
+  // business validation failure: log it (without payloads) and surface a
+  // generic 500 so it cannot be mistaken for an expected 409.
+  if ((error as { code?: unknown } | null)?.code === '42501') {
+    console.error('Fulfillment database permission error: check runtime role grants.');
+    throw new HttpError(500, 'internal_error', 'The operation failed. Please retry or contact an administrator.');
+  }
   const message = error instanceof Error ? error.message : '';
   const codeMatch = /^([a-z][a-z0-9_]{3,60})/.exec(message);
   if (codeMatch) {
@@ -4296,7 +4304,7 @@ export async function executeCorrection(
         );
         await client.query(
           `UPDATE inventory_sku_freezes
-              SET status = 'RELEASED', released_at = COALESCE(released_at, now()), release_note = COALESCE(release_note, $2)
+              SET status = 'RELEASED', released_at = COALESCE(released_at, now()), release_reason = COALESCE(release_reason, $2)
             WHERE discrepancy_id = $1 AND status = 'ACTIVE'`,
           [row.discrepancy_id, `released by correction ${id}`]
         );

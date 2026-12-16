@@ -33,6 +33,13 @@ vi.mock('../src/real/api/v1Finance', async importOriginal => {
     publishDocument: vi.fn(),
     supersedeDocument: vi.fn(),
     downloadOrderDocument: vi.fn(),
+    downloadCustomsPrint: vi.fn(),
+    patchDraftDocument: vi.fn(),
+    listDispatchAnomalies: vi.fn(),
+    reportDispatchAnomaly: vi.fn(),
+    registerDispatchLoss: vi.fn(),
+    runShipmentOverdueScan: vi.fn(),
+    runAfterSalesOverdueScan: vi.fn(),
     createDispatch: vi.fn(),
     updateOrderLogistics: vi.fn(),
     confirmDelivery: vi.fn(),
@@ -65,14 +72,20 @@ import { DocumentsOrderPanel } from '../src/real/views/v1Fulfillment/DocumentsOr
 import { AfterSalesOrderPanel } from '../src/real/views/v1Fulfillment/AfterSalesOrderPanel';
 import { FulfillmentWorkbenchView } from '../src/real/views/v1Fulfillment/FulfillmentWorkbenchView';
 import { CorrectionsPanel } from '../src/real/views/v1Fulfillment/CorrectionsPanel';
+import { AfterSalesView } from '../src/real/views/v1Fulfillment/AfterSalesView';
+import { ShipmentOverdueScanCard, AfterSalesOverdueScanCard } from '../src/real/views/v1Fulfillment/OverdueScanCards';
+import { FulfillmentAnomaliesSection } from '../src/real/views/v1Fulfillment/FulfillmentAnomaliesSection';
 import * as api from '../src/real/api/v1Finance';
 import { stepUp } from '../src/auth/api';
 import type {
   AfterSalesCaseDto,
   CorrectionRequestDto,
+  DispatchAnomalyRecordDto,
   FulfillmentQueueRowDto,
   OrderDocumentDto,
   OrderFulfillmentDetailDto,
+  ShipmentOverdueScanResultDto,
+  AfterSalesOverdueScanResultDto,
 } from '../src/real/typesV1Finance';
 
 const ALL_PERMS = [
@@ -196,6 +209,7 @@ beforeEach(() => {
     } as FulfillmentQueueRowDto,
   ]);
   vi.mocked(api.listRecentOrdersForFulfillment).mockResolvedValue([]);
+  vi.mocked(api.listDispatchAnomalies).mockResolvedValue({ anomalies: [], losses: [] });
   vi.mocked(api.listInventoryPickerRows).mockResolvedValue([
     { skuId: 'sku-1', skuCode: 'SKU-A', productCode: 'P-001', colorName: 'Black', warehouseId: 'wh-1', warehouseCode: 'WH-A', warehouseName: 'Shanghai', onHand: 500, reserved: 200, available: 300 },
   ]);
@@ -346,7 +360,7 @@ describe('DocumentsOrderPanel · PI/CI/PL (P26)', () => {
     await waitFor(() => expect(api.publishDocument).toHaveBeenCalledTimes(1));
   });
 
-  it('does not expose draft documents for download and shows the publish badge for published versions', async () => {
+  it('does not expose draft documents for download and shows PDF/HTML downloads for issued versions', async () => {
     vi.mocked(api.getOrderFulfillment).mockResolvedValue(detail());
     vi.mocked(api.listOrderDocuments).mockResolvedValue([
       documentDto(),
@@ -354,9 +368,12 @@ describe('DocumentsOrderPanel · PI/CI/PL (P26)', () => {
     ]);
     renderWithProviders(<DocumentsOrderPanel orderId="order-1" scope="admin" can={canAll} />);
     await screen.findByTestId('documents-order-item-doc-1');
-    expect(screen.queryByTestId('documents-download-doc-1')).toBeNull();
+    expect(screen.queryByTestId('documents-download-pdf-doc-1')).toBeNull();
+    expect(screen.queryByTestId('documents-download-html-doc-1')).toBeNull();
+    expect(screen.getByTestId('documents-draft-note-doc-1')).toBeTruthy();
     expect(screen.getByTestId('documents-order-published-doc-2')).toBeTruthy();
-    expect(screen.getByTestId('documents-download-doc-2')).toBeTruthy();
+    expect(screen.getByTestId('documents-download-pdf-doc-2')).toBeTruthy();
+    expect(screen.getByTestId('documents-download-html-doc-2')).toBeTruthy();
   });
 });
 
@@ -727,5 +744,372 @@ describe('Logistics tab includes shipped orders (delivery completion with eviden
     fireEvent.click(screen.getByTestId('fulfillment-queue-select-order-2'));
     expect(await screen.findByTestId('fulfillment-order-panel')).toBeTruthy();
     expect(await screen.findByTestId('fulfillment-delivery-open')).toBeTruthy();
+  });
+});
+
+/* ========================================================================== */
+/* P24/P29 long-tail + P26 PDF + P23 export (task-34)                         */
+/* ========================================================================== */
+
+describe('P26 PDF/HTML documents, customs print and draft editing', () => {
+  it('shows native MIME/bytes/file name and downloads PDF or HTML of the same version', async () => {
+    vi.mocked(api.getOrderFulfillment).mockResolvedValue(detail());
+    vi.mocked(api.listOrderDocuments).mockResolvedValue([
+      documentDto({
+        id: 'doc-2',
+        version: 2,
+        status: 'ISSUED',
+        documentNo: 'OD-1-CI-v2',
+        publishedToCustomer: true,
+        issuedAt: '2026-12-15T10:00:00.000Z',
+        publishedAt: '2026-12-15T10:05:00.000Z',
+        mimeType: 'application/pdf',
+        byteSize: 20480,
+        fileName: 'OD-1-CI-v2.pdf',
+      }),
+    ]);
+    renderWithProviders(<DocumentsOrderPanel orderId="order-1" scope="admin" can={canAll} />);
+    const fileMeta = await screen.findByTestId('documents-order-file-doc-2');
+    expect(fileMeta.textContent).toContain('PDF');
+    expect(fileMeta.textContent).toContain('20.0 KB');
+    expect(fileMeta.textContent).toContain('OD-1-CI-v2.pdf');
+    fireEvent.click(screen.getByTestId('documents-download-pdf-doc-2'));
+    await waitFor(() => expect(api.downloadOrderDocument).toHaveBeenCalledWith('doc-2', 'pdf'));
+    fireEvent.click(screen.getByTestId('documents-download-html-doc-2'));
+    await waitFor(() => expect(api.downloadOrderDocument).toHaveBeenCalledWith('doc-2', 'html'));
+    expect(api.downloadOrderDocument).toHaveBeenCalledTimes(2);
+  });
+
+  it('downloads the print-only customs declaration PDF from the current facts', async () => {
+    vi.mocked(api.getOrderFulfillment).mockResolvedValue(detail());
+    vi.mocked(api.listOrderDocuments).mockResolvedValue([]);
+    renderWithProviders(<DocumentsOrderPanel orderId="order-1" scope="admin" can={canAll} />);
+    fireEvent.click(await screen.findByTestId('documents-customs-print'));
+    await waitFor(() => expect(api.downloadCustomsPrint).toHaveBeenCalledWith('order-1'));
+  });
+
+  it('edits only note/terms/buyerReference/consignee on a draft and maps field-restriction errors', async () => {
+    vi.mocked(api.getOrderFulfillment).mockResolvedValue(detail());
+    vi.mocked(api.listOrderDocuments).mockResolvedValue([documentDto({ note: 'Old note' })]);
+    vi.mocked(api.patchDraftDocument).mockResolvedValue(documentDto({ note: 'New note', status: 'DRAFT' }));
+    renderWithProviders(<DocumentsOrderPanel orderId="order-1" scope="admin" can={canAll} />);
+    fireEvent.click(await screen.findByTestId('documents-edit-open-doc-1'));
+    expect(await screen.findByTestId('documents-edit-dialog')).toBeTruthy();
+    fireEvent.change(screen.getByTestId('documents-edit-note'), { target: { value: 'New note' } });
+    fireEvent.change(screen.getByTestId('documents-edit-terms'), { target: { value: 'FOB Shanghai' } });
+    fireEvent.change(screen.getByTestId('documents-edit-buyer-reference'), { target: { value: 'PO-77' } });
+    fireEvent.change(screen.getByTestId('documents-edit-consignee-name'), { target: { value: 'Acme Receiving' } });
+    fireEvent.change(screen.getByTestId('documents-edit-consignee-phone'), { target: { value: '+1 555 0100' } });
+    fireEvent.click(screen.getByTestId('documents-edit-submit'));
+    await waitFor(() =>
+      expect(api.patchDraftDocument).toHaveBeenCalledWith('doc-1', {
+        idempotencyKey: expect.any(String),
+        note: 'New note',
+        terms: 'FOB Shanghai',
+        buyerReference: 'PO-77',
+        consignee: { name: 'Acme Receiving', phone: '+1 555 0100' },
+      })
+    );
+    expect(await screen.findByTestId('documents-order-notice')).toBeTruthy();
+
+    // Backend rejects fields outside the allow-list with document_field_not_editable.
+    fireEvent.click(screen.getByTestId('documents-edit-open-doc-1'));
+    fireEvent.change(screen.getByTestId('documents-edit-note'), { target: { value: 'Another note' } });
+    const { AuthApiError } = await import('../src/auth/api');
+    vi.mocked(api.patchDraftDocument).mockRejectedValueOnce(new AuthApiError(400, 'document_field_not_editable', 'snapshot.totalCents is immutable'));
+    fireEvent.click(screen.getByTestId('documents-edit-submit'));
+    const err = await screen.findByTestId('documents-edit-error');
+    expect(err.textContent).toContain('immutable');
+  });
+});
+
+describe('P24/P29 dispatch anomalies & losses', () => {
+  const dispatchedDetail = () =>
+    detail({
+      inventoryState: 'PARTIALLY_DISPATCHED',
+      fulfillmentState: 'PARTIALLY_DISPATCHED',
+      dispatches: [
+        {
+          id: 'dispatch-1',
+          warehouseId: 'wh-1',
+          warehouseCode: 'WH-A',
+          status: 'POSTED',
+          postedAt: '2026-12-15T09:00:00.000Z',
+          lines: [{ id: 'dl-1', reservationLineId: 'rl-1', skuCode: 'SKU-A', quantity: 50 }],
+        },
+      ],
+    });
+
+  const anomalyRecord = (overrides: Partial<DispatchAnomalyRecordDto> = {}): DispatchAnomalyRecordDto => ({
+    recordId: 'rec-1',
+    kind: 'ANOMALY',
+    anomalyType: 'SHORT_SHIPMENT',
+    severity: 'MEDIUM',
+    reason: 'One carton was short',
+    estimatedLossCents: 25000,
+    lines: [{ lineKind: 'REVERSE_DISPATCH', skuCode: 'SKU-A', warehouseCode: 'WH-A', quantity: 50, deltaOnHand: 50, deltaReserved: 50 }],
+    correctionRequestId: 'corr-9',
+    correction: { id: 'corr-9', status: 'PENDING', requestedAt: '2026-12-15T10:00:00.000Z', executedAt: null },
+    anomaly: { id: 'anom-9', status: 'OPEN', sourceType: 'FROZEN_DISPATCH' },
+    riskFreezeId: 'freeze-9',
+    skuFreezeIds: ['sku-freeze-1'],
+    recordedAt: '2026-12-15T10:00:00.000Z',
+    recordedBy: 'manager',
+    ...overrides,
+  });
+
+  it('lists dispatch anomalies/losses with the auto-created correction and freezes', async () => {
+    vi.mocked(api.getOrderFulfillment).mockResolvedValue(dispatchedDetail());
+    vi.mocked(api.listDispatchAnomalies).mockResolvedValue({
+      anomalies: [anomalyRecord()],
+      losses: [anomalyRecord({ recordId: 'rec-2', kind: 'LOSS', anomalyType: 'LOST_IN_TRANSIT', severity: 'HIGH', estimatedLossCents: 120000, reason: 'Parcel lost' })],
+    });
+    renderWithProviders(<FulfillmentOrderPanel orderId="order-1" scope="admin" can={canAll} />);
+    expect(await screen.findByTestId('fulfillment-anomalies-list')).toBeTruthy();
+    expect(api.listDispatchAnomalies).toHaveBeenCalledWith('order-1', 'all');
+    // rendered with bilingual labels, not raw enum codes
+    const firstRecord = screen.getByTestId('fulfillment-anomaly-record-rec-1').textContent ?? '';
+    expect(firstRecord).toContain('Short shipment');
+    expect(firstRecord).not.toContain('SHORT_SHIPMENT');
+    expect(firstRecord).toContain('Dispatch anomaly (fulfilment)');
+    expect(firstRecord).toContain('Pending approval');
+    expect(firstRecord).not.toContain('PENDING');
+    expect(screen.getByTestId('fulfillment-anomaly-record-rec-1').textContent).toContain('$250.00');
+    expect(screen.getByTestId('fulfillment-anomaly-record-rec-1').textContent).toContain('Pending approval');
+    expect(screen.getByTestId('fulfillment-anomaly-record-rec-1').textContent).not.toContain('PENDING');
+    expect(screen.getByTestId('fulfillment-anomaly-record-rec-2').textContent).toContain('Loss');
+    expect(screen.getByTestId('fulfillment-anomaly-record-rec-2').textContent).toContain('$1,200.00');
+  });
+
+  it('registers an anomaly reversing a POSTED dispatch line and shows the freeze/correction summary', async () => {
+    vi.mocked(api.getOrderFulfillment).mockResolvedValue(dispatchedDetail());
+    vi.mocked(api.listDispatchAnomalies)
+      .mockResolvedValueOnce({ anomalies: [], losses: [] })
+      .mockResolvedValue({ anomalies: [anomalyRecord()], losses: [] });
+    vi.mocked(api.reportDispatchAnomaly).mockResolvedValue({
+      record: { recordId: 'rec-1', kind: 'ANOMALY', anomalyType: 'SHORT_SHIPMENT', severity: 'MEDIUM', estimatedLossCents: 25000, correctionRequestId: 'corr-9', anomalyId: 'anom-9' },
+      anomaly: { id: 'anom-9', status: 'OPEN', sourceType: 'FROZEN_DISPATCH', riskFreezeId: 'freeze-9' },
+      correction: { id: 'corr-9', status: 'PENDING', lineCount: 1 },
+      freezes: { riskState: { from: 'NORMAL', to: 'FROZEN' }, orderFreeze: { id: 'freeze-9', created: true, status: 'ACTIVE' }, skuFreezes: [{ id: 'sku-freeze-1', created: true }] },
+    });
+    renderWithProviders(<FulfillmentOrderPanel orderId="order-1" scope="admin" can={canAll} />);
+    fireEvent.click(await screen.findByTestId('fulfillment-anomaly-report-open'));
+    expect(await screen.findByTestId('anomaly-report-dialog')).toBeTruthy();
+    fireEvent.change(screen.getByTestId('anomaly-report-reason'), { target: { value: 'One carton was short' } });
+    fireEvent.change(screen.getByTestId('anomaly-report-loss'), { target: { value: '250.00' } });
+    // Default line: reverse the only POSTED dispatch line (full quantity, no quantity sent).
+    fireEvent.click(screen.getByTestId('anomaly-report-submit'));
+    await waitFor(() =>
+      expect(api.reportDispatchAnomaly).toHaveBeenCalledWith('order-1', {
+        anomalyType: 'SHORT_SHIPMENT',
+        reason: 'One carton was short',
+        estimatedLossCents: 25000,
+        lines: [{ dispatchLineId: 'dl-1' }],
+        idempotencyKey: expect.any(String),
+      })
+    );
+    const notice = await screen.findByTestId('fulfillment-anomalies-notice');
+    expect(notice.textContent).toContain('Dispatch anomaly reported');
+    expect(notice.textContent).toContain('corr-9');
+    expect(notice.textContent).toContain('Order frozen');
+    expect(api.listDispatchAnomalies).toHaveBeenCalledTimes(2);
+  });
+
+  it('registers a dispatch loss with a required estimated amount and an ADJUST_ON_HAND write-off line', async () => {
+    vi.mocked(api.getOrderFulfillment).mockResolvedValue(detail({ dispatches: [] }));
+    vi.mocked(api.listDispatchAnomalies).mockResolvedValue({ anomalies: [], losses: [] });
+    vi.mocked(api.registerDispatchLoss).mockResolvedValue({
+      record: { recordId: 'rec-3', kind: 'LOSS', anomalyType: 'DAMAGED', estimatedLossCents: 50000, correctionRequestId: 'corr-10', anomalyId: 'anom-10' },
+      anomaly: { id: 'anom-10', status: 'OPEN', sourceType: 'FROZEN_DISPATCH', riskFreezeId: 'freeze-10' },
+      correction: { id: 'corr-10', status: 'PENDING', lineCount: 1 },
+      freezes: { orderFreeze: { id: 'freeze-10', created: true, status: 'ACTIVE' } },
+      accountingBoundary: 'Stock is written off only by the approved correction.',
+    });
+    renderWithProviders(<FulfillmentOrderPanel orderId="order-1" scope="admin" can={canAll} />);
+    fireEvent.click(await screen.findByTestId('fulfillment-loss-register-open'));
+    expect(await screen.findByTestId('loss-register-dialog')).toBeTruthy();
+    fireEvent.change(screen.getByTestId('loss-register-reason'), { target: { value: 'Crushed in warehouse' } });
+    // Loss requires an estimated amount.
+    fireEvent.click(screen.getByTestId('loss-register-submit'));
+    expect((await screen.findByTestId('loss-register-error')).textContent).toContain('estimated loss');
+    expect(api.registerDispatchLoss).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByTestId('loss-register-loss'), { target: { value: '500.00' } });
+    fireEvent.change(screen.getByTestId('loss-register-qty-0'), { target: { value: '3' } });
+    fireEvent.click(screen.getByTestId('loss-register-submit'));
+    await waitFor(() =>
+      expect(api.registerDispatchLoss).toHaveBeenCalledWith('order-1', {
+        anomalyType: 'SHORT_SHIPMENT',
+        reason: 'Crushed in warehouse',
+        estimatedLossCents: 50000,
+        lines: [{ skuId: 'sku-1', warehouseId: 'wh-1', quantity: 3, stockAction: 'ADJUST_ON_HAND' }],
+        idempotencyKey: expect.any(String),
+      })
+    );
+    const notice = await screen.findByTestId('fulfillment-anomalies-notice');
+    expect(notice.textContent).toContain('Dispatch loss recorded');
+    expect(notice.textContent).toContain('corr-10');
+  });
+
+  it('surfaces backend chain rejections (e.g. dispatch_not_reversible) in the dialog', async () => {
+    vi.mocked(api.getOrderFulfillment).mockResolvedValue(dispatchedDetail());
+    vi.mocked(api.listDispatchAnomalies).mockResolvedValue({ anomalies: [], losses: [] });
+    const { AuthApiError } = await import('../src/auth/api');
+    vi.mocked(api.reportDispatchAnomaly).mockRejectedValueOnce(new AuthApiError(409, 'dispatch_not_reversible', 'The referenced dispatch is already voided by a correction.'));
+    renderWithProviders(<FulfillmentOrderPanel orderId="order-1" scope="admin" can={canAll} />);
+    fireEvent.click(await screen.findByTestId('fulfillment-anomaly-report-open'));
+    fireEvent.change(screen.getByTestId('anomaly-report-reason'), { target: { value: 'Short' } });
+    fireEvent.click(screen.getByTestId('anomaly-report-submit'));
+    expect((await screen.findByTestId('anomaly-report-error')).textContent).toContain('cannot be reversed');
+  });
+});
+
+describe('P24/P28 overdue reminder scans', () => {
+  const scanResult: ShipmentOverdueScanResultDto = {
+    asOf: '2026-12-16T06:00:00.000Z',
+    graceHours: 12,
+    dryRun: true,
+    scanned: 3,
+    enqueued: 0,
+    deduped: 0,
+    orders: [
+      { orderId: 'order-1', orderNo: 'OD2612000001', companyName: 'Acme Trading', status: 'CONFIRMED', fulfillmentState: 'READY', promisedShipDate: '2026-12-10', expectedShipDate: '2026-12-10', dueDate: '2026-12-10', daysOverdue: 6, hoursOverdue: 150 },
+    ],
+    receiptOverdue: { thresholdDays: 7, count: 1, orders: [{ orderId: 'order-9', orderNo: 'OD2612000009', shippedAt: '2026-12-01T08:00:00.000Z', daysSinceShipped: 15 }] },
+    customerConfirmation: { policy: 'LEGACY_CONSERVATIVE', completedOrders: 2, customerConfirmedOrders: 1, internallyConfirmedOrders: 1, awaitingReceiptOrders: 1 },
+  };
+
+  it('previews the shipment overdue scan with dryRun by default and renders orders, receipts and confirmation accounting', async () => {
+    vi.mocked(api.runShipmentOverdueScan).mockResolvedValue(scanResult);
+    renderWithProviders(<FulfillmentWorkbenchView can={canAll} initialTab="dispatch" />);
+    const countBefore = vi.mocked(api.runShipmentOverdueScan).mock.calls.length;
+    fireEvent.click(await screen.findByTestId('overdue-scan-run'));
+    await waitFor(() => expect(api.runShipmentOverdueScan).toHaveBeenCalledWith({ dryRun: true }));
+    expect(vi.mocked(api.runShipmentOverdueScan).mock.calls.length).toBe(countBefore + 1);
+    expect(await screen.findByTestId('overdue-scan-orders')).toBeTruthy();
+    expect(screen.getByTestId('overdue-scan-order-order-1').textContent).toContain('OD2612000001');
+    expect(screen.getByTestId('overdue-scan-order-order-1').textContent).toContain('Overdue 6d');
+    expect(screen.getByTestId('overdue-scan-receipt-order-9').textContent).toContain('15');
+    expect(screen.getByTestId('overdue-scan-dry-run-note')).toBeTruthy();
+    expect(screen.getByTestId('overdue-scan-customer-confirmation').textContent).toContain('Customer-confirmed');
+    expect(screen.getByTestId('overdue-scan-customer-confirmation').textContent).not.toContain('LEGACY_CONSERVATIVE');
+  });
+
+  it('enqueues when dryRun is unchecked, forwards overrides and validates numeric inputs', async () => {
+    vi.mocked(api.runShipmentOverdueScan).mockResolvedValue({ ...scanResult, dryRun: false, graceHours: 12, enqueued: 1, deduped: 1 });
+    renderWithProviders(<FulfillmentWorkbenchView can={canAll} initialTab="dispatch" />);
+    fireEvent.change(await screen.findByTestId('overdue-scan-grace-hours'), { target: { value: 'abc' } });
+    fireEvent.click(screen.getByTestId('overdue-scan-run'));
+    expect((await screen.findByTestId('overdue-scan-error')).textContent).toContain('Grace hours');
+    expect(api.runShipmentOverdueScan).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByTestId('overdue-scan-grace-hours'), { target: { value: '12' } });
+    fireEvent.change(screen.getByTestId('overdue-scan-receipt-days'), { target: { value: '10' } });
+    fireEvent.click(screen.getByTestId('overdue-scan-dry-run'));
+    fireEvent.click(screen.getByTestId('overdue-scan-run'));
+    await waitFor(() => expect(api.runShipmentOverdueScan).toHaveBeenCalledWith({ dryRun: false, graceHours: 12, receiptOverdueDays: 10 }));
+    expect(await screen.findByTestId('overdue-scan-enqueued-note')).toBeTruthy();
+  });
+
+  it('hides both scan cards when the viewer lacks the backend scan permissions', () => {
+    const { container } = renderWithProviders(
+      <div>
+        <ShipmentOverdueScanCard can={() => false} />
+        <AfterSalesOverdueScanCard can={() => false} />
+      </div>
+    );
+    expect(container.textContent).toBe('');
+  });
+
+  it('runs the after-sales overdue scan and badges matching cases in the queue', async () => {
+    vi.mocked(api.listAfterSalesCases).mockResolvedValue([
+      {
+        id: 'case-1',
+        orderId: 'order-1',
+        orderNo: 'OD2612000001',
+        companyName: 'Acme Trading',
+        reportedByType: 'customer',
+        status: 'OPEN',
+        summary: 'Damaged unit',
+        liabilityStatus: 'PENDING',
+        openedAt: '2026-12-01T08:00:00.000Z',
+        lines: [{ id: 'as-line-1', skuId: 'sku-1', skuCode: 'SKU-A', issueType: 'DAMAGED', issueQuantity: 1, returnedQuantity: 0, replacementQuantity: 0, completedQuantity: 0 }],
+      },
+    ]);
+    const result: AfterSalesOverdueScanResultDto = {
+      asOf: '2026-12-16T06:00:00.000Z',
+      olderThanDays: 7,
+      dryRun: true,
+      scanned: 1,
+      enqueued: 0,
+      deduped: 0,
+      cases: [{ caseId: 'case-1', orderId: 'order-1', orderNo: 'OD2612000001', companyName: 'Acme Trading', status: 'OPEN', ageDays: 15, openedAt: '2026-12-01T08:00:00.000Z', summary: 'Damaged unit' }],
+    };
+    vi.mocked(api.runAfterSalesOverdueScan).mockResolvedValue(result);
+    renderWithProviders(<AfterSalesView can={canAll} />);
+    fireEvent.click(await screen.findByTestId('after-sales-overdue-scan-run'));
+    await waitFor(() => expect(api.runAfterSalesOverdueScan).toHaveBeenCalledWith({ dryRun: true }));
+    expect((await screen.findByTestId('after-sales-overdue-case-case-1')).textContent).toContain('Overdue 15d');
+    const badge = await screen.findByTestId('after-sales-overdue-badge-case-1');
+    expect(badge.textContent).toContain('15d');
+  });
+});
+
+describe('P26 template variable validation & P29 correction chain hints', () => {
+  it('shows the controlled template-variable help and maps invalid_template_body errors', async () => {
+    vi.mocked(api.listDocumentTemplates).mockResolvedValue([
+      { id: 'tpl-1', docType: 'CI', name: 'CI Template', active: true, versions: [{ id: 'ver-1', version: 1, status: 'PUBLISHED' }] },
+    ]);
+    const { AuthApiError } = await import('../src/auth/api');
+    vi.mocked(api.createTemplateVersion).mockRejectedValueOnce(new AuthApiError(400, 'invalid_template_body', 'Unknown template variable "{{order.total}}".'));
+    renderWithProviders(<FulfillmentWorkbenchView can={canAll} initialTab="documents" />);
+    expect(await screen.findByTestId('doc-template-vars-help')).toBeTruthy();
+    expect(screen.getByTestId('doc-template-vars-help').textContent).toContain('{{orderNo}}');
+    expect(screen.getByTestId('doc-template-vars-help').textContent).toContain('{{#lines}}');
+    expect(screen.getByTestId('doc-template-vars-help').textContent).toContain('{{#cartons}}');
+    fireEvent.change(await screen.findByTestId('doc-template-select'), { target: { value: 'tpl-1' } });
+    fireEvent.change(screen.getByTestId('doc-template-body'), { target: { value: '<p>{{order.total}}</p>' } });
+    fireEvent.click(screen.getByTestId('doc-template-create-version'));
+    const err = await screen.findByTestId('document-settings-error');
+    expect(err.textContent).toContain('controlled');
+  });
+
+  it('explains the auto-resolution chain in the corrections panel and after execution', async () => {
+    vi.mocked(api.listCorrections).mockResolvedValue([
+      {
+        id: 'corr-9',
+        requestType: 'DISPATCH_ERROR',
+        status: 'APPROVED',
+        orderId: 'order-1',
+        orderNo: 'OD2612000001',
+        reason: 'Dispatch anomaly (SHORT_SHIPMENT): short',
+        requestedAt: '2026-12-15T10:00:00.000Z',
+        lines: [{ id: 'line-1', lineNumber: 1, lineKind: 'REVERSE_DISPATCH', skuId: 'sku-1', skuCode: 'SKU-A', warehouseId: 'wh-1', warehouseCode: 'WH-A', quantity: 50, deltaOnHand: 50, deltaReserved: 50, referenceDispatchLineId: 'dl-1' }],
+      },
+    ]);
+    vi.mocked(api.executeCorrection).mockResolvedValue({
+      id: 'corr-9',
+      requestType: 'DISPATCH_ERROR',
+      status: 'APPROVED',
+      orderId: 'order-1',
+      orderNo: 'OD2612000001',
+      reason: 'Dispatch anomaly (SHORT_SHIPMENT): short',
+      requestedAt: '2026-12-15T10:00:00.000Z',
+      executedAt: '2026-12-15T11:00:00.000Z',
+      lines: [],
+    } as CorrectionRequestDto);
+    renderWithProviders(<CorrectionsPanel can={canAll} />);
+    expect(await screen.findByTestId('corrections-linkage-note')).toBeTruthy();
+    fireEvent.click(await screen.findByTestId('correction-execute-corr-9'));
+    await screen.findByTestId('corrections-execute-dialog');
+    fireEvent.click(screen.getByTestId('corrections-execute-dialog-confirm'));
+    fireEvent.change(await screen.findByTestId('step-up-password'), { target: { value: 'CurrentPass!2345' } });
+    fireEvent.change(screen.getByTestId('step-up-code'), { target: { value: '123456' } });
+    fireEvent.click(screen.getByTestId('step-up-submit'));
+    await waitFor(() => expect(api.executeCorrection).toHaveBeenCalledTimes(1));
+    const notice = await screen.findByTestId('corrections-notice');
+    expect(notice.textContent).toContain('auto-resolved');
+    expect(notice.textContent).toContain('FROZEN_DISPATCH');
+    const stepUpCall = mockedStepUp.mock.calls.at(-1)?.[0] as { target?: string; params?: Record<string, unknown> };
+    expect(stepUpCall.target).toBe('correction:corr-9');
+    expect(stepUpCall.params).toEqual({});
   });
 });

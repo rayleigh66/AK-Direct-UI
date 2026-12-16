@@ -168,3 +168,60 @@ UAT 工具初验基于 562397d 加 scripts/v1，构建指纹 b5e6e1937b1dc40f57e
 - 为 P12–P38 新页面补 `tests/e2e-real/` 真实浏览器用例：财务（收款/核销/退款/step-up）、履约（出库/装箱/单据下载）、库存差异/冻结、图片工作台/产品导入、通知/工作台、经营看板；复用 `internalAuth.ts`（真实 TOTP）与 `p022Support.ts` 自建公司模式，避免依赖全局计数。
 - 继续使用 `test.fail` 管理已知缺口；`CartView.tsx:570` 修复后移除对应标注。
 - `scripts/v1/uat.py`/`test_uat.py` 已注入 `SECURITY_ENCRYPTION_KEY`/0.5h/真实 2FA 并通过 7/7 静态测试；待 UAT 本地 HTTP Cookie 模式确定后，用**新项目/new env** 跑 `test_uat.py --docker`（不动 8088 旧 env）。
+
+## RC1 集成与 RC 验收（02d118a → 3ec8c35 → be65b07 → 2dff901，QA 2026-12-16）
+
+本节为 RC1 收尾（task-30）的追加记录，不修改历史章节；**AT01–AT50、专项、Owner 门禁与容量评估的逐项结论见 `docs/v1/RC_TEST_REPORT.md`**（本文件保留命令/环境/缺陷证据）。
+
+### 环境与构建
+
+- **QA 栈**：clean worktree `.qa-32bea53-run` 依次构建 `02d118a` → `3ec8c35` → `be65b07` → `2dff901`（每次 `docker compose down` 不带 `-v`，卷保留并原地升级），最终镜像 tag **`2dff901`**、**15 迁移**校验一致；Web `127.0.0.1:18090`、PG `127.0.0.1:55490`、DB `akdv1_p022_qa`；`status`（db/api/web healthy、migrate 0、15 迁移、health/ready/匿名 401/Real bundle）通过。
+- **RC 栈**：clean worktree `.qa-rc-0fc04f4`，project **`akdv1-v1-rc`**、Web **`127.0.0.1:8090`**、PG **`127.0.0.1:55492`**、DB `akdv1_v1_rc`（owner `akdv1_rc_owner`/runtime `akdv1_rc_runtime`）、独立卷/env（0600）；镜像 `2dff901`、15 迁移、healthy。原计划 8089 被 `akd-integrated-a-uat-web-1` 占用，故 RC 改用 8090（未停止/未触碰该栈）；8087/8088/18889/55489 未触碰。
+- **新脚本（未提交，随 QA 变更交 Lead 提交）**：`scripts/v1/rc-stack.sh`、`scripts/v1/rc-e2e.sh`、`scripts/v1/rc.compose.yml`；`scripts/v1/qa-stack.sh`/`qa-e2e.sh` 增加 `QA_STACK_*` profile 参数化（默认 QA 行为不变）；`docs/v1/RC_TEST_REPORT.md` 新建。测试库仍为独立 `akdv1-p022-qa-testpg`（55491）。
+
+### 实际执行与结果
+
+| 阶段 / 命令 | 结果 |
+|---|---|
+| `02d118a` 全量既有 E2E（53 项） | **41 passed / 12 skipped / 0 failed（14.2m）**（详见上方 39d6785 章节与执行记录；`round2-admin` 深链已修；旧 `reference total` 为 `test.fail` 计入 passed） |
+| `test-smoke-isolation.sh` + `verify-compose.sh`（本地，干净树） | **PASS**：污染父环境控制、生产 project/备份目录负向守卫、隔离 smoke 全流程；真实备份/生产卷未触碰 |
+| `3ec8c35` 定向（gaps/catalog/新页面） | 首轮 22 passed/13 skipped/3 failed；2 项 QA 选择器已修；1 项为 **P15/P13 滚动回归**（已报，`2dff901` 修复）；`real-p022-gaps` 桌面 7/7、`real-v1-catalog-ops` 4/4、`real-v1-pricing` 3/3 |
+| `be65b07` P30/P31/P32/P35 + P23 + 维护模式探测（API） | P23 导出 CSV/XLSX `completed` 可下载；维护窗口 create→step-up approve→step-up start→业务写 **503 `maintenance_mode`**、health/ops/read 200→end→写恢复 201；audit export 201/下载 200；quick-order 缺 `companyId` 400、带公司 200 |
+| `2dff901` 全量核心 E2E（**81 项**：既有 53 + 新 spec 28[桌面 `real-v1-catalog-ops` 4 + `real-v1-pricing` 3 + `real-v1-ops-finance` 6 + `real-v1-proxy-approvals` 1，另 14 为 mobile 视口 skip]） | **56 passed / 25 skipped / 0 failed（23.3m）**；桌面 40 项全过、移动既有回归全过（`real-catalog` 滚动修复、`real-p022-gaps` 6/6 桌面 + 5 过/1 设计 skip 移动）；0 非预期失败 |
+| `2dff901` 定向（`real-catalog` desktop+mobile、`real-p022-gaps`、`real-v1-ops-finance`、`real-v1-proxy-approvals`） | 首轮 18 passed/8 skipped/2 failed（通知空态 testid、销售导出 403 vs 404，均 QA 断言修正）；`real-v1-ops-finance` 重跑 **6/6 通过** → 有效 **20 passed / 8 skipped / 0 failed**；`real-catalog` desktop 15.2s + mobile 35.4s 通过（滚动回归关闭）；`real-p022-gaps` 桌面 6/6、mobile 5 过 + 1 设计 skip；`real-v1-proxy-approvals` 通过 |
+| clean `2dff901`：`npm run lint` / `npm test` / `npm run api:test` | lint 通过；`npm test` **66 passed / 5 skipped 文件；877 passed / 27 skipped（904 tests）**；`api:test` **19 文件 / 432 tests 通过** |
+| clean `2dff901`：`qa-testdb.sh run`（55491） | 首轮 23/24 文件、224/225；唯一失败 `p23RuntimeExport.test.ts` 夹具仓库编码 CHECK；单独跑 4/4 通过，全量重跑 **24 文件 / 226 tests 全过**（157s）→ 夹具/隔离 flake，已报 owner |
+| RC `2dff901`：`rc-e2e.sh` 定向（P09 MFA、catalog、gaps、catalog-ops、pricing、ops-finance） | **21 passed / 0 failed / 0 skipped（8.1m）**（desktop 项目；RC 独立栈 8090/55492/`akdv1_v1_rc`，15 迁移；真实 TOTP/step-up） |
+| RC `2dff901`：`load-test.mjs` `/api/catalog/products` 8 并发×20s | **9,485 请求 / 0 错误**，p50 **4.62ms**、p95 **77.5ms**、p99 **82.89ms**（本机 loopback；0fc04f4 对照 10,450/0 错误、p95 78.84ms）；非目标服务器容量 |
+| CI（远端） | `0fc04f4` PR `49809797527` + push `49809780177`：4 job success → **8/8**；`06f4ffd` 前 3 job success，real-catalog-e2e 1 失败（gaps 断言 10 vs 12 PCS，Lead 修复，`3ec8c35` 后实测通过）；`be65b07` backend-foundation pass、real-e2e 因密码生成命中政策词 flake；`2dff901` 密码生成器加固后 CI 重跑中（结果以 Lead 同步为准） |
+
+### 新页面真实浏览器覆盖（新增规格）
+
+- `tests/e2e-real/real-v1-catalog-ops.spec.ts`（4 项，desktop）：图片工作台文件名匹配→确认→真实上传绑定；产品导入 CSV 差异/原子提交/公式行拦截；库存盘差记录+必填关闭说明；销售只读+写 API 403。
+- `tests/e2e-real/real-v1-pricing.spec.ts`（3 项，desktop）：基础价编辑；底价 step-up（真实 TOTP）；等级创建；促销创建/激活；低价例外 step-up；引擎试算；销售只读+403。
+- `tests/e2e-real/real-v1-ops-finance.spec.ts`（6 项，desktop）：工作台/消息中心/偏好；安全中心我的/组织/审计；团队建号（真实 step-up+一次性凭据）；银行账户；财务导出 CSV（UI 下载）与 XLSX（API `PK` 字节）、越权 403；履约/售后/删除归档入口与销售边界；**维护模式 503/豁免/恢复 + 审计导出 + quick-order**；P30/P31/P32/P35 后端可用但 UI 未挂载（按 NOT_IMPLEMENTED 记录）。
+- `tests/e2e-real/real-v1-proxy-approvals.spec.ts`（1 项，desktop）：管理员待确认订单 `proxy-mode-banner`/`admin-proxy-enabled-badge`、销售方案控件、**无买方接受/拒绝控件**；审批工作台渲染；销售无 approvals。
+- 辅助 `tests/e2e-real/v1Support.ts`（自建产品/SKU/库存/发布、真实 step-up 记录 TOTP step、CSRF/JSON 工具）。
+
+### 缺陷、根因与修复验证
+
+1. **P23 财务导出恒 500（已修复并复测）**：`finance/exports.ts` 完成时 UPDATE `report_exports.params`，runtime 角色列级 UPDATE 未含 `params` → `export_generation_failed`（CSV 已写、行 failed、UI 泛化报错）。`be65b07` 改为不 UPDATE `params`、确定性 fileName；`2dff901` 实测 CSV/XLSX 创建+下载、销售 403；`real-v1-ops-finance` 6/6；PG `p23RuntimeExport` 4/4（单独）与 24/226（全量重跑）。过期浏览器时点未测（PG `p30P35` 覆盖）。
+2. **P15/P13 目录滚动回归（已修复并复测）**：`CustomerTierProgressPanel` 在列表分支内卸载/重挂载，返回时 loading 高度塌陷使 `scrollTo(64)` 被夹到 0（mobile 390：scrollY 64→0，卡片 554→625）。ui-ux `2dff901`：目录快照 + `initialTier` 同步 ready/空态 + loading 最小高度；QA `real-catalog` desktop 15.2s + mobile 35.4s 通过（严格 ±1）。
+3. **CI 密码 flake（已修）**：`be65b07` real-catalog-e2e 随机 E2E 密码偶发命中 `validatePasswordPolicy` 序列/重复/身份词；`2dff901` `mfa-e2e-lib.sh` 加固并自检 8/8。
+4. **PG 测试隔离 flake（已报 owner）**：`p23RuntimeExport.test.ts` 全量首轮 `seedLockedFulfilmentOrder` 仓库编码 CHECK 失败；单独 4/4 与全量重跑 226/226 通过 → 夹具/隔离问题，不掩盖为“零失败”。
+5. **G-07 runtime 角色 5 项权限缺口（Open at `2dff901`，阻断级，QA 已独立复核）**：TestKit 07:12 报告 §6.0 指出后，QA 在 QA 栈 DB 以 `information_schema.column_privileges`（`akdv1_qa_runtime`）逐项确认：`v1_action_idempotency` 无 UPDATE（出库/单据/物流/签收/异常损失收尾 `finishIdempotency` 409）；`document_required_rules` 无 DELETE（PUT 规则失败）；`packing_cartons` 无 DELETE（重新保存装箱失败）；`order_reservation_lines` 无 UPDATE（`postDispatch` `SELECT…FOR UPDATE` 失败）；`inventory_correction_requests` INSERT 列缺 `status`（创建更正申请失败）。PG 集成多用 owner、E2E 仅页面/入口，故未暴露；TestKit 手 GRANT 绕过不能作为产品 runtime 证据。**已将 `RC_TEST_REPORT.md` 的 AT26/28/29/30/31 下调为 FAIL（G-07 runtime），AT 汇总变为 37 PASS / 9 FAIL / 4 NOT_RUN**；修复应在 `provision-runtime-role.ts` 并加 runtime 角色集成测试；QA 下一 SHA 用真实 runtime API 复验（PUT 规则、重新装箱、生成/发布单据、出库+幂等、创建/审批/执行更正、物流/签收）。
+6. **15 迁移恢复演练（2dff901）**：QA 从 QA 栈 `pg_dump -Fc`（1.8M）+ 媒体 tar（127 文件 sha256 manifest）跑 `restore-drill.sh`：**PASS**，15 迁移（latest 015）、146 表、45 订单、5096 审计、媒体 verified、**RTO 2.00s**、best-effort RPO 22s；真实异地/PITR/生产演练仍 Owner 门禁。
+7. **本地 smoke 环境限制**：`test-smoke-isolation.sh` 在 `02d118a` PASS；在 `2dff901` 重试因本机 Docker 地址池耗尽（32 网络/多栈并行）失败（`all predefined address pools have been fully subnetted`），属环境资源而非代码失败；CI docker-smoke 在 0fc04f4/06f4ffd/be65b07 均通过；QA 未删他人网络/栈。
+5. **历史修复延续**：`round2-admin` 深链、P02.2 `reference total`/`1 ligne`/`12 PCS`、`PRIMARY` exact、SKU 绑图相册、通知空态与销售导出 403 断言；`__probe-*.spec.ts` 已删除，不提交。
+
+### 未关闭 / 待下一 SHA
+
+- **G-07 runtime 权限缺口（5 项）未修**：AT26/28/29/30/31 在 `2dff901` 为 FAIL（PG owner/组件层 PASS，真实 runtime 路径 409/500）；见 `RC_TEST_REPORT.md` §5.5；修复后需真实 runtime API 复验。
+- **P30/P31/P32/P35 前端 UI 未提交**（`2dff901` 栈无 `analytics-dashboard`/`performance-view`/`followups-view`/`quick-order-view`/`audit-ops-view`/安全总览）；frontend-ops WIP 已提供 testid 清单，Lead 提交后 QA 需补真实浏览器用例并复验；当前 AT36/AT37 按部分 FAIL、UI 项 NOT_IMPLEMENTED。QA 已预写 `real-v1-analytics-ops-ui.spec.ts`（未执行，已移出工作树至 `/tmp/akdv1-next-sha-analytics-ops-ui.spec.ts` 待下一 SHA）。
+- BELOW_FLOOR 审批（原因+step-up）、代操作执行、财务核销/退款 step-up、履约出库/装箱/PDF/物流/签收、售后/更正审批执行、逻辑删除 step-up 执行：由 PG + 组件/单测 + API 覆盖，**浏览器全链未执行**（已逐项标注）。
+- Owner/Env 门禁：真实企业微信/WS/SMTP、生产部署/HTTPS/Secure 实网、异地加密备份/PITR/15 迁移后 restore-drill、目标服务器 2vCPU/4GB 容量、真实设备 Safari/Chrome/读屏器、Owner 真实样本 UAT/试运行/批准、Test Kit v2、UAT 旧栈 `test_uat.py --docker`。
+- 远端 CI `2dff901` 最终结果待 Lead 同步。
+
+### 测试库/工作树清洁
+
+- 工作树改动（待 Lead 提交）：`tests/e2e-real/real-v1-catalog-ops.spec.ts`、`real-v1-pricing.spec.ts`、`real-v1-ops-finance.spec.ts`、`real-v1-proxy-approvals.spec.ts`、`v1Support.ts`；`scripts/v1/rc-stack.sh`、`rc-e2e.sh`、`rc.compose.yml`；`scripts/v1/qa-stack.sh`/`qa-e2e.sh`（参数化）；`tests/e2e-real/real-catalog.spec.ts`（tier settle + 严格滚动断言）；`docs/v1/RC_TEST_REPORT.md`（新）、`docs/v1/TEST_REPORT.md`、`docs/v1/TEST_ENV.md`。`docs/v1/RC_TEST_REPORT.md` 含 AT01–AT50 逐项表与 Owner 门禁清单。

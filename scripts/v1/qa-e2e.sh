@@ -18,11 +18,15 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
-PROJECT="akdv1-p022-qa"
-ENV_FILE="$ROOT_DIR/.env.v1-qa-$PROJECT"
-ACCOUNTS_FILE="$ROOT_DIR/.env.v1-qa-$PROJECT.accounts"
-BASE_URL="http://127.0.0.1:18090"
-COMPOSE_FILES=(-f "$ROOT_DIR/docker-compose.yml" -f "$ROOT_DIR/scripts/v1/qa.compose.yml")
+# Defaults are the QA profile; scripts/v1/rc-e2e.sh supplies the RC profile via
+# the same QA_STACK_* overrides used by qa-stack.sh.
+PROJECT="${QA_STACK_PROJECT:-akdv1-p022-qa}"
+WEB_PORT_EXPECTED="${QA_STACK_WEB_PORT:-18090}"
+ENV_FILE="${QA_STACK_ENV_FILE:-$ROOT_DIR/.env.v1-qa-$PROJECT}"
+ACCOUNTS_FILE="$ENV_FILE.accounts"
+BASE_URL="${QA_STACK_BASE_URL:-http://127.0.0.1:$WEB_PORT_EXPECTED}"
+QA_COMPOSE_OVERRIDE="${QA_STACK_COMPOSE_OVERRIDE:-$ROOT_DIR/scripts/v1/qa.compose.yml}"
+COMPOSE_FILES=(-f "$ROOT_DIR/docker-compose.yml" -f "$QA_COMPOSE_OVERRIDE")
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'QA e2e stopped: %s\n' "$*" >&2; exit 1; }
@@ -46,7 +50,7 @@ set -a
 . "$ENV_FILE"
 set +a
 [ "${COMPOSE_PROJECT_NAME:-}" = "$PROJECT" ] || fail "Env file project must be $PROJECT."
-[ "${WEB_PORT:-}" = "18090" ] || fail "Env file WEB_PORT must be 18090."
+[ "${WEB_PORT:-}" = "$WEB_PORT_EXPECTED" ] || fail "Env file WEB_PORT must be $WEB_PORT_EXPECTED."
 [ "${VITE_REAL_AUTH:-}" = "true" ] || fail "QA stack must use Real auth."
 
 if ! curl -fsS --max-time 10 "$BASE_URL/api/ready" 2>/dev/null | grep -q '"status":"ready"'; then
@@ -62,7 +66,7 @@ fi
 # shellcheck source=scripts/v1/mfa-e2e-lib.sh
 . "$ROOT_DIR/scripts/v1/mfa-e2e-lib.sh"
 
-QA_MFA_STATE_FILE="${QA_MFA_STATE_FILE:-${TMPDIR:-/tmp}/akdv1-qa-akdv1-p022-qa-mfa-state.json}"
+QA_MFA_STATE_FILE="${QA_MFA_STATE_FILE:-${TMPDIR:-/tmp}/akdv1-qa-${PROJECT}-mfa-state.json}"
 export QA_MFA_STATE_FILE
 rm -f "$QA_MFA_STATE_FILE"
 JAR="$(mktemp "${TMPDIR:-/tmp}/akdv1-qa-cookies.XXXXXX")"

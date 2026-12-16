@@ -37,15 +37,21 @@ import { useAsyncData } from '../../components/v1Ops/useAsyncData';
 import { useStepUp, isStepUpCancelled } from '../../components/v1Ops/StepUpProvider';
 import { errorTechnical, opsErrorMessage } from '../../components/v1Ops/errors';
 import { AccountSecurityPanel } from './AccountSecurityPanel';
+import { getSecuritySummary } from '../../api/v1Analytics';
+import type { SecuritySummaryDto } from '../../typesV1Analytics';
+import { KpiCard } from '../../components/v1Ops/KpiCard';
+import { formatHours, formatInt, formatPercent, formatUtcDateTime } from '../v1Analytics/period';
+
+export type SecurityTab = 'my' | 'overview' | 'org' | 'audit' | 'alerts';
 
 export interface SecurityCenterViewProps {
   user: AuthUserDto;
   onSignOut?: () => void | Promise<void>;
   onUserChange?: (user: AuthUserDto) => void;
   onNavigate?: (tab: string) => void;
+  /** Initial section; defaults to “My security” for backwards compatibility. */
+  initialTab?: SecurityTab;
 }
-
-type SecurityTab = 'my' | 'org' | 'audit' | 'alerts';
 
 function formatDateTime(value: string | null | undefined, zh: boolean): string {
   if (!value) return '—';
@@ -84,22 +90,34 @@ export const SecurityCenterView: React.FC<SecurityCenterViewProps> = ({
   onSignOut,
   onUserChange,
   onNavigate,
+  initialTab = 'my',
 }) => {
   const { t: ti, language } = useInternalLanguage();
   const zh = language === 'zh';
   const t = (en: string, cn: string) => ti(en, cn);
   const can = (permission: string) => user.permissions.includes(permission);
   const canOrg = can('accounts.manage_sales') || can('security.manage') || can('rbac.manage');
+  const canSummary =
+    can('security.manage') ||
+    can('audit.read') ||
+    can('ops.maintenance.manage') ||
+    can('ops.backup.manage') ||
+    can('thresholds.finance_security.manage');
   const canSecurity = can('security.manage');
   const canRbac = can('rbac.manage');
   const canAudit = can('audit.read');
   const canEmployees = can('accounts.manage_sales');
   const stepUp = useStepUp();
 
-  const [tab, setTab] = useState<SecurityTab>('my');
+  const [tab, setTab] = useState<SecurityTab>(initialTab);
   const [notice, setNotice] = useState('');
   const [actionError, setActionError] = useState('');
   const [busyAction, setBusyAction] = useState<string | null>(null);
+
+  // Security summary (P35): read-only organisation-wide posture from `/api/admin/security/summary`.
+  const summaryState = useAsyncData<SecuritySummaryDto>(() => getSecuritySummary(), [], {
+    enabled: canSummary && tab === 'overview',
+  });
 
   // Org overview
   const employeesState = useAsyncData<AdminEmployeeDto[]>(
@@ -227,6 +245,7 @@ export const SecurityCenterView: React.FC<SecurityCenterViewProps> = ({
 
   const tabs = [
     { key: 'my' as const, label: t('My security', '我的安全'), testId: 'security-tab-my' },
+    ...(canSummary ? [{ key: 'overview' as const, label: t('Security overview', '安全总览'), testId: 'security-tab-overview' }] : []),
     ...(canOrg ? [{ key: 'org' as const, label: t('Organisation security', '组织安全'), testId: 'security-tab-org' }] : []),
     ...(canAudit ? [{ key: 'audit' as const, label: t('Audit log', '审计日志'), testId: 'security-tab-audit' }] : []),
     { key: 'alerts' as const, label: t('Alerts & channels', '告警与通道'), testId: 'security-tab-alerts' },
@@ -247,7 +266,8 @@ export const SecurityCenterView: React.FC<SecurityCenterViewProps> = ({
             onClick={() => {
               setNotice('');
               setActionError('');
-              if (tab === 'org') employeesState.reload();
+              if (tab === 'overview') summaryState.reload();
+              else if (tab === 'org') employeesState.reload();
               else if (tab === 'audit') auditState.reload();
               else if (tab === 'my') onNavigate?.('security');
             }}
@@ -290,6 +310,159 @@ export const SecurityCenterView: React.FC<SecurityCenterViewProps> = ({
           ) : (
             <PermissionNotice required="internal session" message={t('The security centre is available to internal accounts.', '安全中心仅对内部账户开放。')} />
           )}
+        </div>
+      )}
+
+      {tab === 'overview' && canSummary && (
+        <div role="tabpanel" id="v1ops-panel-overview" aria-labelledby="v1ops-tab-overview" className="space-y-4" data-testid="security-panel-overview">
+          <SectionCard
+            title={t('Security overview', '安全总览')}
+            description={t(
+              'Read-only organisation-wide posture: account and 2FA coverage, active sessions, login security, alert incidents, audit retention, maintenance state, backup age and notification delivery backlog. N/A is shown when no completed backup or eligible denominator exists; nothing is fabricated.',
+              '只读的组织安全态势：账户与两步验证覆盖、活动会话、登录安全、告警事件、审计保留、维护状态、备份时效与通知投递积压。无已完成备份或分母不存在时显示 N/A，不做伪造。'
+            )}
+            testId="security-overview"
+            actions={
+              <>
+                <button
+                  type="button"
+                  onClick={() => summaryState.reload()}
+                  disabled={summaryState.loading}
+                  data-testid="security-overview-refresh"
+                  className="fo-btn inline-flex min-h-[40px] items-center gap-1.5 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${summaryState.loading ? 'animate-spin motion-reduce:animate-none' : ''}`} aria-hidden="true" />
+                  {t('Refresh', '刷新')}
+                </button>
+                {onNavigate && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('audit-ops')}
+                    data-testid="security-open-audit-ops"
+                    className="fo-btn fo-btn-primary inline-flex min-h-[40px] items-center gap-1.5"
+                  >
+                    {t('Open audit & operations', '打开审计与运维')}
+                  </button>
+                )}
+              </>
+            }
+          >
+            {summaryState.error ? (
+              <ErrorState
+                title={t('Security summary could not be loaded', '安全总览加载失败')}
+                message={opsErrorMessage(summaryState.error, ti)}
+                technicalDetail={errorTechnical(summaryState.error)}
+                onRetry={summaryState.reload}
+                testId="security-overview-error"
+              />
+            ) : summaryState.loading && !summaryState.data ? (
+              <div className="py-8 text-center text-xs text-[var(--muted)]" data-testid="security-overview-loading">
+                {t('Loading security summary…', '正在加载安全总览…')}
+              </div>
+            ) : summaryState.data ? (
+              <div className="space-y-4" data-testid="security-overview-body">
+                <div>
+                  <div className="mb-1.5 text-xs font-bold">{t('Accounts & two-step verification', '账户与两步验证')}</div>
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-6">
+                    <KpiCard label={t('Internal accounts', '内部账户')} value={formatInt(summaryState.data.accounts.internalTotal)} testId="summary-internal-total" valueTestId="summary-internal-total-value" />
+                    <KpiCard label={t('Internal active', '启用内部账户')} value={formatInt(summaryState.data.accounts.internalActive)} testId="summary-internal-active" />
+                    <KpiCard
+                      label={t('Internal 2FA active', '内部已启用两步验证')}
+                      value={formatInt(summaryState.data.accounts.internalMfaActive)}
+                      tone="success"
+                      testId="summary-internal-mfa"
+                    />
+                    <KpiCard
+                      label={t('Internal 2FA coverage', '内部两步验证覆盖率')}
+                      value={summaryState.data.accounts.internalMfaCoveragePercent === null ? null : formatPercent(summaryState.data.accounts.internalMfaCoveragePercent, 1)}
+                      hint={summaryState.data.accounts.internalMfaCoveragePercent === null ? t('N/A: no active internal accounts', 'N/A：无启用内部账户') : undefined}
+                      testId="summary-internal-mfa-coverage"
+                    />
+                    <KpiCard label={t('Customer accounts', '客户账户')} value={`${formatInt(summaryState.data.accounts.customerTotal)} / ${formatInt(summaryState.data.accounts.customerActive)}`} hint={t('total / active', '总数 / 启用')} testId="summary-customer-accounts" />
+                    <KpiCard label={t('Customer 2FA active (voluntary)', '客户已启用两步验证（自愿）')} value={formatInt(summaryState.data.accounts.customerMfaActive)} testId="summary-customer-mfa" />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1.5 text-xs font-bold">{t('Sessions, login security & alerts', '会话、登录安全与告警')}</div>
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-6">
+                    <KpiCard label={t('Active internal sessions', '内部活动会话')} value={formatInt(summaryState.data.sessions.activeInternal)} testId="summary-sessions-internal" />
+                    <KpiCard label={t('Active customer sessions', '客户活动会话')} value={formatInt(summaryState.data.sessions.activeCustomer)} testId="summary-sessions-customer" />
+                    <KpiCard label={t('Failed logins (24h)', '24 小时登录失败')} value={formatInt(summaryState.data.loginSecurity.failedAttemptsLast24h)} tone={summaryState.data.loginSecurity.failedAttemptsLast24h > 0 ? 'warning' : 'default'} testId="summary-login-failed" />
+                    <KpiCard label={t('Locked keys now', '当前锁定键')} value={formatInt(summaryState.data.loginSecurity.lockedKeysNow)} tone={summaryState.data.loginSecurity.lockedKeysNow > 0 ? 'warning' : 'default'} testId="summary-login-locked" />
+                    <KpiCard
+                      label={t('Open alert incidents', '未解决告警事件')}
+                      value={formatInt(summaryState.data.alerts.open)}
+                      hint={t(`Critical ${formatInt(summaryState.data.alerts.openCritical)} · warning ${formatInt(summaryState.data.alerts.openWarning)}`, `严重 ${formatInt(summaryState.data.alerts.openCritical)} · 警告 ${formatInt(summaryState.data.alerts.openWarning)}`)}
+                      tone={summaryState.data.alerts.openCritical > 0 ? 'danger' : summaryState.data.alerts.open > 0 ? 'warning' : 'success'}
+                      testId="summary-alerts-open"
+                    />
+                    <KpiCard
+                      label={t('Acknowledged / resolved alerts', '已确认 / 已解决告警')}
+                      value={`${formatInt(summaryState.data.alerts.acknowledged)} / ${formatInt(summaryState.data.alerts.resolved)}`}
+                      hint={t(`Total ${formatInt(summaryState.data.alerts.total)}`, `累计 ${formatInt(summaryState.data.alerts.total)}`)}
+                      testId="summary-alerts-handled"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1.5 text-xs font-bold">{t('Audit, maintenance, backups & delivery', '审计、维护、备份与投递')}</div>
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-4">
+                    <KpiCard
+                      label={t('Audit entries (total / last 24h)', '审计记录（总数 / 24 小时）')}
+                      value={`${formatInt(summaryState.data.audit.total)} / ${formatInt(summaryState.data.audit.last24h)}`}
+                      hint={t(`Archived ${formatInt(summaryState.data.audit.archived)} · unarchived ${formatInt(summaryState.data.audit.unarchived)} · pending runs ${formatInt(summaryState.data.audit.pendingArchiveRuns)}`, `已归档 ${formatInt(summaryState.data.audit.archived)} · 未归档 ${formatInt(summaryState.data.audit.unarchived)} · 待执行归档 ${formatInt(summaryState.data.audit.pendingArchiveRuns)}`)}
+                      testId="summary-audit-total"
+                    />
+                    <KpiCard
+                      label={t('Maintenance mode', '维护模式')}
+                      value={
+                        summaryState.data.maintenance.active
+                          ? `${summaryState.data.maintenance.active.mode} · ${t('ACTIVE', '生效中')}`
+                          : t('Not active', '未生效')
+                      }
+                      hint={t(`Requested ${formatInt(summaryState.data.maintenance.requested)} · approved ${formatInt(summaryState.data.maintenance.approved)}`, `待批准 ${formatInt(summaryState.data.maintenance.requested)} · 已批准 ${formatInt(summaryState.data.maintenance.approved)}`)}
+                      tone={summaryState.data.maintenance.active ? 'danger' : 'default'}
+                      testId="summary-maintenance-active"
+                    />
+                    <KpiCard
+                      label={t('Backup age', '备份时效')}
+                      value={summaryState.data.backups.ageHours === null ? 'N/A' : formatHours(summaryState.data.backups.ageHours)}
+                      hint={
+                        summaryState.data.backups.lastCompletedAt
+                          ? t(`Last ${summaryState.data.backups.lastCompletedType ?? ''} at ${formatUtcDateTime(summaryState.data.backups.lastCompletedAt, zh)} · alert > ${summaryState.data.backups.ageAlertThresholdHours} h · failed 7d ${formatInt(summaryState.data.backups.failedLast7d)}`, `最近 ${summaryState.data.backups.lastCompletedType ?? ''} 完成于 ${formatUtcDateTime(summaryState.data.backups.lastCompletedAt, zh)} · 告警阈值 > ${summaryState.data.backups.ageAlertThresholdHours} 小时 · 7 天失败 ${formatInt(summaryState.data.backups.failedLast7d)}`)
+                          : t(`No completed backup yet (N/A). Alert threshold ${summaryState.data.backups.ageAlertThresholdHours} h.`, `暂无已完成备份（N/A）。告警阈值 ${summaryState.data.backups.ageAlertThresholdHours} 小时。`)
+                      }
+                      tone={summaryState.data.backups.ageBreach === true ? 'danger' : summaryState.data.backups.ageBreach === false ? 'success' : 'default'}
+                      testId="summary-backup-age"
+                    />
+                    <KpiCard
+                      label={t('Notification delivery backlog', '通知投递积压')}
+                      value={`${formatInt(summaryState.data.notifications.deliveriesPending + summaryState.data.notifications.deliveriesRetry)}`}
+                      hint={t(`Pending ${formatInt(summaryState.data.notifications.deliveriesPending)} · retry ${formatInt(summaryState.data.notifications.deliveriesRetry)} · dead-letter ${formatInt(summaryState.data.notifications.deliveriesDeadLetter)} · uncertain ${formatInt(summaryState.data.notifications.deliveriesUncertain)} · channels ${formatInt(summaryState.data.notifications.channelsEnabled)}/${formatInt(summaryState.data.notifications.channelsTotal)} enabled`, `待发送 ${formatInt(summaryState.data.notifications.deliveriesPending)} · 重试 ${formatInt(summaryState.data.notifications.deliveriesRetry)} · 死信 ${formatInt(summaryState.data.notifications.deliveriesDeadLetter)} · 待核实 ${formatInt(summaryState.data.notifications.deliveriesUncertain)} · 通道 ${formatInt(summaryState.data.notifications.channelsEnabled)}/${formatInt(summaryState.data.notifications.channelsTotal)} 已启用`)}
+                      tone={summaryState.data.notifications.deliveriesDeadLetter > 0 ? 'danger' : 'default'}
+                      testId="summary-delivery-backlog"
+                    />
+                  </div>
+                </div>
+
+                {summaryState.data.notes && summaryState.data.notes.length > 0 && (
+                  <details className="rounded-xl border border-[var(--line)] bg-[var(--subtle-bg)]/60 p-3 text-[11px] leading-relaxed text-[var(--muted)]" data-testid="summary-notes">
+                    <summary className="cursor-pointer font-semibold text-[var(--ink-soft)]">{t('Definitions & notes', '口径与说明')}</summary>
+                    <ul className="mt-1.5 list-disc space-y-1 pl-5">
+                      {summaryState.data.notes.map((note, index) => (
+                        <li key={index}>{note}</li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+                <p className="text-[10px] text-[var(--muted)]" data-testid="summary-generated-at">
+                  {t('Generated at', '生成时间')}: {formatUtcDateTime(summaryState.data.generatedAt, zh)}
+                </p>
+              </div>
+            ) : null}
+          </SectionCard>
         </div>
       )}
 
@@ -760,13 +933,20 @@ export const SecurityCenterView: React.FC<SecurityCenterViewProps> = ({
             )}
             testId="security-events-info"
           >
-            {canAudit ? (
-              <button type="button" onClick={() => setTab('audit')} className="fo-btn min-h-[42px]" data-testid="security-open-audit">
-                {t('Open audit log', '查看审计日志')}
-              </button>
-            ) : (
-              <p className="text-xs text-[var(--muted)]">{t('Audit access requires audit.read.', '查看审计日志需要 audit.read 权限。')}</p>
-            )}
+            <div className="flex flex-wrap gap-2">
+              {canAudit ? (
+                <button type="button" onClick={() => setTab('audit')} className="fo-btn min-h-[42px]" data-testid="security-open-audit">
+                  {t('Open audit log', '查看审计日志')}
+                </button>
+              ) : (
+                <p className="self-center text-xs text-[var(--muted)]">{t('Audit access requires audit.read.', '查看审计日志需要 audit.read 权限。')}</p>
+              )}
+              {onNavigate && (
+                <button type="button" onClick={() => onNavigate('audit-ops')} className="fo-btn fo-btn-primary min-h-[42px]" data-testid="security-open-audit-ops-alerts">
+                  {t('Open audit & operations', '打开审计与运维')}
+                </button>
+              )}
+            </div>
           </SectionCard>
         </div>
       )}

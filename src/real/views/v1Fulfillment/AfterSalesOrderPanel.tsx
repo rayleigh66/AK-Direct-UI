@@ -50,6 +50,7 @@ import {
   PanelError,
   SubHeading,
   financeErrorMessage,
+  afterSalesEventLabel,
   fmtDateTime,
   inputClass,
   usd,
@@ -593,6 +594,14 @@ export const AfterSalesOrderPanel: React.FC<AfterSalesOrderPanelProps> = ({ orde
                           {caseItem.reportedByType === 'customer' ? t('Reported by customer', '客户登记') : t('Reported internally', '内部登记')}
                           {caseItem.reportedByLabel ? ` · ${caseItem.reportedByLabel}` : ''} · {fmtDateTime(caseItem.openedAt)}
                         </span>
+                        {caseItem.openedAt && (
+                          <span className="text-[10px] text-[var(--muted)]" data-testid={`after-sales-case-age-${caseItem.id}`}>
+                            {(() => {
+                              const days = Math.max(0, Math.floor((Date.now() - Date.parse(caseItem.openedAt)) / 86_400_000));
+                              return t(`Open for ${days} day(s)`, `已开启 ${days} 天`);
+                            })()}
+                          </span>
+                        )}
                       </div>
                       <div className="mt-1 text-[11px] text-[var(--muted)]">{caseItem.summary}</div>
                       {caseItem.liabilityNote && (
@@ -665,14 +674,24 @@ export const AfterSalesOrderPanel: React.FC<AfterSalesOrderPanelProps> = ({ orde
                     <div className="mt-2">
                       <SubHeading title={t('Case events', '处理记录')} />
                       <ol className="space-y-1">
-                        {(caseItem.events ?? []).slice(-8).map(event => (
-                          <li key={event.id} className="flex flex-wrap items-baseline gap-x-2 text-[11px]">
-                            <span className="font-mono text-[10px] text-[var(--muted)]">{fmtDateTime(event.createdAt)}</span>
-                            <span className="font-semibold">{event.eventType}</span>
-                            {typeof event.quantity === 'number' && <span>{event.quantity} PCS</span>}
-                            <span className="text-[var(--muted)]">{event.actorLabel ?? event.actorType ?? ''}</span>
-                          </li>
-                        ))}
+                        {(caseItem.events ?? []).slice(-8).map(event => {
+                          const isSystemOverdue = event.eventType === 'NOTE_ADDED' && event.details?.systemReminder === 'AFTER_SALES_OVERDUE';
+                          return (
+                            <li
+                              key={event.id}
+                              className="flex flex-wrap items-baseline gap-x-2 text-[11px]"
+                              data-testid={`after-sales-event-${event.id}`}
+                              data-event-type={event.eventType}
+                            >
+                              <span className="font-mono text-[10px] text-[var(--muted)]">{fmtDateTime(event.createdAt)}</span>
+                              <span className="font-semibold" title={event.eventType}>
+                                {isSystemOverdue ? t('Overdue reminder (system)', '超期提醒（系统）') : afterSalesEventLabel(event.eventType, t)}
+                              </span>
+                              {typeof event.quantity === 'number' && <span>{event.quantity} PCS</span>}
+                              <span className="text-[var(--muted)]">{event.actorLabel ?? event.actorType ?? ''}</span>
+                            </li>
+                          );
+                        })}
                       </ol>
                     </div>
                   )}

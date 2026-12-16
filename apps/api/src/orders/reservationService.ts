@@ -45,6 +45,7 @@ interface ReservationRow {
   total_extension_hours: number;
   released_at: Date | null;
   release_reason: string | null;
+  fulfillment_locked_at: Date | null;
 }
 
 interface ExtensionRequestRow {
@@ -477,6 +478,23 @@ export async function decideReservationExtension(
         'The reservation changed. Review the latest state.'
       );
     }
+    // F1 (finance/architect): releasing inventory while the order is risk-frozen
+    // (or has an ACTIVE finance/risk freeze) is forbidden. A DB trigger on the
+    // release ledger enforces the same invariant for direct function callers.
+    const risk = await client.query<{ risk_state: string; active_freeze: boolean }>(
+      `SELECT o.risk_state,
+              EXISTS (SELECT 1 FROM order_risk_freezes f
+                       WHERE f.order_id = o.id AND f.status = 'ACTIVE') AS active_freeze
+         FROM orders o WHERE o.id = $1`,
+      [order.id]
+    );
+    if (risk.rows[0]?.risk_state === 'FROZEN' || risk.rows[0]?.active_freeze) {
+      throw new HttpError(
+        409,
+        'order_risk_frozen',
+        'The order is risk-frozen; resolve the anomaly/freeze before releasing the reservation.'
+      );
+    }
     if (new Date(request.expected_expires_at).getTime() !== new Date(reservation.expires_at).getTime()) {
       throw new HttpError(
         409,
@@ -904,6 +922,23 @@ export async function decideOrderRelease(
         'The reservation changed. Review the latest state.'
       );
     }
+    // F1 (finance/architect): releasing inventory while the order is risk-frozen
+    // (or has an ACTIVE finance/risk freeze) is forbidden. A DB trigger on the
+    // release ledger enforces the same invariant for direct function callers.
+    const risk = await client.query<{ risk_state: string; active_freeze: boolean }>(
+      `SELECT o.risk_state,
+              EXISTS (SELECT 1 FROM order_risk_freezes f
+                       WHERE f.order_id = o.id AND f.status = 'ACTIVE') AS active_freeze
+         FROM orders o WHERE o.id = $1`,
+      [order.id]
+    );
+    if (risk.rows[0]?.risk_state === 'FROZEN' || risk.rows[0]?.active_freeze) {
+      throw new HttpError(
+        409,
+        'order_risk_frozen',
+        'The order is risk-frozen; resolve the anomaly/freeze before releasing the reservation.'
+      );
+    }
     if (
       request.payment_verification !== 'unpaid' ||
       request.shipment_verification !== 'not_shipped'
@@ -1230,6 +1265,7 @@ export async function runExpiryScan(
       `SELECT id, order_id, company_id, expires_at
        FROM order_reservations
        WHERE status = 'ACTIVE' AND expires_at <= clock_timestamp()
+         AND fulfillment_locked_at IS NULL
        ORDER BY expires_at, id
        LIMIT $1`,
       [limit]
@@ -1247,7 +1283,8 @@ export async function runExpiryScan(
       if (
         !reservation ||
         reservation.status !== 'ACTIVE' ||
-        order.status !== 'CONFIRMED'
+        order.status !== 'CONFIRMED' ||
+        reservation.fulfillment_locked_at !== null
       ) {
         skipped += 1;
         continue;

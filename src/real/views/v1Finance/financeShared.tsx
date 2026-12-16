@@ -46,6 +46,14 @@ export function parseUsdToCents(raw: string): number | null {
   return Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
+/** Parse a non-negative USD amount (e.g. estimated loss 0.00) into integer cents. */
+export function parseUsdCentsAllowZero(raw: string): number | null {
+  const cleaned = raw.replace(/[,$\s]/g, '');
+  if (!/^\d+(\.\d{1,2})?$/.test(cleaned)) return null;
+  const value = Math.round(Number(cleaned) * 100);
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
 export function centsToUsdInput(cents: number | null | undefined): string {
   if (typeof cents !== 'number' || !Number.isFinite(cents)) return '';
   return (cents / 100).toFixed(2);
@@ -163,7 +171,18 @@ const FINANCE_ERRORS: Record<string, { en: string; zh: string }> = {
   missing_required_documents: { en: 'Required trade documents (PI/CI/PL) are missing or not published.', zh: '必需单据（PI/CI/PL）缺失或尚未发布。' },
   ci_amount_mismatch: { en: 'The CI amount does not match the approved order snapshot.', zh: 'CI 金额与已批准订单成交快照不一致。' },
   document_not_editable: { en: 'Issued documents cannot be edited. Create a new version instead.', zh: '已出具单据不可修改，请生成新版本。' },
-  document_not_issued: { en: 'Only an issued document can be published to the customer.', zh: '仅已出具的单据可以发布给客户。' },
+  document_not_issued: { en: 'Only issued documents can be published, superseded or downloaded; draft documents are not available as issued files.', zh: '仅已出具的单据可以发布、替代或下载；草稿单据不可作为正式文件下载。' },
+  document_field_not_editable: { en: 'Only note, terms, consignee and buyerReference can be edited on a draft. Prices, totals, customs facts and template content are immutable; issued documents need a new version.', zh: '草稿仅可修改备注、条款、收货人与买方参考号；价格、金额、报关数据与模板内容不可修改；已出具单据需生成新版本。' },
+  invalid_consignee: { en: 'Consignee fields are invalid (allowed: name, address, contact, phone, email).', zh: '收货人信息无效（仅允许 name、address、contact、phone、email）。' },
+  invalid_format: { en: 'The requested file format is not supported. Use PDF or HTML.', zh: '不支持的文件格式，请使用 PDF 或 HTML。' },
+  invalid_template_body: { en: 'The template body is invalid: only controlled variables (e.g. {{orderNo}}) and {{#lines}}/{{#cartons}} blocks are allowed; no expressions, property paths or active HTML.', zh: '模板正文无效：仅允许受控变量（如 {{orderNo}}）及 {{#lines}}/{{#cartons}} 区块；不允许表达式、属性路径或可执行 HTML。' },
+  invalid_template_variable: { en: 'The template uses an unknown variable. Check the supported variable list.', zh: '模板包含未知变量，请核对支持的变量清单。' },
+  export_not_ready: { en: 'This export is not ready for download yet. Refresh and retry.', zh: '该导出尚不可下载，请刷新后重试。' },
+  export_too_large: { en: 'The export is too large for synchronous generation. Narrow the filters and retry.', zh: '导出数据量过大，无法同步生成；请缩小筛选范围后重试。' },
+  invalid_export_report_type: { en: 'The export report type is not supported.', zh: '不支持的导出报表类型。' },
+  export_failed: { en: 'The original export job failed. Create a new export with a new request.', zh: '原导出任务失败，请重新创建导出。' },
+  export_generation_failed: { en: 'The export file could not be generated. Retry with a new export.', zh: '导出文件生成失败，请重新创建导出。' },
+  order_not_confirmed: { en: 'The order is not confirmed.', zh: '订单尚未确认。' },
   document_required: { en: 'This document is required for the order shipping method.', zh: '该单据为当前运输方式的必需单据。' },
   evidence_required: { en: 'Real signed delivery evidence is required to complete delivery.', zh: '内部完成签收必须上传真实签收证据。' },
   order_not_shipped: { en: 'The order has not been fully dispatched yet.', zh: '订单尚未全部出库。' },
@@ -246,6 +265,8 @@ export type BadgeKind =
   | 'reversal'
   | 'review'
   | 'anomaly'
+  | 'anomalySource'
+  | 'anomalyType'
   | 'severity'
   | 'freeze'
   | 'freezeType'
@@ -343,6 +364,20 @@ const BADGE_MAPS: Record<BadgeKind, Record<string, BadgeMeta>> = {
     INVESTIGATING: M('Investigating', '调查中', 'warning'),
     RESOLVED: M('Resolved', '已解决', 'success'),
     DISMISSED: M('Dismissed', '已驳回', 'neutral'),
+  },
+  anomalySource: {
+    REVIEW: M('Spot-check review', '抽查发现', 'info'),
+    REVERSAL: M('Reversal', '冲销触发', 'warning'),
+    MANUAL: M('Manual', '人工登记', 'neutral'),
+    FROZEN_DISPATCH: M('Dispatch anomaly (fulfilment)', '出库异常（履约）', 'danger'),
+    REFUND: M('Refund', '退款触发', 'warning'),
+  },
+  anomalyType: {
+    SHORT_SHIPMENT: M('Short shipment', '少发/短装', 'warning'),
+    WRONG_ITEM: M('Wrong item', '错发', 'danger'),
+    DAMAGED: M('Damaged', '破损', 'danger'),
+    LOST_IN_TRANSIT: M('Lost in transit', '运输丢失', 'danger'),
+    OTHER: M('Other', '其他', 'neutral'),
   },
   severity: {
     LOW: M('Low', '低', 'neutral'),
@@ -568,6 +603,87 @@ export function badgeOptions(kind: BadgeKind, language: 'en' | 'zh'): Array<{ va
   }));
 }
 
+/** Bilingual label for finance anomaly `source_type`; unknown values stay neutral. */
+export function anomalySourceLabel(sourceType: string | null | undefined, t: Translate): string {
+  const meta = BADGE_MAPS.anomalySource[sourceType ?? ''];
+  return meta ? t(meta.en, meta.zh) : t('Finance anomaly', '财务异常');
+}
+
+/** Bilingual label for `order_risk_freezes.freeze_type`. */
+export function freezeTypeLabel(freezeType: string | null | undefined, t: Translate): string {
+  const meta = BADGE_MAPS.freezeType[freezeType ?? ''];
+  return meta ? t(meta.en, meta.zh) : t('Risk freeze', '风险冻结');
+}
+
+/** Dispatch anomaly type options used by the anomaly/loss registration dialogs. */
+export const DISPATCH_ANOMALY_TYPE_OPTIONS: Array<{ value: 'SHORT_SHIPMENT' | 'WRONG_ITEM' | 'DAMAGED' | 'LOST_IN_TRANSIT' | 'OTHER'; en: string; zh: string }> = [
+  { value: 'SHORT_SHIPMENT', en: 'Short shipment', zh: '少发/短装' },
+  { value: 'WRONG_ITEM', en: 'Wrong item', zh: '错发' },
+  { value: 'DAMAGED', en: 'Damaged', zh: '破损' },
+  { value: 'LOST_IN_TRANSIT', en: 'Lost in transit', zh: '运输丢失' },
+  { value: 'OTHER', en: 'Other', zh: '其他' },
+];
+
+/**
+ * Bilingual labels for `order_fulfillment_events.event_type` values written by
+ * the P24–P29 backend. Unknown values fall back to a neutral label (the raw
+ * code is kept in the `title` tooltip, never shown as the main label).
+ */
+const FULFILLMENT_EVENT_LABELS: Record<string, { en: string; zh: string }> = {
+  WAREHOUSE_DISPATCHED: { en: 'Warehouse dispatch posted', zh: '登记分仓出库' },
+  ALL_WAREHOUSES_DISPATCHED: { en: 'All warehouses dispatched (order shipped)', zh: '全部仓库出库完成（订单已发货）' },
+  PACKING_UPDATED: { en: 'Packing updated', zh: '装箱已更新' },
+  DOCUMENT_GENERATED: { en: 'Document draft generated', zh: '生成单据草稿' },
+  DOCUMENT_UPDATED: { en: 'Document draft edited', zh: '修改单据草稿' },
+  DOCUMENT_ISSUED: { en: 'Document issued', zh: '单据已出具' },
+  DOCUMENT_PUBLISHED: { en: 'Document published to customer', zh: '单据已发布给客户' },
+  DOCUMENT_SUPERSEDED: { en: 'Document superseded by new version', zh: '单据已由新版本替代' },
+  LOGISTICS_UPDATED: { en: 'Logistics updated', zh: '物流信息已更新' },
+  DELIVERY_CONFIRMED: { en: 'Delivery confirmed (evidence recorded)', zh: '签收确认（已登记凭证）' },
+  DISPATCH_ANOMALY_REPORTED: { en: 'Dispatch anomaly reported', zh: '登记出库异常' },
+  DISPATCH_LOSS_RECORDED: { en: 'Dispatch loss recorded', zh: '登记出库损失' },
+  DISPATCH_ANOMALY_RESOLVED: { en: 'Dispatch anomaly resolved', zh: '出库异常已解决' },
+  DISPATCH_ANOMALY_FREEZE_RELEASED: { en: 'Dispatch anomaly freeze released', zh: '出库异常冻结已解除' },
+  CORRECTION_EXECUTED: { en: 'Inventory correction executed', zh: '库存更正已执行' },
+};
+
+export function fulfillmentEventLabel(eventType: string | null | undefined, t: Translate): string {
+  const meta = FULFILLMENT_EVENT_LABELS[eventType ?? ''];
+  return meta ? t(meta.en, meta.zh) : t('Fulfilment event', '履约事件');
+}
+
+/** Bilingual labels for `after_sales_case_events.event_type`. */
+const AFTER_SALES_EVENT_LABELS: Record<string, { en: string; zh: string }> = {
+  REGISTERED: { en: 'After-sales case registered', zh: '登记售后单' },
+  LIABILITY_CONFIRMED: { en: 'Liability confirmed', zh: '责任认定完成' },
+  RETURN_RECEIVED: { en: 'Returned goods received in stock', zh: '退货已入库' },
+  REPLACEMENT_DISPATCHED: { en: 'Replacement dispatched', zh: '补发已出库' },
+  COMPLETED: { en: 'Case completed', zh: '售后完成' },
+  REJECTED: { en: 'Case rejected', zh: '售后已驳回' },
+  CANCELLED: { en: 'Case cancelled', zh: '售后已取消' },
+  NOTE_ADDED: { en: 'Note / reminder added', zh: '备注/提醒' },
+};
+
+export function afterSalesEventLabel(eventType: string | null | undefined, t: Translate): string {
+  const meta = AFTER_SALES_EVENT_LABELS[eventType ?? ''];
+  return meta ? t(meta.en, meta.zh) : t('After-sales event', '售后事件');
+}
+
+/** Format tag (`PDF` / `HTML`) derived from the native mime type or filename. */
+export function documentFormatTag(mimeType?: string | null, fileName?: string | null): 'PDF' | 'HTML' {
+  const mime = (mimeType ?? '').toLowerCase();
+  if (mime.includes('pdf')) return 'PDF';
+  if (mime.includes('html')) return 'HTML';
+  if ((fileName ?? '').toLowerCase().endsWith('.html')) return 'HTML';
+  return 'PDF';
+}
+
+export function formatBytes(byteSize?: number | null): string {
+  if (typeof byteSize !== 'number' || !Number.isFinite(byteSize) || byteSize <= 0) return '';
+  if (byteSize < 1024) return `${byteSize} B`;
+  return `${(byteSize / 1024).toFixed(1)} KB`;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Layout helpers                                                             */
 /* -------------------------------------------------------------------------- */
@@ -789,7 +905,8 @@ export const DownloadButton: React.FC<{
   disabled?: boolean;
   testId?: string;
   compact?: boolean;
-}> = ({ label, onClick, disabled, testId, compact }) => {
+  title?: string;
+}> = ({ label, onClick, disabled, testId, compact, title }) => {
   const { t } = useInternalLanguage();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -799,6 +916,8 @@ export const DownloadButton: React.FC<{
         type="button"
         disabled={disabled || busy}
         data-testid={testId}
+        title={title}
+        aria-label={title}
         onClick={async () => {
           setError('');
           setBusy(true);

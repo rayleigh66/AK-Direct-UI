@@ -47,6 +47,9 @@ export const ADMIN_ONLY_PERMISSIONS: ReadonlySet<string> = new Set([
   'audit.archive.manage',
   'settings.manage',
   'notifications.config.manage',
+  'orders.operate_on_behalf',
+  'fulfillment.template.manage',
+  'audit.export',
 ]);
 
 type Meta = ReturnType<typeof auditRequestMeta>;
@@ -861,7 +864,9 @@ export async function changeRolePermission(
       throw new HttpError(409, 'admin_role_immutable', 'The admin role permissions are immutable.');
     }
     const role = await client.query<{ id: string; name: string }>(
-      'SELECT id, name FROM roles WHERE id = $1 FOR UPDATE',
+      // roles are static baseline data; FOR SHARE needs only SELECT and avoids
+      // granting the runtime role UPDATE on the roles table.
+      'SELECT id, name FROM roles WHERE id = $1 FOR SHARE',
       [roleId]
     );
     if (!role.rows[0]) throw new HttpError(404, 'role_not_found', 'Role not found.');

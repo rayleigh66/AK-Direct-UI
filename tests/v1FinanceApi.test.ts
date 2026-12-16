@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 import {
   financeStepUp,
   makeIdempotencyKey,
+  normalizeAfterSalesOverdueScan,
   normalizeAfterSalesStats,
   normalizeCorrectionRequest,
   normalizeCustomerAfterSales,
@@ -19,25 +20,51 @@ import {
   normalizeCustomerLogistics,
   normalizeCustomerOrderFinance,
   normalizeCustomerTimeline,
+  normalizeDispatchAnomalyList,
+  normalizeFinanceExport,
   normalizeFulfillmentQueueRow,
   normalizeOfflinePurchase,
   normalizeOrderDocument,
   normalizeOrderFulfillmentDetail,
   normalizePacking,
   normalizeReconciliationRow,
+  normalizeShipmentOverdueScan,
 } from '../src/real/api/v1Finance';
 
 describe('customer DTO envelopes (backend-ops / backend-finance final shapes)', () => {
-  it('normalises `{ documents: [...] }` from GET /api/customer/orders/:id/documents', () => {
+  it('normalises `{ documents: [...] }` from GET /api/customer/orders/:id/documents (incl. P26 PDF metadata)', () => {
     const docs = normalizeCustomerDocuments({
       documents: [
-        { id: 'doc-1', docType: 'CI', version: 1, documentNo: 'OD-1-CI-v1', issuedAt: '2026-12-15T08:00:00.000Z', publishedAt: '2026-12-15T08:05:00.000Z' },
+        {
+          id: 'doc-1',
+          docType: 'CI',
+          version: 1,
+          documentNo: 'OD-1-CI-v1',
+          status: 'ISSUED',
+          issuedAt: '2026-12-15T08:00:00.000Z',
+          publishedAt: '2026-12-15T08:05:00.000Z',
+          snapshotDigest: 'abc123',
+          mimeType: 'application/pdf',
+          byteSize: 45678,
+          fileName: 'OD-1-CI-v1.pdf',
+        },
         { id: 'doc-2', docType: 'PL', version: 2, documentNo: 'OD-1-PL-v2', issuedAt: null, publishedAt: null },
       ],
     });
     expect(docs).toHaveLength(2);
-    expect(docs[0]).toMatchObject({ id: 'doc-1', docType: 'CI', version: 1, documentNo: 'OD-1-CI-v1' });
+    expect(docs[0]).toMatchObject({
+      id: 'doc-1',
+      docType: 'CI',
+      version: 1,
+      documentNo: 'OD-1-CI-v1',
+      status: 'ISSUED',
+      mimeType: 'application/pdf',
+      byteSize: 45678,
+      fileName: 'OD-1-CI-v1.pdf',
+      snapshotDigest: 'abc123',
+    });
     expect(docs[1].publishedAt).toBeNull();
+    expect(docs[1].byteSize).toBeNull();
   });
 
   it('normalises `{ cases: [...] }` from GET /api/customer/after-sales and the order-scoped route', () => {
@@ -485,5 +512,175 @@ describe('finance backend payloads (backend-finance final shapes)', () => {
       expect(key.length).toBeLessThanOrEqual(128);
       expect(key.startsWith(`${prefix}-`)).toBe(true);
     }
+  });
+});
+
+/* ========================================================================== */
+/* P23/P26/P24/P28 long-tail contract payloads (task-34)                       */
+/* ========================================================================== */
+
+describe('P26 document DTO metadata & P23 export payloads', () => {
+  it('normalises DocumentDto increments (mimeType / byteSize / fileName / note) from backend', () => {
+    const doc = normalizeOrderDocument({
+      id: 'doc-1',
+      orderId: 'order-1',
+      docType: 'CI',
+      version: 2,
+      status: 'ISSUED',
+      documentNo: 'OD-1-CI-v2',
+      publishedToCustomer: true,
+      issuedAt: '2026-12-15T10:00:00.000Z',
+      snapshotDigest: 'digest',
+      note: 'Edited draft note',
+      mimeType: 'application/pdf',
+      byteSize: 123456,
+      fileName: 'OD-1-CI-v2.pdf',
+    });
+    expect(doc).toMatchObject({
+      id: 'doc-1',
+      status: 'ISSUED',
+      note: 'Edited draft note',
+      mimeType: 'application/pdf',
+      byteSize: 123456,
+      fileName: 'OD-1-CI-v2.pdf',
+    });
+    // Legacy HTML row still normalises its native format metadata.
+    const legacy = normalizeOrderDocument({ id: 'doc-old', docType: 'PI', version: 1, status: 'ISSUED', mimeType: 'text/html', byteSize: 900, fileName: 'OD-OLD-PI-v1.html' });
+    expect(legacy.mimeType).toBe('text/html');
+    expect(legacy.fileName).toBe('OD-OLD-PI-v1.html');
+  });
+
+  it('normalises the P23 export row with deterministic fileName and downloadPath (backend runtime fix)', () => {
+    const payload = {
+      id: '12345678-aaaa-bbbb-cccc-1234567890ab',
+      reportType: 'FINANCE_RECONCILIATION',
+      format: 'CSV',
+      scope: 'ALL',
+      status: 'completed',
+      params: {},
+      rowCount: 12,
+      fileByteSize: 3456,
+      fileSha256: 'sha',
+      fileName: 'finance-finance-reconciliation-12345678.csv',
+      expiresAt: '2026-12-17T06:00:00.000Z',
+      completedAt: '2026-12-16T06:00:01.000Z',
+      createdAt: '2026-12-16T06:00:00.000Z',
+      downloadPath: '/api/admin/finance/exports/12345678-aaaa-bbbb-cccc-1234567890ab/download',
+    };
+    const row = normalizeFinanceExport(payload);
+    expect(row).toMatchObject({
+      id: payload.id,
+      reportType: 'FINANCE_RECONCILIATION',
+      format: 'CSV',
+      status: 'completed',
+      rowCount: 12,
+      byteSize: 3456,
+      fileName: 'finance-finance-reconciliation-12345678.csv',
+      expiresAt: '2026-12-17T06:00:00.000Z',
+      downloadPath: '/api/admin/finance/exports/12345678-aaaa-bbbb-cccc-1234567890ab/download',
+    });
+    // Even without a stored params.fileName the backend now returns a derived name;
+    // the client keeps whatever the server sends (no params mutation needed).
+    const xlsx = normalizeFinanceExport({ ...payload, id: 'abcdefgh-0000-0000-0000-000000000000', reportType: 'FINANCE_DETAIL', format: 'XLSX', fileName: 'finance-finance-detail-abcdefgh.xlsx' });
+    expect(xlsx.fileName).toBe('finance-finance-detail-abcdefgh.xlsx');
+    expect(xlsx.byteSize).toBe(3456);
+  });
+});
+
+describe('P24/P29 dispatch anomaly & loss payloads', () => {
+  it('normalises GET /orders/:id/dispatch-anomalies `{ anomalies, losses }` records', () => {
+    const list = normalizeDispatchAnomalyList({
+      anomalies: [
+        {
+          recordId: 'rec-1',
+          kind: 'ANOMALY',
+          anomalyType: 'SHORT_SHIPMENT',
+          severity: 'MEDIUM',
+          reason: 'One carton short',
+          estimatedLossCents: 25000,
+          lines: [{ skuId: 'sku-1', skuCode: 'SKU-A', warehouseId: 'wh-1', warehouseCode: 'WH-A', lineKind: 'REVERSE_DISPATCH', quantity: 50, deltaOnHand: 50, deltaReserved: 50, referenceDispatchLineId: 'dl-1' }],
+          correctionRequestId: 'corr-1',
+          correction: { id: 'corr-1', status: 'PENDING', requestedAt: '2026-12-15T10:00:00.000Z', decidedByLabel: null, executedAt: null, executedByLabel: null },
+          anomaly: { id: 'anom-1', status: 'OPEN', sourceType: 'FROZEN_DISPATCH', resolvedAt: null, resolutionNote: null },
+          evidenceSha256: null,
+          riskFreezeId: 'freeze-1',
+          skuFreezeIds: ['sku-freeze-1'],
+          recordedAt: '2026-12-15T10:00:00.000Z',
+          recordedBy: 'manager',
+          eventId: 'evt-1',
+        },
+      ],
+      losses: [
+        {
+          recordId: 'rec-2',
+          kind: 'LOSS',
+          anomalyType: 'LOST_IN_TRANSIT',
+          severity: 'HIGH',
+          reason: 'Lost parcel',
+          estimatedLossCents: 120000,
+          lines: [{ lineKind: 'ADJUST_ON_HAND', skuCode: 'SKU-A', warehouseCode: 'WH-A', quantity: 2, deltaOnHand: -2, deltaReserved: 0 }],
+          correction: { id: 'corr-2', status: 'EXECUTED', requestedAt: '2026-12-15T10:00:00.000Z', decidedByLabel: 'manager', executedAt: '2026-12-15T11:00:00.000Z', executedByLabel: 'warehouse' },
+          anomaly: { id: 'anom-2', status: 'RESOLVED', sourceType: 'FROZEN_DISPATCH', resolvedAt: '2026-12-15T11:00:00.000Z', resolutionNote: 'Resolved by inventory correction corr-2' },
+          accountingBoundary: 'Stock is written off only by the approved and independently executed inventory correction.',
+          recordedAt: '2026-12-15T09:00:00.000Z',
+          recordedBy: 'sales',
+        },
+      ],
+    });
+    expect(list.anomalies).toHaveLength(1);
+    expect(list.losses).toHaveLength(1);
+    expect(list.anomalies[0]).toMatchObject({
+      recordId: 'rec-1',
+      kind: 'ANOMALY',
+      anomalyType: 'SHORT_SHIPMENT',
+      estimatedLossCents: 25000,
+      riskFreezeId: 'freeze-1',
+      skuFreezeIds: ['sku-freeze-1'],
+    });
+    expect(list.anomalies[0].correction).toMatchObject({ id: 'corr-1', status: 'PENDING' });
+    expect(list.anomalies[0].anomaly).toMatchObject({ id: 'anom-1', status: 'OPEN', sourceType: 'FROZEN_DISPATCH' });
+    expect(list.anomalies[0].lines[0]).toMatchObject({ lineKind: 'REVERSE_DISPATCH', referenceDispatchLineId: 'dl-1', deltaOnHand: 50 });
+    expect(list.losses[0].correction).toMatchObject({ status: 'EXECUTED', executedByLabel: 'warehouse' });
+    expect(list.losses[0].accountingBoundary).toContain('Stock is written off only');
+    // Tolerates missing envelopes without throwing.
+    expect(normalizeDispatchAnomalyList(null)).toEqual({ anomalies: [], losses: [] });
+  });
+});
+
+describe('P24/P28 overdue scan payloads', () => {
+  it('normalises POST /api/admin/fulfillment/overdue-scan (dry-run preview shape)', () => {
+    const result = normalizeShipmentOverdueScan({
+      asOf: '2026-12-16T06:00:00.000Z',
+      graceHours: 12,
+      dryRun: true,
+      scanned: 4,
+      enqueued: 0,
+      deduped: 0,
+      orders: [
+        { orderId: 'order-1', orderNo: 'OD2612000001', companyId: 'company-1', companyName: 'Acme Trading', status: 'CONFIRMED', financialState: 'SETTLED', fulfillmentState: 'READY', promisedShipDate: '2026-12-10', expectedShipDate: '2026-12-10', dueDate: '2026-12-10', daysOverdue: 6, hoursOverdue: 150 },
+      ],
+      customerConfirmation: { policy: 'LEGACY_CONSERVATIVE', definition: 'Completed orders; internal confirmation is not customer confirmation.', completedOrders: 2, customerConfirmedOrders: 1, internallyConfirmedOrders: 1, awaitingReceiptOrders: 1 },
+      receiptOverdue: { thresholdDays: 7, count: 1, orders: [{ orderId: 'order-9', orderNo: 'OD2612000009', shippedAt: '2026-12-01T08:00:00.000Z', daysSinceShipped: 15 }] },
+    });
+    expect(result).toMatchObject({ dryRun: true, graceHours: 12, scanned: 4, enqueued: 0, deduped: 0 });
+    expect(result.orders[0]).toMatchObject({ orderId: 'order-1', orderNo: 'OD2612000001', daysOverdue: 6, hoursOverdue: 150, dueDate: '2026-12-10' });
+    expect(result.receiptOverdue).toMatchObject({ thresholdDays: 7, count: 1 });
+    expect(result.receiptOverdue?.orders[0]).toMatchObject({ orderId: 'order-9', daysSinceShipped: 15 });
+    expect(result.customerConfirmation).toMatchObject({ policy: 'LEGACY_CONSERVATIVE', completedOrders: 2, customerConfirmedOrders: 1, awaitingReceiptOrders: 1 });
+  });
+
+  it('normalises POST /api/admin/after-sales/overdue-scan (dry-run preview shape)', () => {
+    const result = normalizeAfterSalesOverdueScan({
+      asOf: '2026-12-16T06:00:00.000Z',
+      olderThanDays: 7,
+      dryRun: true,
+      scanned: 2,
+      enqueued: 0,
+      deduped: 0,
+      cases: [{ caseId: 'case-1', orderId: 'order-1', orderNo: 'OD2612000001', companyId: 'company-1', companyName: 'Acme Trading', status: 'OPEN', ageDays: 15, openedAt: '2026-12-01T08:00:00.000Z', summary: 'Damaged unit' }],
+    });
+    expect(result).toMatchObject({ olderThanDays: 7, dryRun: true, scanned: 2 });
+    expect(result.cases[0]).toMatchObject({ caseId: 'case-1', orderNo: 'OD2612000001', ageDays: 15, status: 'OPEN' });
+    expect(normalizeAfterSalesOverdueScan({})).toMatchObject({ scanned: 0, cases: [] });
   });
 });

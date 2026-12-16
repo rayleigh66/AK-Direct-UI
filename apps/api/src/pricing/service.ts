@@ -601,7 +601,7 @@ export async function setFloorPrice(
     await client.query(
       `INSERT INTO domain_outbox
         (id, event_type, category_id, aggregate_type, aggregate_id, payload, dedupe_key, mandatory)
-       VALUES ($1, 'PRICING_FLOOR_CHANGED', 'approval', 'product_sku', $2, $3::jsonb, $4, true)`,
+       VALUES ($1, 'PRICE_FLOOR_CHANGED', 'approval', 'product_sku', $2, $3::jsonb, $4, true)`,
       [
         randomUUID(),
         id,

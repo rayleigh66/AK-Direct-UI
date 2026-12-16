@@ -35,6 +35,7 @@ import { useAsyncData } from '../../components/v1Ops/useAsyncData';
 import {
   createBankAccount,
   createFinanceExport,
+  financeErrorInfo,
   createOfflinePurchase,
   decideOfflinePurchase,
   downloadFinanceExport,
@@ -1434,6 +1435,7 @@ const ReviewsPanel: React.FC<{
       ),
     },
     { key: 'severity', header: t('Severity', '级别'), render: anomaly => <FinanceBadge kind="severity" value={anomaly.severity} /> },
+    { key: 'source', header: t('Source', '来源'), render: anomaly => <FinanceBadge kind="anomalySource" value={anomaly.sourceType} /> },
     { key: 'status', header: t('Status', '状态'), render: anomaly => <FinanceBadge kind="anomaly" value={anomaly.status} /> },
     {
       key: 'actions',
@@ -2280,6 +2282,34 @@ const ExportsPanel: React.FC<{ can: (permission: string) => boolean }> = ({ can 
   const companies = state.data?.companies ?? [];
   const canExport = can('finance.export');
 
+  // P23 runtime fix: the backend derives a deterministic fileName
+  // (`finance-<report>-<id8>.<csv|xlsx>`) from report_type/format/id instead of
+  // mutating params during completion (the runtime role may not UPDATE
+  // report_exports.params). Legacy rows keep params.fileName. Mirror the same
+  // fallback so the UI never shows an empty name.
+  const exportFileName = (item: FinanceExportDto): string =>
+    item.fileName?.trim() ||
+    `finance-${String(item.reportType).toLowerCase().replace(/_/g, '-')}-${item.id.slice(0, 8)}.${item.format === 'CSV' ? 'csv' : 'xlsx'}`;
+  const exportExpired = (item: FinanceExportDto): boolean => {
+    if (item.status === 'expired') return true;
+    if (item.status !== 'completed' || !item.expiresAt) return false;
+    const at = Date.parse(item.expiresAt);
+    return Number.isFinite(at) && at <= Date.now();
+  };
+  const downloadExport = async (item: FinanceExportDto): Promise<void> => {
+    try {
+      await downloadFinanceExport(item.id, item.downloadPath);
+    } catch (caught) {
+      // Expired / scope-changed exports need a fresh list (status/expiry) so the
+      // row stops offering a download; the error itself is shown by the button.
+      const info = financeErrorInfo(caught);
+      if (info.code === 'export_expired' || info.code === 'export_scope_changed' || info.code === 'export_not_ready') {
+        state.reload();
+      }
+      throw caught;
+    }
+  };
+
   const submit = async () => {
     if (busy || !canExport) return;
     if (from && to && from > to) {
@@ -2300,11 +2330,12 @@ const ExportsPanel: React.FC<{ can: (permission: string) => boolean }> = ({ can 
         idempotencyKey: keyRef.current,
       });
       keyRef.current = makeIdempotencyKey('finance-export');
+      const createdName = exportFileName(result);
       setNotice({
         tone: 'success',
         message: t(
-          `Export ${result.status} · ${result.rowCount ?? 0} rows${result.fileName ? ` · ${result.fileName}` : ''}. Download from the list below.`,
-          `导出任务${result.status === 'completed' ? '已完成' : '已创建'} · ${result.rowCount ?? 0} 行${result.fileName ? ` · ${result.fileName}` : ''}；请在下方列表下载。`
+          `Export ${result.status} · ${result.rowCount ?? 0} rows · ${createdName}. Download from the list below before it expires.`,
+          `导出任务${result.status === 'completed' ? '已完成' : '已创建'} · ${result.rowCount ?? 0} 行 · ${createdName}；请在过期前从下方列表下载。`
         ),
       });
       state.reload();
@@ -2340,7 +2371,24 @@ const ExportsPanel: React.FC<{ can: (permission: string) => boolean }> = ({ can 
         </div>
       ),
     },
-    { key: 'status', header: t('Status', '状态'), render: item => <FinanceBadge kind="export" value={item.status} /> },
+    {
+      key: 'file',
+      header: t('File', '文件'),
+      render: item => (
+        <div>
+          <div className="break-all font-mono text-[10px] text-[var(--ink)]" data-testid={`finance-export-file-${item.id}`}>
+            {exportFileName(item)}
+          </div>
+          <div className="text-[10px] text-[var(--muted)]">{item.format === 'CSV' ? 'CSV' : 'XLSX'}</div>
+        </div>
+      ),
+    },
+    {
+      key: 'status',
+      header: t('Status', '状态'),
+      render: item =>
+        exportExpired(item) ? <FinanceBadge kind="export" value="expired" /> : <FinanceBadge kind="export" value={item.status} />,
+    },
     {
       key: 'rows',
       header: t('Rows / size', '行数 / 大小'),
@@ -2358,8 +2406,18 @@ const ExportsPanel: React.FC<{ can: (permission: string) => boolean }> = ({ can 
       header: t('Actions', '操作'),
       render: item => (
         <div className="flex flex-wrap items-center gap-1.5">
-          {item.status === 'completed' && canExport ? (
-            <DownloadButton compact label={t('Download', '下载')} onClick={() => downloadFinanceExport(item.id, item.downloadPath)} testId={`finance-export-download-${item.id}`} />
+          {exportExpired(item) ? (
+            <span className="text-[10px] font-semibold text-amber-800" data-testid={`finance-export-expired-${item.id}`}>
+              {t('Expired — create a new export', '已过期 — 请重新创建导出')}
+            </span>
+          ) : item.status === 'completed' && canExport ? (
+            <DownloadButton
+              compact
+              label={t('Download', '下载')}
+              title={t(`Download ${exportFileName(item)}`, `下载 ${exportFileName(item)}`)}
+              onClick={() => downloadExport(item)}
+              testId={`finance-export-download-${item.id}`}
+            />
           ) : item.status === 'completed' ? (
             <span className="text-[10px] text-[var(--muted)]">{t('finance.export required', '需要 finance.export 权限')}</span>
           ) : item.status === 'pending' || item.status === 'running' ? (
@@ -2385,6 +2443,15 @@ const ExportsPanel: React.FC<{ can: (permission: string) => boolean }> = ({ can 
           {t(
             'Export history requires finance.export. You can view this page but cannot list, create or download exports.',
             '查看导出记录需要 finance.export 权限；当前可查看页面，但不能查看列表、创建或下载导出。'
+          )}
+        </InlineAlert>
+      )}
+
+      {canExport && (
+        <InlineAlert tone="info" testId="finance-export-file-name-note">
+          {t(
+            'Download names are deterministic (`finance-<report>-<id8>.<csv|xlsx>`) and identical in create, list and download responses. Expired exports return 410 export_expired and a changed data scope returns 403 export_scope_changed — create a new export in both cases; downloads never reveal storage paths.',
+            '下载文件名由后端确定性生成（`finance-<报表>-<id8>.<csv|xlsx>`），创建、列表与下载响应一致；过期导出返回 410 export_expired，数据范围变化返回 403 export_scope_changed——两种情况请重新创建导出；下载不暴露存储路径。'
           )}
         </InlineAlert>
       )}

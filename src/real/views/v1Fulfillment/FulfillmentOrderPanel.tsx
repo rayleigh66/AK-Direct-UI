@@ -57,6 +57,7 @@ import {
   financeErrorMessage,
   fmtDate,
   fmtDateTime,
+  fulfillmentEventLabel,
   inputClass,
   toLocalDateTimeInput,
   localDateTimeToIso,
@@ -64,6 +65,7 @@ import {
 } from '../v1Finance/financeShared';
 import { PackingEditor } from './PackingEditor';
 import { DocumentsOrderPanel } from './DocumentsOrderPanel';
+import { FulfillmentAnomaliesSection } from './FulfillmentAnomaliesSection';
 import { CustomerOrderFulfillmentPanel } from './CustomerOrderFulfillmentPanel';
 
 export interface FulfillmentOrderPanelProps {
@@ -878,6 +880,9 @@ export const FulfillmentOrderPanel: React.FC<FulfillmentOrderPanelProps> = ({ or
         )}
       </SectionCard>
 
+      {/* P24/P29 long-tail: dispatch anomalies & losses (auto correction + finance anomaly + freezes) */}
+      <FulfillmentAnomaliesSection orderId={orderId} detail={detail} can={can} onChanged={() => refresh()} />
+
       {/* Packing */}
       <SectionCard
         title={t('Packing & cartons', '装箱与箱规')}
@@ -1028,12 +1033,17 @@ export const FulfillmentOrderPanel: React.FC<FulfillmentOrderPanelProps> = ({ or
               .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
               .slice(0, 20)
               .map(event => (
-                <li key={event.id} className="flex flex-wrap items-baseline gap-x-2 rounded-lg border border-[var(--line)] bg-white px-2.5 py-1.5 text-[11px]">
+                <li
+                  key={event.id}
+                  className="flex flex-wrap items-baseline gap-x-2 rounded-lg border border-[var(--line)] bg-white px-2.5 py-1.5 text-[11px]"
+                  data-testid={`fulfillment-event-${event.id}`}
+                  data-event-type={event.eventType}
+                >
                   <Clock className="h-3 w-3 shrink-0 text-[var(--muted)]" aria-hidden="true" />
                   <span className="font-mono text-[10px] text-[var(--muted)]">{fmtDateTime(event.createdAt)}</span>
-                  <span className="font-semibold">{event.eventType}</span>
+                  <span className="font-semibold" title={event.eventType}>{fulfillmentEventLabel(event.eventType, t)}</span>
                   {event.warehouseName && <span className="text-[10px] text-[var(--muted)]">{event.warehouseName}</span>}
-                  {event.toFulfillmentState && <span className="text-[10px] text-[var(--muted)]">→ {event.toFulfillmentState}</span>}
+                  {event.toFulfillmentState && <span className="text-[10px] text-[var(--muted)]">→ <FinanceBadge kind="fulfillment" value={event.toFulfillmentState} /></span>}
                   {event.actorLabel && <span className="text-[10px] text-[var(--muted)]">{event.actorLabel}</span>}
                 </li>
               ))}

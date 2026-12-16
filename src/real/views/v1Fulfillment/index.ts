@@ -14,6 +14,14 @@
  *     <AfterSalesView can={can} scope={can('sales.read_all') ? 'admin' : 'sales'} />
  *   )}
  *
+ * P24–P29 long-tail (task-34) additions are embedded automatically:
+ *   - DocumentsOrderPanel: PDF/HTML downloads (`?format=pdf|html`), customs
+ *     print, draft editing (note/terms/buyerReference/consignee), MIME/bytes.
+ *   - FulfillmentOrderPanel: dispatch anomalies/losses + overdue scan card.
+ *   - AfterSalesView: after-sales overdue scan + overdue badges.
+ *   - CustomerDocumentsList: published PDF/HTML download (four-language,
+ *     reuses shared dictionary keys + universal format tokens).
+ *
  * OrderDrawer slots (scope 'admin' | 'sales' | 'customer'):
  *   <FulfillmentOrderPanel orderId={id} scope={drawerScope} can={can} onChanged={refresh} />
  *   <DocumentsOrderPanel orderId={id} scope={drawerScope} can={can} onChanged={refresh} />
@@ -40,3 +48,5 @@ export { OrderActivityPanel, type OrderActivityPanelProps } from './OrderActivit
 export { CustomerOrderFulfillmentPanel, CustomerTimeline, CustomerLogisticsCard } from './CustomerOrderFulfillmentPanel';
 export { PackingEditor, type PackingEditorProps } from './PackingEditor';
 export { CorrectionsPanel, type CorrectionsPanelProps } from './CorrectionsPanel';
+export { FulfillmentAnomaliesSection, type FulfillmentAnomaliesSectionProps } from './FulfillmentAnomaliesSection';
+export { ShipmentOverdueScanCard, AfterSalesOverdueScanCard, type ShipmentOverdueScanCardProps, type AfterSalesOverdueScanCardProps } from './OverdueScanCards';

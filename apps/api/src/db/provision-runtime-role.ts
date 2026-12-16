@@ -11,7 +11,7 @@ const RELEASE_INVENTORY_FUNCTION =
   'aoking_release_inventory(uuid, uuid, uuid, uuid, uuid, integer, bigint, integer, uuid)';
 const V1_RUNTIME_GRANTS_SQL = (role: string) => `
 -- RBAC 授予/撤销（现有仅 SELECT）
-GRANT INSERT, DELETE ON internal_user_roles, internal_user_permissions TO ${role};
+GRANT INSERT, DELETE ON internal_user_roles, internal_user_permissions, role_permissions TO ${role};
 -- legacy outbox worker 回写发送时间（现有 UPDATE(status, cancelled_at)）
 GRANT UPDATE (sent_at) ON order_notifications TO ${role};
 -- 012 履约锁（现有列级 UPDATE 不含新列）
@@ -41,6 +41,9 @@ GRANT UPDATE (packaging_type, units_per_carton, carton_length_cm, carton_width_c
   customs_name_en, customs_name_zh, customs_material, customs_origin_country,
   customs_unit, customs_usage, declaration_elements, updated_by_user_id, updated_at)
   ON product_packaging_defaults, sku_packaging_overrides TO ${role};
+-- Clearing a SKU packaging override (P03) replaces the row with the product
+-- default; runtime needs DELETE on the override table only (not the defaults).
+GRANT DELETE ON sku_packaging_overrides TO ${role};
 GRANT UPDATE (status, item_count, note, updated_at) ON media_upload_batches TO ${role};
 GRANT UPDATE (width_px, height_px, match_kind, suggested_product_id, suggested_sku_id,
   matched_product_id, matched_sku_id, image_category, status, bound_image_id,
@@ -50,7 +53,7 @@ GRANT UPDATE (status, committed_at, committed_by_user_id, committed_by_label,
   failure_code, failure_message) ON product_import_batches TO ${role};
 GRANT UPDATE (status, resolution_correction_id, resolved_by_user_id, resolved_by_label,
   resolved_at, resolution_note, updated_at) ON inventory_discrepancies TO ${role};
-GRANT UPDATE (status, released_by_user_id, released_by_label, released_at, release_reason)
+GRANT UPDATE (status, released_by_user_id, released_by_label, released_at, release_reason, reason)
   ON inventory_sku_freezes TO ${role};
 
 -- 011_v1_commercial.sql
@@ -83,7 +86,7 @@ GRANT UPDATE (status, decided_by_user_id, decided_by_label, decided_at, decision
 GRANT UPDATE (status, decided_by_user_id, decided_by_label, decided_at, decision_note,
   executed_by_user_id, executed_by_label, executed_at, step_up_challenge_id,
   privileged_direct, updated_at) ON order_delete_requests TO ${role};
-GRANT UPDATE (name, name_en, discount_bp, min_purchase_cents, active, sort_order,
+GRANT UPDATE (code, name, name_en, discount_bp, min_purchase_cents, active, sort_order,
   replaced_by_tier_id, disabled_at, disabled_by_user_id, updated_at) ON customer_tiers TO ${role};
 GRANT UPDATE (status, revoked_by_user_id, revoked_by_label, revoked_at, revoke_reason)
   ON floor_price_exceptions TO ${role};
@@ -94,6 +97,9 @@ GRANT UPDATE (status, attempts, next_attempt_at, last_attempt_at, locked_at, loc
   lease_expires_at, last_error_code, last_error_summary, delivered_at, completed_at,
   cancelled_at, replay_count, updated_at) ON domain_outbox TO ${role};
 GRANT UPDATE (read_at) ON notification_reads TO ${role};
+-- P24–P29: finishIdempotency records resource_type/resource_id/result after the
+-- business write (all dispatch/document/logistics/after-sales/correction flows).
+GRANT UPDATE (resource_type, resource_id, result) ON v1_action_idempotency TO ${role};
 
 -- 012_v1_finance.sql
 GRANT SELECT ON finance_bank_accounts, receipts, order_settlements, receipt_allocations,
@@ -121,8 +127,8 @@ GRANT UPDATE (status, decided_by_user_id, decided_by_label, decided_at, decision
 GRANT UPDATE (status, findings, closed_at, closed_by_user_id, close_note, updated_at)
   ON finance_reviews TO ${role};
 GRANT UPDATE (status, resolved_by_user_id, resolved_by_label, resolved_at,
-  resolution_note, updated_at) ON finance_anomalies TO ${role};
-GRANT UPDATE (status, released_by_user_id, released_by_label, released_at, release_note)
+  resolution_note, description, updated_at) ON finance_anomalies TO ${role};
+GRANT UPDATE (status, released_by_user_id, released_by_label, released_at, release_note, reason)
   ON order_risk_freezes TO ${role};
 GRANT UPDATE (status, decided_by_user_id, decided_by_label, decided_at, decision_note,
   updated_at) ON offline_purchase_requests TO ${role};
@@ -145,7 +151,7 @@ GRANT INSERT (id, case_id, order_id, order_item_id, sku_id, product_code, sku_co
   issue_type, issue_quantity, unit_price_cents, description, created_at, updated_at)
   ON after_sales_case_lines TO ${role};
 GRANT INSERT (id, request_type, order_id, company_id, discrepancy_id, after_sales_case_id,
-  reason, evidence_storage_key, evidence_sha256, requested_by_user_id,
+  reason, evidence_storage_key, evidence_sha256, status, requested_by_user_id,
   requested_by_label, requested_at, created_at, updated_at)
   ON inventory_correction_requests TO ${role};
 GRANT INSERT (id, request_id, line_number, sku_id, warehouse_id, line_kind, quantity,
@@ -153,6 +159,8 @@ GRANT INSERT (id, request_id, line_number, sku_id, warehouse_id, line_kind, quan
   reference_reservation_line_id, reference_after_sales_case_line_id,
   reference_discrepancy_id, note, created_at) ON inventory_correction_lines TO ${role};
 GRANT UPDATE (status, note) ON shipment_dispatches TO ${role};
+-- postDispatch locks reservation lines with SELECT ... FOR UPDATE (P24).
+GRANT UPDATE (quantity) ON order_reservation_lines TO ${role};
 GRANT UPDATE (status, liability_status, liability_owner_type, liability_owner_note,
   liability_confirmed_by_user_id, liability_confirmed_by_label, liability_confirmed_at,
   liability_note, closed_at, updated_at) ON after_sales_cases TO ${role};
@@ -175,6 +183,12 @@ GRANT UPDATE (status, document_no, snapshot, snapshot_digest, storage_key,
   issued_at, published_to_customer, published_at, published_by_user_id,
   supersedes_document_id, updated_at) ON order_documents TO ${role};
 GRANT UPDATE (value, description, updated_by_user_id, updated_at) ON business_defaults TO ${role};
+-- Replaceable configuration / draft rows: document rule matrix and business
+-- defaults are replaced atomically by the API; packing cartons are draft rows
+-- that remain replaceable only until PACKED (then packing_locked). Runtime
+-- needs DELETE only on these replaceable objects (never on payments, audit,
+-- inventory evidence or locked documents).
+GRANT DELETE ON document_required_rules, business_defaults, packing_cartons TO ${role};
 GRANT UPDATE (transport_mode, carrier, forwarder, tracking_no, tracking_url, eta_date,
   status, version, updated_by_user_id, updated_by_label, updated_at)
   ON order_logistics TO ${role};
@@ -215,7 +229,7 @@ GRANT UPDATE (status, attempts, next_attempt_at, last_attempt_at, locked_at, loc
 GRANT UPDATE (last_success_at, last_failure_at, last_error_code, consecutive_failures,
   last_checked_at, updated_at) ON channel_health TO ${role};
 GRANT UPDATE (status, first_notified_at, acknowledged_by_user_id, acknowledged_at,
-  resolved_by_user_id, resolved_at, resolution_note, updated_at)
+  resolved_by_user_id, resolved_at, resolution_note, summary, severity, details, updated_at)
   ON alert_incidents TO ${role};
 GRANT UPDATE (status, row_count, archive_storage_key, archive_sha256, encryption_key_ref,
   manifest, started_at, completed_at, error_code) ON audit_archive_runs TO ${role};
