@@ -2,7 +2,7 @@
 
 AOKING Direct wholesale ordering portal.
 
-> **V1.0-RC1（Draft PR #22）**：当前分支 `feat/aoking-direct-v1-complete` 是 AOKING Direct V1.0 的 RC 候选，**未合并 main、未生产部署、未正式发布**。先读：
+> **V1.0-RC1（Draft PR #22，候选 HEAD `f7c8b5f`，迁移 001–016）**：当前分支 `feat/aoking-direct-v1-complete` 是 AOKING Direct V1.0 的 RC 候选，**未合并 main、未生产部署、未正式发布**。内部工程收尾为 **CONDITIONAL GO（待最终 QA/Architect/TestKit 复验与 CI）**；合并/生产/正式发布为 **NO-GO（Owner 门禁）**，详见 [GO/NO-GO](docs/v1/GO_NO_GO.md)。先读：
 > - [实施状态/缺口](docs/v1/IMPLEMENTATION_STATUS.md) · [验收矩阵](docs/v1/ACCEPTANCE_MATRIX.md) · [测试报告](docs/v1/TEST_REPORT.md)
 > - [RC 部署/升级/运维](docs/v1/RC_DEPLOYMENT_GUIDE.md) · [备份恢复与回滚](docs/v1/RC_BACKUP_ROLLBACK.md) · [RC Runbook](docs/v1/RC_RUNBOOK.md) · [Owner UAT](docs/v1/OWNER_UAT_GUIDE.md) · [Go/No-Go](docs/v1/GO_NO_GO.md)
 > - [Test Kit v2](docs/v1/TEST_KIT_V2.md) · [安全复核](docs/v1/SECURITY_REVIEW.md) · [发布门禁](docs/v1/PR_READINESS.md) · [PR 正文](docs/v1/PR_BODY.md)

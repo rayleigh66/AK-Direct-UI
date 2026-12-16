@@ -104,3 +104,23 @@
 | `security` | task-5；121KB 威胁模型、5 阻断+4 高发现、探针；task-23 复核进行中 | 录用；独立复核结论待回填 |
 
 > 说明：本轮在有限时间内优先交付安全/资金/库存/权限核心与真实证据；任何未完成项已在 `IMPLEMENTATION_STATUS.md`、`PR_READINESS.md`、PR 正文中显式列出，不以 commit 数或单测数替代上线成熟度。
+
+
+## 6. RC1 收尾里程碑（2026-12-16）
+
+| 角色/成员 | RC1 关键交付 | 复核/结论 |
+|---|---|---|
+| Lead | 集成/修复 G-07、F1/F2、G-24、P23 导出、路由顺序、UI 挂载、CI、Draft PR、RC/GO-NO-GO 文档 | 协调 + 最终负责；未合并/未部署/未发布 |
+| PM (`pm-product`) | `ACCEPTANCE_MATRIX`（49 行×14 列 + AT55）、`ACCEPTANCE_RC_SUMMARY`、`PRODUCT_GAP_REGISTER`；G-07/G-24 上报 | 基线 `2dff901` 最终版；`f7c8b5f` 复验后更新 |
+| Architect | `ARCHITECT_RC_REVIEW`、runtime 授权扫描/RC-01..09、F1/F2、8089→8090/备份/RC 文档修订 | 初版 No-Go；`f7c8b5f` 修复后复验 |
+| QA | 2dff901 全量 81 项 56/25/0、RC 21/21、恢复演练 2.00s、AT 报告；G-07 独立复核 | `f7c8b5f` 16 迁移复验中 |
+| Security | 015、审计脱敏、CSRF/413、runtime guard、preflight、P11/P15/P24–P35 复核 | Conditional Go；阻断 0/开放高危 0；中残留 2 |
+| Backend-core | P15 全链路/BELOW_FLOOR/P13 生命周期/P11 proxy + tests | 11 files/120 pass；已并入 `3ec8c35`/`be65b07` |
+| Backend-ops | P26 PDF/模板/报关、P28 售后通知/超期、P29 异常/损失/并发、P25 装箱 | p24/p28/p29 回归通过；G-07 runtime 已修 |
+| Backend-intel | P30/P31/P32/P35 后端、P33/P34 适配器/告警、P38 负载 | p30P35 8/8、notifications 13/13 |
+| Backend-finance | P23 runtime 验证、F1/F2/F3 发现、P13/P11 交叉复核 | `FINANCE_RC_VERIFICATION`；F1/F2 已修 |
+| Frontend-admin | P15/P11 订单/审批/代操作 UI、定价工作台对齐 | 877/958 tests；4B E2E 兼容 |
+| Frontend-ops | P30/P31/P32/P35 UI + security overview + 测试 | 50 tests；UI 已挂载；QA E2E 中 |
+| Frontend-finance | P26 PDF/异常/逾期/导出 UI + 客户面板 | 89 tests；全量 958 pass |
+| UI/UX | 四语言、P02.2 收尾、客户有效价/等级面板、滚动修复 | 89 customer tests；滚动回归已关闭 |
+| Test Kit 工程师 | Test Kit v2（10 产品/71 图/13 账户/场景/安装卸载/守卫） + 报告 | 014 实测 48/48；015/016 复测中 |

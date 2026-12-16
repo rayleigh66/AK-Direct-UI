@@ -12,6 +12,7 @@ import {
   stepUpRequiredError,
 } from '../security/stepUpService.js';
 import { STEP_UP_ACTIONS } from '../security/stepUp.js';
+import { formatUsdCents } from '../notifications/messages.js';
 import {
   DEFAULT_PRICING_POLICY,
   computeQuote,
@@ -610,6 +611,15 @@ export async function setFloorPrice(
           skuCode: sku.sku_code,
           oldFloorPriceCents: sku.floor_price_cents,
           newFloorPriceCents: floorPriceCents,
+          // Notification template PRICE_FLOOR_CHANGED renders these three
+          // fields; omitting them made the mandatory event dead-letter.
+          actorName: auth.user.username,
+          oldPriceUsd:
+            sku.floor_price_cents === null || sku.floor_price_cents === undefined
+              ? '—'
+              : formatUsdCents(Number(sku.floor_price_cents)),
+          newPriceUsd:
+            floorPriceCents === null ? '—' : formatUsdCents(Number(floorPriceCents)),
           changedByUserId: auth.user.id,
           changedByLabel: auth.user.username,
           reason,

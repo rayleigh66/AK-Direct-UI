@@ -342,6 +342,10 @@ export async function provisionRuntimeRole(
         customer_users, brands, brand_grants, auth_sessions, login_attempts,
         audit_logs TO ${role}`
     );
+    // Row-locking a static role during role-permission edits needs UPDATE on
+    // at least one column; only (id, name) are writable so the role's
+    // permission set/identity semantics stay controlled by the API.
+    await client.query(`GRANT UPDATE (id, name) ON roles TO ${role}`);
     await client.query(
       `GRANT INSERT, UPDATE ON customer_companies, customer_users, internal_users TO ${role}`
     );

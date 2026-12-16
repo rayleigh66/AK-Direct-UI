@@ -208,3 +208,12 @@ npx vitest run --config vitest.integration.config.ts \
 - **P18–P23 财务域**：**Conditional Go**。资金/台账/等级/订单维度/预留锁/审计/outbox 在 runtime 下真实可写可读；退款/冲销 step-up 与 015 绑定触发器实测生效；未发现 P18–P23 阻断缺陷。
 - **RC 前建议（非 P23 阻断）**：修复 **F1**（release 缺 freeze/risk 守卫，High）与 **F2**（expiry scan 未跳过锁定预留，High/Medium）；两者各约 1 个迁移/函数或 10–20 行应用层改动 + 2 条回归。**F3**（P13 无采购降级无定时触发）建议 RC 后补 sweep 或由 Owner 明确 RC 口径。
 - 若 Owner/Lead 决定 RC 接受 F1–F3 为已知残留，财务域可在文档中登记为「已知限制/后续项」，除此之外无财务 Go 阻断项。
+
+---
+
+## Lead 修复回执（2026-12-16，`f7c8b5f`）
+
+- **F1（High，冻结单可释放）→ 已修**：新增 `016_release_risk_guard.sql`：`aoking_guard_release_risk_frozen()` 触发器在 `order_reservation_ledger`（action='release'）与 `order_reservations`（→RELEASED）上检查 `orders.risk_state='FROZEN'` 或 ACTIVE `order_risk_freezes`，抛出 `order_risk_frozen`；`decideOrderRelease` 应用层同步返回 409 `order_risk_frozen`。runtime/API 复验由 QA/Architect 在 `f7c8b5f` 上完成（以 `ARCHITECT_RC_REVIEW.md`/`RC_TEST_REPORT.md` 为准）。
+- **F2（High/Medium，过期扫描未跳过履约锁）→ 已修**：`runExpiryScan` 候选查询 `AND fulfillment_locked_at IS NULL`，循环内二次跳过 `fulfillment_locked_at !== null`；不再把已核销锁定订单错误置 EXPIRED/发提醒。
+- **F3（Medium，P13 无采购降级无定时触发）→ 保留为已知限制**：仍为财务事件驱动；Owner 可接受 RC 限制或 RC 后补有界 sweep（已登记 `PRODUCT_GAP_REGISTER.md`/`GO_NO_GO.md`）。
+- 其余发现（P23 runtime 导出、P11 proxy 不绕过财务、P13/P15 runtime 迁移/基价、release 财务守卫）与结论不变；G-07 授权修复见 `f7c8b5f` 与 QA/Architect 复验记录。

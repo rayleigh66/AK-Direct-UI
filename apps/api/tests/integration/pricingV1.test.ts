@@ -12,6 +12,7 @@ import { runMigrations } from '../../src/db/migrate.js';
 import { checkReadiness } from '../../src/db/readiness.js';
 import { HttpError } from '../../src/http/errors.js';
 import { createAdminPricingRouter } from '../../src/pricing/routes.js';
+import { runNotificationWorkerOnce } from '../../src/notifications/worker.js';
 import { STEP_UP_HEADER } from '../../src/security/stepUp.js';
 import { assertSafeTestDatabase } from '../support/testDatabaseSafety.js';
 import {
@@ -316,9 +317,29 @@ describeDb('V1 pricing P12–P15 configuration, step-up, promotions, exceptions 
     expect(outbox.rows[0]).toMatchObject({ event_type: 'PRICE_FLOOR_CHANGED', category_id: 'approval', mandatory: true });
     expect(outbox.rows[0].payload).toMatchObject({
       skuId: sku1.skuId,
+      skuCode: sku1.skuCode,
       oldFloorPriceCents: null,
       newFloorPriceCents: 11_000,
+      actorName: expect.any(String),
+      oldPriceUsd: '—',
+      newPriceUsd: '$110.00',
     });
+    // The mandatory admin notification must be deliverable end-to-end: the
+    // worker renders the PRICE_FLOOR_CHANGED template with this payload (a
+    // missing field used to dead-letter the event as config_error).
+    const floorOutbox = await pool.query(
+      "SELECT id FROM domain_outbox WHERE event_type = 'PRICE_FLOOR_CHANGED'"
+    );
+    await runNotificationWorkerOnce(pool, { followupReminders: false, alertProducers: false });
+    const delivered = await pool.query(
+      'SELECT status, last_error_code, last_error_summary FROM domain_outbox WHERE id = $1',
+      [floorOutbox.rows[0].id]
+    );
+    expect(delivered.rows[0]).toMatchObject({ status: 'delivered', last_error_code: null, last_error_summary: null });
+    const floorNotifications = await pool.query(
+      "SELECT count(*)::int AS count FROM notifications WHERE event_type = 'PRICE_FLOOR_CHANGED'"
+    );
+    expect(floorNotifications.rows[0].count).toBeGreaterThan(0);
     // Audit row records old/new values and the step-up challenge.
     const audit = await pool.query(
       "SELECT details FROM audit_logs WHERE action = 'UPDATE_FLOOR_PRICE' AND target_id = $1",
