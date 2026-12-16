@@ -20,6 +20,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadMigrationDatabaseUrl } from '../config/env.js';
 import { createPool } from '../db/pool.js';
+import { runExternalWorkerOnce } from '../notifications/externalWorker.js';
 import {
   runNotificationWorkerLoop,
   runNotificationWorkerOnce,
@@ -110,11 +111,15 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
         legacyBatchSize: cli.legacyBatchSize,
         logger: consoleLogger,
       });
+      // P33 external (WeCom group webhook) fan-out + stub dispatch. Stub only:
+      // real external delivery is Owner/Environment gate pending.
+      const external = await runExternalWorkerOnce(pool, { logger: consoleLogger });
       console.log(
         JSON.stringify({
           component: 'outbox-worker',
           mode: 'once',
           ...summary,
+          external,
         })
       );
     } finally {
@@ -146,6 +151,28 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       legacyBatchSize: cli.legacyBatchSize,
       logger: consoleLogger,
       signal: controller.signal,
+      onTick: summary => {
+        if (
+          summary.outbox.scanned > 0 ||
+          summary.legacy.scanned > 0 ||
+          summary.followups.scanned > 0 ||
+          summary.alerts.raised > 0 ||
+          summary.alerts.resolved > 0
+        ) {
+          console.log(JSON.stringify({ component: 'outbox-worker', event: 'tick', ...summary }));
+        }
+        void runExternalWorkerOnce(pool, { logger: consoleLogger })
+          .then(external => {
+            if (external.fanOut.created > 0 || external.scanned > 0) {
+              console.log(JSON.stringify({ component: 'outbox-worker', event: 'external', external }));
+            }
+          })
+          .catch(error => {
+            consoleLogger.error(
+              `[outbox-worker] external worker failed: ${String((error as Error)?.message ?? error).slice(0, 200)}`
+            );
+          });
+      },
     });
   } finally {
     await pool.end().catch(() => {});

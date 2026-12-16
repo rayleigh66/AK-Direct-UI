@@ -5,6 +5,7 @@ import type { AdminProductDto, AdminSkuDto } from '../../typesV1Admin';
 import type {
   PolicyVersionDto,
   PricingQuoteResponse,
+  PricingQuoteSku,
   PromotionDto,
   TierDto,
 } from '../../typesV1Pricing';
@@ -37,6 +38,7 @@ import { TiersView } from './TiersView';
 import { PromotionsView } from './PromotionsView';
 import { FloorExceptionsView } from './FloorExceptionsView';
 import { formatUtc, usd } from './shared';
+import { PriceSourceBadge, normalisePriceSource } from './orderPricing';
 
 export type PricingTabKey =
   | 'prices'
@@ -162,8 +164,8 @@ export const PricingWorkbenchView: React.FC<PricingWorkbenchViewProps> = ({
         title={t('Pricing workbench', '定价工作台')}
         eyebrow={t('Pricing', '定价')}
         description={t(
-          'One home for P12–P15 pricing configuration: base/floor prices, customer tiers, limited-time promotions, floor-price exceptions, engine quote preview and append-only policy history. All amounts are integer USD cents; the server is the authority for pricing, approval, step-up and history.',
-          'P12–P15 定价配置统一入口：基础价/底价、客户等级、限时促销、低价例外、引擎试算与只追加策略历史。所有金额以整数美分计；价格、审批、再次验证与历史均以服务端为准。'
+          'One home for P12–P15 pricing configuration: base/floor prices, customer tiers, limited-time promotions, floor-price exceptions, engine quote preview and append-only policy history. All amounts are integer USD cents; the server is the authority for pricing, approval, step-up and history. Orders now use this engine: automatic tier/promotion prices below the floor fall back to the base price (blockedPolicy) unless a scoped exception applies, manual below-floor prices need a BELOW_FLOOR approval from the highest administrator, and confirmed snapshots never change when configuration changes.',
+          'P12–P15 定价配置统一入口：基础价/底价、客户等级、限时促销、低价例外、引擎试算与只追加策略历史。所有金额以整数美分计；价格、审批、再次验证与历史均以服务端为准。订单现已接入该引擎：自动等级/促销价低于底价时回退基础价（blockedPolicy，除非命中限定范围例外）；人工低于底价需最高管理员的 BELOW_FLOOR 审批；已确认快照不随配置变化。'
         )}
         meta={
           <>
@@ -311,8 +313,8 @@ const QuotePreviewPanel: React.FC = () => {
       <SectionCard
         title={t('Engine quote preview', '引擎价格试算')}
         description={t(
-          'Read-only preview of the unified pricing engine for a customer company and selected SKUs (base price → tier discount → promotion → floor / exception checks). It does not create orders, reservations, quotes or snapshots; order/cart integration for P15 is still being wired by the backend, so order-side prices may still follow the 4B-05 reference-price flow.',
-          '按客户企业与所选 SKU 只读试算统一价格引擎（基础价 → 等级折扣 → 促销 → 底价/例外校验）。不会创建订单、预留、报价或快照；P15 的订单/购物车接入仍由后端推进中，订单侧价格可能仍沿用 4B-05 参考价口径。'
+          'Read-only preview of the unified pricing engine for a customer company and selected SKUs (base price → tier discount → promotion → floor / exception checks). It does not create orders, reservations, quotes or snapshots. Plans, cart/order submission and confirmation use the same engine and record an immutable pricing snapshot; a blocked automatic price falls back to the base price (blockedPolicy) in orders instead of selling below the floor.',
+          '按客户企业与所选 SKU 只读试算统一价格引擎（基础价 → 等级折扣 → 促销 → 底价/例外校验）。不会创建订单、预留、报价或快照。方案、购物车/下单与确认使用同一引擎并写入不可变价格快照；订单中自动价被底价阻断时回退基础价（blockedPolicy），不会低于底价成交。'
         )}
         testId="pricing-quote-card"
       >
@@ -457,8 +459,32 @@ const QuotePreviewPanel: React.FC = () => {
                 </div>
                 <ul className="space-y-2">
                   {(result.quotes ?? []).map(entry => {
-                    const quote = entry.quote;
+                    const quote = entry.quote as PricingQuoteSku['quote'] & {
+                      priceSource?: string;
+                      baseUnitPriceCents?: number;
+                      floorPriceCents?: number | null;
+                      tier?: { tierId?: string; discountBps?: number } | null;
+                      tierUnitPriceCents?: number | null;
+                      promotion?: {
+                        id?: string;
+                        promotionUnitPriceCents?: number;
+                        stackWithTier?: boolean;
+                      } | null;
+                      promotionUnitPriceCents?: number | null;
+                      discountCents?: number;
+                      discountBps?: number;
+                      floorRequiredException?: boolean;
+                      matchedExceptionId?: string | null;
+                    };
                     const blocked = quote.status === 'blocked';
+                    const source = normalisePriceSource(quote.priceSource ?? quote.source);
+                    const tierBps = quote.tier?.discountBps ?? null;
+                    const promotionId = quote.promotion?.id ?? null;
+                    const promotionPrice =
+                      quote.promotion?.promotionUnitPriceCents ??
+                      quote.promotionUnitPriceCents ??
+                      null;
+                    const floorCents = quote.floorPriceCents ?? null;
                     return (
                       <li
                         key={entry.skuId}
@@ -475,10 +501,12 @@ const QuotePreviewPanel: React.FC = () => {
                             language={language}
                             testId={`pricing-quote-status-${entry.skuCode}`}
                           />
-                          {quote.source && (
-                            <span className="rounded-full border border-slate-200 bg-white px-1.5 py-0.5 text-[9px] font-bold text-slate-600">
-                              {quote.source}
-                            </span>
+                          {source && (
+                            <PriceSourceBadge
+                              source={source}
+                              language={language}
+                              testId={`pricing-quote-source-${entry.skuCode}`}
+                            />
                           )}
                           <span className="ml-auto font-mono text-sm font-extrabold">
                             {quote.unitPriceCents !== null && quote.unitPriceCents !== undefined
@@ -488,12 +516,67 @@ const QuotePreviewPanel: React.FC = () => {
                                 : '—'}
                           </span>
                         </div>
+                        <div
+                          className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-slate-600"
+                          data-testid={`pricing-quote-breakdown-${entry.skuCode}`}
+                        >
+                          {typeof quote.baseUnitPriceCents === 'number' && (
+                            <span>
+                              {t('Base', '基础价')} {usd(quote.baseUnitPriceCents)}
+                            </span>
+                          )}
+                          {tierBps !== null && tierBps > 0 && (
+                            <span data-testid={`pricing-quote-tier-${entry.skuCode}`}>
+                              {t('Tier discount', '等级折扣')} -{(tierBps / 100).toFixed(2)}%
+                              {typeof quote.tierUnitPriceCents === 'number'
+                                ? ` → ${usd(quote.tierUnitPriceCents)}`
+                                : ''}
+                            </span>
+                          )}
+                          {promotionId && (
+                            <span data-testid={`pricing-quote-promotion-${entry.skuCode}`}>
+                              {t('Promotion', '促销')} {promotionId.slice(0, 8)}
+                              {promotionPrice !== null ? ` → ${usd(promotionPrice)}` : ''}
+                            </span>
+                          )}
+                          {floorCents !== null && (
+                            <span data-testid={`pricing-quote-floor-${entry.skuCode}`}>
+                              {t('Floor', '底价')} {usd(floorCents)}
+                            </span>
+                          )}
+                          {quote.matchedExceptionId && (
+                            <span
+                              className="font-semibold text-emerald-700"
+                              data-testid={`pricing-quote-exception-${entry.skuCode}`}
+                            >
+                              {t('Floor exception', '低价例外')} {quote.matchedExceptionId.slice(0, 8)}
+                            </span>
+                          )}
+                          {typeof quote.discountCents === 'number' && quote.discountCents > 0 && (
+                            <span>
+                              {t('You save', '优惠')} {usd(quote.discountCents)}
+                            </span>
+                          )}
+                          {!blocked && quote.unitPriceCents !== null && quote.unitPriceCents !== undefined && (
+                            <span className="font-semibold text-slate-800">
+                              {t('Effective', '有效价')} {usd(quote.unitPriceCents)}
+                            </span>
+                          )}
+                        </div>
                         {blocked && Array.isArray(quote.blockers) && quote.blockers.length > 0 && (
                           <ul className="mt-1.5 space-y-1" data-testid={`pricing-quote-blockers-${entry.skuCode}`}>
                             {quote.blockers.map((blocker, index) => (
                               <li key={index} className="text-[11px] font-semibold text-rose-800">
                                 <code className="font-mono text-[10px]">{blocker.code}</code>
                                 {blocker.message ? ` · ${blocker.message}` : ''}
+                                {blocker.code === 'below_floor_price' && (
+                                  <div className="mt-0.5 font-normal text-rose-700">
+                                    {t(
+                                      'Orders fall back to the base price (blockedPolicy) instead of selling below the floor; raise the price, create a scoped exception, or — for a manual below-floor price — request a BELOW_FLOOR approval from the highest administrator.',
+                                      '订单会回退基础价（blockedPolicy）而不会低于底价成交；可提高价格、创建限定范围例外，或（人工低于底价时）向最高管理员申请 BELOW_FLOOR 审批。'
+                                    )}
+                                  </div>
+                                )}
                               </li>
                             ))}
                           </ul>
@@ -501,8 +584,8 @@ const QuotePreviewPanel: React.FC = () => {
                         {blocked && (
                           <p className="mt-1 text-[10px] text-rose-800">
                             {t(
-                              'Below-floor prices require a strictly scoped, time-limited floor exception approved by the highest administrator. Re-check the floor/exception configuration before confirming.',
-                              '低于底价成交需要最高管理员批准的严格限定范围与期限的低价例外；确认前请核对底价/例外配置。'
+                              'Below-floor prices require a strictly scoped, time-limited floor exception approved by the highest administrator (or a manual BELOW_FLOOR approval on a plan). Orders never fall back to 4B-05 here: automatic blocked prices fall back to the base price with blockedPolicy=true; confirmation re-validates floor/exceptions and the pricing snapshot.',
+                              '低于底价成交需要最高管理员批准的严格限定范围与期限的低价例外（或方案上的人工 BELOW_FLOOR 审批）。自动价被阻断时订单回退基础价并标记 blockedPolicy=true；确认时会重新校验底价/例外与价格快照。'
                             )}
                           </p>
                         )}

@@ -184,15 +184,21 @@ export async function getAnalyticsOverview(
     [auth.user.id, all, period.fromTimestamp, period.toTimestamp]
   );
 
+  // Confirmed goods amount: final lines of orders confirmed in [from, to).
+  // Uses orders.confirmed_at (+ final_total_cents) so the definition matches
+  // the SKU/customer reports and needs no confirmation-chain join.
   const confirmed = await pool.query<{ goods: string; total: string }>(
-    `SELECT COALESCE(SUM(ofl.line_total_cents), 0)::text AS goods,
-            COALESCE(SUM(oc.total_cents), 0)::text AS total
-     FROM order_confirmations oc
-     JOIN orders o ON o.id = oc.order_id
-     JOIN customer_companies c ON c.id = o.company_id
-     LEFT JOIN order_final_lines ofl ON ofl.order_id = o.id
-     WHERE ${scopeOrders}
-       AND oc.confirmed_at >= $3::timestamptz AND oc.confirmed_at < $4::timestamptz`,
+    `SELECT COALESCE(SUM(goods), 0)::text AS goods, COALESCE(SUM(total), 0)::text AS total
+     FROM (
+       SELECT COALESCE((SELECT SUM(ofl.line_total_cents) FROM order_final_lines ofl WHERE ofl.order_id = o.id), 0) AS goods,
+              COALESCE(o.final_total_cents, o.reference_total_cents) AS total
+       FROM orders o
+       JOIN customer_companies c ON c.id = o.company_id
+       WHERE o.soft_deleted_at IS NULL AND o.archived_at IS NULL
+         AND o.confirmed_at IS NOT NULL
+         AND ${scopeOrders}
+         AND o.confirmed_at >= $3::timestamptz AND o.confirmed_at < $4::timestamptz
+     ) confirmed_orders`,
     [auth.user.id, all, period.fromTimestamp, period.toTimestamp]
   );
 

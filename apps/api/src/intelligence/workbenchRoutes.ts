@@ -9,7 +9,7 @@
  * likewise `GET /api/admin/todos` and `GET /api/admin/workbench`.
  */
 
-import { Router, type Request } from 'express';
+import { Router, type NextFunction, type Request, type Response } from 'express';
 import { requireAuth, requirePermission, requireUserType } from '../auth/session.js';
 import type { AuthConfig } from '../auth/types.js';
 import type { DbPool } from '../db/pool.js';
@@ -77,34 +77,38 @@ function workbenchHandler(
 
 export function createSalesWorkbenchRouter(pool: DbPool, config: AuthConfig): Router {
   const router = Router();
-  router.use(
+  // Mounted at the broad `/api/sales` prefix: keep the permission guard on the
+  // two workbench routes only so low-permission roles are not blocked from
+  // later `/api/sales/*` routers (finance, warehouse, orders, generic sales).
+  const guard = [
     requireAuth(pool, config),
     requireUserType('internal'),
     requirePermission('notifications.read'),
-    (_req, res, next) => {
+    (_req: Request, res: Response, next: NextFunction) => {
       noStore(res);
       next();
-    }
-  );
+    },
+  ];
   const handler = workbenchHandler(pool, config, { mode: 'sales' });
-  router.get('/todos', handler);
-  router.get('/workbench', handler);
+  router.get('/todos', ...guard, handler);
+  router.get('/workbench', ...guard, handler);
   return router;
 }
 
 export function createAdminWorkbenchRouter(pool: DbPool, config: AuthConfig): Router {
   const router = Router();
-  router.use(
+  // Mounted at `/api/admin`; per-route guard only (see sales router comment).
+  const guard = [
     requireAuth(pool, config),
     requireUserType('internal'),
     requirePermission('notifications.read'),
-    (_req, res, next) => {
+    (_req: Request, res: Response, next: NextFunction) => {
       noStore(res);
       next();
-    }
-  );
+    },
+  ];
   const handler = workbenchHandler(pool, config, { mode: 'admin' });
-  router.get('/todos', handler);
-  router.get('/workbench', handler);
+  router.get('/todos', ...guard, handler);
+  router.get('/workbench', ...guard, handler);
   return router;
 }

@@ -1,207 +1,199 @@
-# AOKING Direct V1.0 · 独立安全复核与负向验证（P09 / P11 / P18–P23）
+# AOKING Direct V1.0 · RC 独立安全复核与负向验证（task-31 · RC 最终版）
 
-> **任务**：task-23（独立安全复核，P09/P11/P18–P23）· 审核人：`security`（固定安全审核工程师）
-> **审核对象**：`feat/aoking-direct-v1-complete`；首轮 HEAD `39d6785`（含 `32bea53` P09–P11、`39d6785` P12–P38 集成），第二轮为 HEAD `22b5353` + 工作树 H-1 修复（`auth/mfaService.ts`、`db/provision-runtime-role.ts`、`security/stepUp.ts`）；**最终状态见 §0**
-> **时间**：2026-12-15 11:08–11:45 PT（时间盒 11:25 PT；本报告在时间盒后约 20 分钟落盘）
-> **方式**：只读静态审查 + 独立集成测试复跑（隔离测试库 55433）+ 独立 runtime DB 权限探针。**未修改业务源码/共享测试/迁移；未 commit/push；未触碰 8087/8088/55489/55490/55491。** 临时探针脚本已删除，仅保留本报告。
-> **环境**：PostgreSQL 16.4 容器 `akdv1-devtest-db-test-1`@127.0.0.1:55433（`aoking_test/aoking_direct_test`）；测试会 DROP/CREATE schema，故 55433 当前 schema 为最后一次测试后的状态，其他成员复跑前请先 migrate/重置。
-
----
-
-## 0. 第二轮复核更新（H-1 修复验证与最终结论，2026-12-15 11:55 PT）
-
-> 首轮复核对象为 HEAD `39d6785`；Lead 随后提交文档/状态 `22b5353` 并完成 H-1 的 MFA 部分修复（工作树 `apps/api/src/auth/mfaService.ts`、`apps/api/src/db/provision-runtime-role.ts`、`apps/api/src/security/stepUp.ts` 修改）。以下为对**当前工作树（HEAD `22b5353` + 上述修复）**的二次独立验证与最终状态；§2–§6 的首轮记录保留为历史，与本节的最终状态不一致处以本节为准。
-
-### 0.1 H-1 状态：**MFA 部分已修复并独立验证；finance/delete 绑定列风险保留为残留**
-
-- **修复核对**：
-  - `apps/api/src/db/provision-runtime-role.ts:73-77`：`mfa_enrollments` 的 runtime UPDATE 仅保留 `status, last_used_step, verified_at, revoked_at, revoked_by_user_id, revoke_reason, updated_at`；`secret_ciphertext`/`secret_key_version` 已移除（INSERT-only）。
-  - `apps/api/src/auth/mfaService.ts:282-340`：`startMfaEnrollment` 对旧 PENDING 行仅做状态撤销（`REVOKED`）并 INSERT 新的 PENDING 行；ACTIVE secret 不再被改写。
-- **独立实测（重新 migrate 55433：14 applied；provisionRuntimeRole 临时角色直连）**：
-  ```text
-  DENIED  : UPDATE mfa secret_ciphertext (H-1 fix) | permission denied for table mfa_enrollments
-  DENIED  : UPDATE mfa secret_key_version (H-1 fix) | permission denied for table mfa_enrollments
-  ALLOWED : UPDATE mfa last_used_step (needed) | rowCount= 0
-  ALLOWED : UPDATE mfa status (needed) | rowCount= 0
-  ALLOWED : UPDATE refund approval_step_up_challenge_id (residual) | rowCount= 0
-  ALLOWED : UPDATE reversal approval_step_up_challenge_id (residual) | rowCount= 0
-  ALLOWED : UPDATE order_delete step_up_challenge_id (residual) | rowCount= 0
-  DENIED  : UPDATE audit_logs (must deny) | permission denied for table audit_logs
-  DENIED  : DELETE audit_logs (must deny) | permission denied for table audit_logs
-  DENIED  : DDL CREATE TABLE (must deny) | permission denied for schema public
-  DENIED  : UPDATE inventory reserved (must deny) | permission denied for table inventory_balances
-  ```
-- **回归（修复后独立复跑）**：`p09Security` 11/11、`p10Rbac` 3/3、`p11Orders` 2/2、`finance` 13/13，合计 **29/29 通过（14.12s）**（命令：`NODE_ENV=test TEST_DATABASE_DESTRUCTIVE=yes TEST_DATABASE_URL=…:55433/aoking_direct_test npx vitest run --config vitest.integration.config.ts apps/api/tests/integration/p09Security.test.ts apps/api/tests/integration/p10Rbac.test.ts apps/api/tests/integration/p11Orders.test.ts apps/api/tests/integration/finance.test.ts`）。
-- **残留（中，后续；Lead 已确认）**：runtime 仍可 UPDATE `refund_requests.approval_step_up_challenge_id`、`finance_reversals.approval_step_up_challenge_id`、`order_delete_requests.step_up_challenge_id`（探针 `ALLOWED`，测试用 `WHERE false`，rowCount=0）。应用层状态机/step-up 校验仍阻止未授权业务变更（已通过 13 个财务/2 个 P11 测试），但审批/step-up 审计绑定列的最小权限未收紧；建议后续加“仅 NULL→非 NULL 且匹配已消费 challenge”的触发器/约束，或拆出受控函数，并补 runtime 负向断言。**不再作为 open high；记为 medium residual。**
-
-### 0.2 H-2 状态：**确认为当前范围缺口，已登记，不宣称完成**
-
-- Lead 确认 P11 管理员代操作为当前范围缺口，已如实写入：`DEVELOPMENT_STATUS.md:36`、`docs/v1/IMPLEMENTATION_STATUS.md:39,74`、`docs/v1/PR_READINESS.md:10,20,40`、`docs/v1/PR_BODY.md`。
-- 复核确认：无路由/服务消费 `ORDER_ADMIN_OPERATE`；`orders.operate_on_behalf` 仅权限/审计契约预留；P11 逻辑删除/归档与买方授权独立复跑通过（2/2）。**不作为未修复高优安全缺陷；作为范围/验收缺口保持开放记录，不能宣称 P11 代操作完成。**
-
-### 0.3 其他残留与未验证（最终）
-
-- **中残留（未在本轮修复，Lead 已确认记后续）**：M-1 审计无集中脱敏（`security/audit.ts:14-16,84-120` 仅约定；已跑流程无密钥/OTP/令牌入库）；M-2 preflight 未校验 `TRUST_PROXY`/镜像 digest/密钥熵（overlay `TRUST_PROXY: "1"` 已硬编码缓解；`keys.ts:43-54` 运行时熵检查拒启）；旧 `deploy/*.example` 收敛；runtime DB 角色启动断言（PR_READINESS 已列）未在本轮复核。
-- **未验证（不变）**：真实浏览器 E2E、真实企业微信/WS/SMTP/外部探活、SSRF 实际出站、P35 归档检索、P36 加密异地/小时级恢复演练、P12–P15 全量负向、图片/Excel 批量、P30/P31 导出全量、真实部署/HTTPS 验收（详见 §5）。
-- **最终判定**：**阻断 0；开放高危 0**（H-1 MFA 已修并验证；H-2 为已登记范围缺口）；**中残留**：finance/delete binding 列最小权限、审计集中脱敏、preflight/旧配置；**通过**：P09、P10、P11 逻辑删除与买方授权、P18–P23 财务、通知转交/深链接主场景、runtime DDL/审计改删/预留/不可变证据拒绝；**未验证**见表。
+> **任务**：task-31（安全残留修复 + 新功能独立复核 + RC 安全结论）· 审核人：`security`（固定安全审核工程师）
+> **审核对象**：`feat/aoking-direct-v1-complete`。起点 HEAD `02d118a`；安全修复随 `3ec8c35` 提交（含 015、审计脱敏、CSRF/413、runtime guard、preflight/deploy 收敛、P15–P13 接线）；**工作树快照（2026-12-16 06:25 PT）= HEAD `3ec8c35` + 未提交 RC 集成 WIP**（P11 代操作、P24–P29、P30–P35、通知外部 worker、Test Kit v2 等，由 backend-core/backend-intel/QA 持续落盘，Lead 统一提交）。
+> **方式**：只读静态审查 + 独立负向/集成测试（隔离测试库 `akdv1-devtest-db-test-1`@127.0.0.1:55433）+ runtime 角色直连 SQL 探针 + preflight/CLI 负向执行。**不修改业务实现；不 commit/push；未触碰 8087/8088/55489/55490/55491；未访问真实外部通道。** 本轮授权修改文件见 §7。
+> **测试环境**：PostgreSQL 16.4，`aoking_test/aoking_direct_test`（55433）；`db.test`/集成测试按既有约定 DROP/CREATE schema。复核结束已重新 migrate（`0 applied, 15 skipped`；`schema_migrations=15`，最新 `015_security_hardening.sql`，`schema_version=v1.0`）。
 
 ---
 
-## 1. 结论摘要（首轮记录，最终状态见 §0）
+## 0. RC 最终结论（安全侧 Go/No-Go 意见）
 
-- **未发现阻断级的认证/step-up 绕过或跨租户越权**。P09 的 pending/legacy 会话门禁、TOTP 重放、恢复码双花、step-up 账户/会话/动作/目标绑定、事务回滚、30m/12h 轮询不续期均经独立复跑通过；P10/P11/财务/通知的越权、SoD、转交隔离、导出测试也通过。
-- **高优先问题 2 项**：
-  1. **H-1（运行时最小权限缺陷，实测可复现）**：runtime 角色可 `UPDATE mfa_enrollments.secret_ciphertext`（探针实测 `ALLOWED rowCount=4`）与 `secret_key_version`，可一键清空/篡改全部 TOTP secret → 全员 MFA 锁定/DoS；同角色还可 UPDATE `refund_requests` / `finance_reversals` 的 `approval_step_up_challenge_id` 等审批/step-up 绑定列。AES-GCM/AAD 阻止伪造与跨用户复用，但最小权限不达标（`apps/api/src/db/provision-runtime-role.ts:73-74,113-117`）。
-  2. **H-2（P11 交付/验收缺口）**：**管理员代操作（R02 特权代操作）未实现/未测试**。全仓仅 `security/stepUp.ts:100` 注册 `ORDER_ADMIN_OPERATE`、`migrations/011:947,971,992` 定义 `orders.operate_on_behalf` 权限、`fulfillment/shared.ts:186` 将其并入 read-all；**无任何路由/服务消费该 step-up action**；`p11Orders.test.ts` 仅 2 例（逻辑删除/归档、多确认账户），无代操作用例。不能宣称 P11 代操作完成。
-- **中/低残留 3 项**：M-1 审计无集中脱敏（仅约定）；M-2 P37 preflight 未校验 `TRUST_PROXY`/镜像 digest/密钥熵（overlay 已硬编码缓解）；L-1 旧 `deploy/*.example` 与新生产配置并存、未独立覆盖 E2E/真实外部通道/恢复演练。
-- **总体判定**：P09/P18–P23 核心安全控制 **通过独立复跑**；H-1 建议 RC 前修复（runtime 列级授权最小化 + 负向测试），H-2 请 Lead 确认是否范围裁剪或补实现；其余为加固/门禁项。无阻塞当前继续验证的 P0 泄露。
+**安全判定：有条件通过（Conditional Go）；已验证范围内阻断 0、开放高危 0。**
+
+- **本轮已关闭**：原 H-1（MFA 列级 UPDATE 过宽）与 H-2（P11 代操作缺口）、M-1（审计无集中脱敏）、M-2（preflight 校验不完整）、L-1（旧 `deploy/*.example` 并存）；**新发现并已闭环**：维护模式守卫未挂载（`maintenanceGuard` 已由 Lead 挂到 `apps/api/src/app.ts:118`，独立测试 4/4 通过）；**P11 代操作已落地**（独立负向 `p11ProxySecurity` 4/4 + owner 正向/边界 `p11AdminProxy` 3/3 + `p11Orders` 2/2，共 9 例通过）；**P15 定价链路、P24–P29、P30–P35、Test Kit v2 守卫均经独立复核**。
+- **未发现新的安全阻断或开放高危**：P11 代操作无绕过金额/库存/状态/验收/租户、买方接受被显式禁止；BELOW_FLOOR 仅最高管理员 + step-up + 确认/验收复验；PDF/模板/导出/Webhook/Test Kit 的注入、公式注入、SSRF、生产禁用与凭据保护经负向测试通过；审计脱敏、绑定列触发器、CSRF 同源/签名、413、runtime 启动断言与最小权限经实测通过。
+- **合并前条件（非安全阻断；需 Lead/QA 收口）**：
+  1. **全量集成套件在收敛后的工作树全绿**（本轮安静复跑 15 文件 119/119；`p11AdminProxy` 3/3、`p29AnomaliesConcurrency` 2/2、`p30P35` 8/8、`p13TierLifecycle` 单独 3/3 复跑通过；最终 23 文件全量一次跑为 22/23、218/220，唯一失败 `p13TierLifecycle` 2 例在其单独复跑通过，判定为 WIP/共享库竞态，须由 Lead 在收敛后复跑全绿）；任何稳定失败须归零后再合并。
+  2. **QA 真实浏览器 E2E / QA 栈回归**：CSRF 已改为服务端签名令牌 + Origin/Host + Sec-Fetch-Site（非生产保留 legacy 测试夹具）；`authRbac`/`notifications`/`pricingV1`/`catalogV1`/`orderConfirmation` 等 API 集成已通过，但**浏览器端与 QA 栈需在提交后复跑**；`015` 在 QA 栈上的自动应用需 QA 确认（55433 已应用并幂等；CI/Compose 由 `migrate` 动态应用）。
+  3. **Test Kit v2**：守卫/生产禁用/凭据/破坏性操作保护已独立验证（6/6）；**完整 install → verify → uninstall/retire 的隔离栈演练与 `TEST_KIT_V2.md` 证据由 QA/Lead 提供**（本轮未运行会改动栈的 install/retire）。
+  4. **生产 preflight**：正/负例 9/9 通过；CI 合成配置已更新（干净提交下生成 `RELEASE_MANIFEST`）；**真实 `.env.production` 与 GitHub Actions 实际执行需 Lead/Owner 确认**（本地脏树无法生成 `dirty=false` 的 manifest，已用真实生成器输出+模拟 clean 验证）。
+  5. **Owner/环境门禁不变**：真实企业微信/SMTP/WS 外发（当前 stub/显式禁用，不发真实消息）、异地加密备份与恢复演练、真实域名/DNS/TLS、审计归档检索、真实客户试运行。
+- **Go/No-Go 意见**：**安全侧 Go（附上述条件）**。若合并时 P11 代操作、P30–P35 或 Test Kit 的最终提交与本快照不一致、或全量/E2E 出现失败，则对应范围应降级为未验证并暂缓宣布完成；当前不存在需安全侧否决的未修复高危。
 
 ---
 
-## 2. 独立验证结果（逐项）
+## 1. 本轮安全修复交付与验证（①–⑤，E/F/G）
 
-| # | 复核项 | 结论 | 证据（独立执行/静态） |
+| 项 | 内容 | 证据（文件:行） | 独立验证 |
 |---|---|---|---|
-| 1 | P09 pending / legacy 会话门禁（所有业务 API 默认拒绝） | **通过** | `p09Security.test.ts` 独立复跑：`fails closed: password-only and legacy internal sessions cannot reach any business API`；静态：`auth/session.ts` `requireAuth` 默认 `allowMfaIncomplete=false`，仅 `auth/routes.ts:78` 用 `authFlowRequired`；`computeMfaInfo` 要求 active 登记 + `mfa_verified_at` + 非 pending，不信任旧 `mfa_pending=false`；全部业务路由（finance/orders/sales/admin/pricing/notifications/analytics/intelligence/inventory/catalog/cart/media/companies/ops）均用 `requireAuth(pool, config)`。 |
-| 2 | 真实 TOTP 绑定/验证、重放与并发 | **通过** | `p09Security.test.ts`：`enrolls a real TOTP secret... enforces replay + one-time recovery`；`rejects concurrent TOTP replay and concurrent recovery-code double spend (one winner)`；静态：`auth/mfaSecondFactor.ts:73-121` `FOR UPDATE` 登记行 + `last_used_step < newStep` CAS + `rowCount=1`，与登录/step-up 同事务。 |
-| 3 | 恢复码一次性/并发/哈希 | **通过** | 同上并发测试；`mfaSecondFactor.ts:123-160` 以 `code_hash` + `used_at IS NULL AND revoked_at IS NULL` CAS；仅存 scrypt 哈希；p09 审计测试验证无明文。 |
-| 4 | step-up 签发与绑定（账户/会话/action/target/params） | **通过** | `p09Security.test.ts`：`issues step-up only after password + second factor...`、`binds step-up to the acting account/session and rolls back consumption when business change fails`；`finance/routes.ts:455-483,518-546` 退款/冲销审批/执行均包 `runHighRiskWithStepUpAudit`；`refunds.ts` 执行 `params:{amountCents}` 且强制与批准金额一致；`reversals.ts` 绑定 targetType/targetId；`orders/routes.ts:331-359`、`admin/routes.ts:928-947` 删除/审批绑定 ORDER_DELETE；`admin/orderDeleteService.ts:573-579` 自批禁止、`:640-641` 直删仅 admin。 |
-| 5 | step-up 一次性消费/重放/回滚 | **通过** | p09 并发与回滚测试通过；静态：`security/stepUpService.ts` 事务内 `consumeStepUpInTransaction`；`step_up_challenges` 仅允许 `status/consumed_at/consumed_action` 更新（`provision-runtime-role.ts:76`）。 |
-| 6 | 会话 30m/12h、轮询不续期、absolute 上限 | **通过** | p09 `applies 30-minute idle / 12-hour absolute DB-clock sessions, ignores polling and caps activity at absolute`；静态：`auth/session.ts` `isActivityRequest` 仅 unsafe 方法或显式 `x-aoking-activity: user` 续期（GET 轮询/心跳不续），`findSession` 仅 `activity===true` 才延长且 `LEAST(..., absolute_expires_at)`；`env.ts:115-116` 生产上限 0.5/12；`prod-preflight.mjs:128-139` 校验。 |
-| 7 | 12/15 密码策略、弱口令、客户自愿/内部强制 | **通过** | p09 两条测试通过（`enforces 12/15 password policy by effective MFA status and blocks weak passwords`；`supports customer voluntary 2FA enable/verify/disable with 15-character rule; internal cannot disable`）。 |
-| 8 | 会话列表/撤销/停用/重置撤会话 | **通过** | p09 `lists and revokes own sessions, and revokes other sessions immediately`；p10 员工停用/重置/角色撤销测试通过；静态：`companies/service.ts`、`admin/employeeService.ts`、`admin/accessService.ts` 撤会话。 |
-| 9 | MFA 限流与审计无密钥 | **通过（既有流程）** | p09 `rate-limits failed MFA verification attempts and audits without revealing secrets` 通过；`security/audit.ts` 字段含 actor/role/session/request/ip hash/step-up 引用；**但无集中脱敏器（M-1）**。 |
-| 10 | P10 RBAC/员工/客户申请/转交；最后管理员保护 | **通过** | `p10Rbac.test.ts` 3/3 通过；静态：`admin/employeeService.ts:345-357` 停用最后管理员拒绝；`admin/accessService.ts:391-396` 移除最后 admin 角色拒绝、`:421-422` 去 admin 角色时清 admin-only 直授权限、`:860-861` admin 角色权限不可变；`p09`/`p10` 测试含经理不可提权。 |
-| 11 | P11 逻辑删除/归档、事实保留、自批/step-up、深链接 | **通过** | `p11Orders.test.ts` 2/2 通过（请求/审批/执行/保留事实/历史范围）；静态：`admin/orderDeleteService.ts` 状态/财务/库存前置校验、`archive_only`、自批禁止、直删仅 admin+step-up、审计/通知/幂等；`notifications.test.ts` 含转交隐藏/待发重解析。 |
-| 12 | P11 管理员代操作（R02 特权代操作） | **失败/未实现（H-2）** | 全仓 grep：`ORDER_ADMIN_OPERATE` 仅 `security/stepUp.ts:100`；`orders.operate_on_behalf` 仅 `migrations/011:947,971,992` 与 `fulfillment/shared.ts:186`；无路由/服务消费；`p11Orders.test.ts` 无代操作用例。权限/审计字段（`on_behalf_of_user_id`）就绪但无入口。 |
-| 13 | P18–P23 财务授权/越权/金额/step-up/幂等/导出 | **通过** | `finance.test.ts` 13/13 通过；静态：`finance/routes.ts:130-173` 内部路由 `requireAuth+requireUserType('internal')+CSRF+no-store`，customer 路由 `:740+` 独立且 `requireUserType('customer')`；权限按 `finance.read/receipt.write/reconcile/refund.*/reversal.*/export` 细分；退款审批/执行、冲销审批/执行均有 step-up；退款执行强制金额=批准金额；导出权限/范围/列白名单/公式注入/XLSX/幂等/私有下载（测试）；`finance/refunds.ts`/`reversals.ts` 金额/幂等/冲销追加不覆盖原记录。 |
-| 14 | runtime DB 最小权限（新表，独立探针） | **部分失败（H-1）** | 以 `provisionRuntimeRole` 创建临时角色并直连 55433 实测：DDL CREATE/ALTER、`audit_logs` UPDATE/DELETE、`inventory_balances.reserved` UPDATE、`order_confirmations` UPDATE/DELETE、`refund_requests` DELETE、`mfa_recovery_codes` DELETE **全部 DENIED**；`INSERT/SELECT audit_logs`、`SELECT receipts` 允许（符合设计）；**但 `UPDATE mfa_enrollments SET secret_ciphertext='x'` ALLOWED（rowCount=4）**，`UPDATE refund_requests SET approval_step_up_challenge_id=NULL` 权限允许（rowCount 0 因 WHERE false）。详见 §3 H-1。 |
-| 15 | 审计无密钥/无敏感泄露 | **通过（已测流程）+ 中危残留（M-1）** | p09 限流/审计测试、finance 导出/审计测试、p10/p11 测试通过；未在已跑流程的审计/日志中发现口令/TOTP/恢复码/step-up token（测试断言 + 输出无泄露；仅 `finance` 故障注入测试故意打印 `Unhandled API error: error` 名称，无敏感值）。但 `security/audit.ts:14-16,84-120` 无集中 redactor/键白名单，依赖调用方；`audit/audit.ts:19-35` 旧 writer 亦无。属未来调用方误用风险（中）。 |
-| 16 | 深链接/通知转交隔离/未读 | **通过（通知测试）** | `notifications.test.ts` 13/13 通过，含 `reassignment hides old notifications and re-resolves pending outbox to the new owner`、强制/可选偏好、死信、旧通知 drain、P33/P34 配置掩码；静态：`notifications/routes.ts` 内部 `notifications.read`、客户 `requireUserType('customer')`；具体每个深链接路由未逐端点人工遍历（见 §5 未验证）。 |
-| 17 | P37 fail-closed/preflight | **通过（核心）+ 残留（M-2）** | `node scripts/v1/prod-preflight.mjs .env.production.example` → exit 1，7 项（DOMAIN/DB 占位符/URL 占位符/密钥格式/占位符）；静态：`env.ts:92,94-96,115-116` 启动加载 `SECURITY_ENCRYPTION_KEY`、生产 COOKIE_SECURE 强制、内部 idle 上限 0.5/absolute 12；`keys.ts:43-54` 32B/熵检查；`deploy/docker-compose.production.yml:18-24,29` 硬编码 Secure/TRUST_PROXY=1/idle/密钥注入/Real 构建；`Dockerfile.web`/`App.tsx` Real-only fail-closed；`scripts/v1/prod-preflight.mjs` 校验 Real/会话/角色/密钥/占位符/overlay/Caddyfile。**缺口**：未校验 `TRUST_PROXY`（overlay 已硬编码 1 缓解）、未校验镜像 digest/发布清单、密钥仅长度+占位符（全零 32B 过 preflight，运行时熵检查拒绝）、外部/异地/备份密钥仅 warning（Owner 门禁）。 |
-| 18 | 旧生产配置/文档一致性 | **中/低残留** | `deploy/docker-compose.production.example.yml`、`deploy/Caddyfile.production.example` 仍存在；需确认是否废弃/更新文档引用（未逐份比对）。 |
-
-**独立命令与结果（真实输出摘要）**
-
-```text
-# P09 独立复跑（隔离测试库 55433）
-NODE_ENV=test TEST_DATABASE_DESTRUCTIVE=yes \
-TEST_DATABASE_URL=postgres://aoking_test:***@127.0.0.1:55433/aoking_direct_test \
-npx vitest run --config vitest.integration.config.ts apps/api/tests/integration/p09Security.test.ts
-=> Test Files 1 passed (1); Tests 11 passed (11); Duration 4.50s
-
-# P10/P11/财务/通知 独立复跑
-... p10Rbac.test.ts p11Orders.test.ts finance.test.ts notifications.test.ts
-=> Test Files 4 passed (4); Tests 31 passed (31); Duration 13.20s
-   （finance 13、p10 3、p11 2、notifications 13；stderr 仅故障注入用例的通用 500 日志与 pg 弃用警告）
-
-# runtime 探针（真实 provisionRuntimeRole + 临时 runtime 角色直连）
-=> DENIED : DDL CREATE TABLE | permission denied for schema public
-=> DENIED : DDL ALTER TABLE | must be owner of table audit_logs
-=> DENIED : UPDATE audit_logs | permission denied for table audit_logs
-=> DENIED : DELETE audit_logs | permission denied for table audit_logs
-=> DENIED : UPDATE inventory reserved | permission denied for table inventory_balances
-=> DENIED : DELETE mfa_recovery_codes | permission denied for table mfa_recovery_codes
-=> ALLOWED: UPDATE mfa_enrollments secret | rowCount= 4        <-- H-1
-=> ALLOWED: UPDATE step_up status | rowCount= 0                （允许状态列，符合设计）
-=> ALLOWED: INSERT audit_logs | rowCount= 1                    （append-only，符合设计）
-=> ALLOWED: SELECT audit_logs / SELECT receipts                （只读，符合设计）
-=> DENIED : DELETE/UPDATE order_confirmations；DELETE refund_requests
-=> ALLOWED: UPDATE refund_requests approval_step_up_challenge_id（rowCount 0，WHERE false；权限本身允许）
-临时角色已 DROP OWNED/DROP ROLE；探针 INSERT 的 SEC_PROBE 审计行已删除；探针修改的 4 行 mfa_enrollments 仅位于测试库 55433（随后测试/schema 重置；未触碰任何业务库）。
-
-# P37 preflight
-node scripts/v1/prod-preflight.mjs .env.production.example
-=> exit=1；7 issues（DOMAIN 示例/DB 占位符/URL 占位符/SECURITY_ENCRYPTION_KEY 格式+占位符）
-```
+| ① 审计集中脱敏（A/B） | `security/audit.ts` 新增键白名单/敏感键识别 + 值模式脱敏（password/TOTP/OTP/恢复码/token/CSRF/cookie/Authorization/API key/webhook key/私钥/银行账号/IBAN/bankReference/card/email；Bearer/JWT/otpauth/恢复码/IBAN/bank-ref/私钥/cookie 等值模式）；递归对象/数组（深度 8、节点 4000、数组 200、键 200、字符串 4000、循环 `[Circular]`）；`details`/`beforeData`/`afterData`/`reason` 全部经 `redactAuditRecord`；**按 Lead 裁决 A**：internal `actorLabel` 保留内部登录身份（staff email），非 internal 的 email 掩码；旧 `audit/audit.ts`、`orders/proxyAudit.ts` 均接同一 redactor；安全文本/通知日志复用 `redactSensitiveText`。 | `apps/api/src/security/audit.ts:135,174,269,290,343,383`；`apps/api/src/audit/audit.ts:4,31,35`；`apps/api/src/orders/proxyAudit.ts`（`redactAuditActorLabel/redactAuditRecord`） | `auditRedaction.test.ts` **7/7**：敏感键/嵌套/数组/循环/截断/自由文本（bank ref/email/JWT/otpauth/恢复码/IBAN/私钥）；DB 持久化扫描无明文；internal actorLabel 保留、外部 customer email 掩码、customer username 保留 |
+| ② 绑定列最小权限（C/D） | 新增 `015_security_hardening.sql`：`aoking_guard_step_up_binding()`（`SECURITY DEFINER`、`search_path=pg_catalog,public`、`REVOKE ALL FROM PUBLIC`）+ refund/reversal/order_delete 三个 `BEFORE INSERT OR UPDATE` 触发器；校验 `status='CONSUMED'`、`consumed_at`、`purpose` 与 `consumed_action` 同时匹配真实消费动作（`REFUND_APPROVE`/`REVERSAL_APPROVE`/`ORDER_DELETE`）、`internal_user_id` 与审批人/直删执行人一致；仅允许 NULL→非 NULL；已绑定禁回写/换值/改审批人；`NEW IS NOT DISTINCT FROM OLD` 放行；执行/直删的合法列变化放行。同步 `readiness.ts:4`（015；schema 仍 v1.0）、`db.test.ts`（清单+rowCount 15）、`orderNumberCompatibility.test.ts`（006→015）、`MIGRATIONS.md`（015 行/校验和 `ded8696e…`/说明）、`RC_RUNBOOK.md`（001–015/015 已应用）；001–014 未改。 | `apps/api/migrations/015_security_hardening.sql:38-151`；`apps/api/src/db/readiness.ts:4`；`apps/api/tests/integration/db.test.ts`、`orderNumberCompatibility.test.ts`；`docs/v1/MIGRATIONS.md`、`RC_RUNBOOK.md` | `stepUpBinding.test.ts` **6/6**（runtime/owner 合法审批/执行；拒 NULL 回写、换值、改 actor、错 action/未消费/错 actor/伪造；退款/冲销/删除/直删 INSERT）；`db.test` 6/6、`orderNumberCompatibility` 3/3；55433 `1 applied→0 applied/15 skipped` 幂等。**残留**：runtime 仍保留绑定列 UPDATE（触发器为纵深防御；见 §3 R-3） |
+| ③ preflight（G） | `prod-preflight.mjs` 增：`TRUST_PROXY`（env 非 1 拒；省略依赖 overlay pin 1）；`SECURITY_ENCRYPTION_KEY` 32B 解码 + ≥8 distinct bytes + 占位符拒；`RELEASE_MANIFEST` 校验（schema/40-hex head/`git.dirty=false`/realAuth/deploymentEnv/digests/`migrateImage@sha256`/迁移清单+逐文件 checksum+latest=015/与 env 镜像一致）或三镜像 `@sha256` 固定 + 占位 digest 拒；overlay pin `COOKIE_SECURE/0.5h/12h/TRUST_PROXY/密钥注入/Real`；保留外部/异地/备份密钥 warning。`.env.production.example` 增 manifest/digest 占位与说明；CI preflight 步骤生成合成 digest+manifest+`TRUST_PROXY=1`；旧 `deploy/*.example` 标记 DEPRECATED 并指向新文件（未删）。 | `scripts/v1/prod-preflight.mjs`；`.env.production.example`；`.github/workflows/ci.yml:106-162`；`deploy/Caddyfile.production.example`、`deploy/docker-compose.production.example.yml` | `prodPreflight.test.ts` **9/9**（digest 路径、manifest 路径、真实 `release-manifest.mjs` 输出形状、TRUST_PROXY、弱/占位密钥、占位 digest、manifest dirty/checksum/latest/realAuth、env 不一致、Owner warning、示例 env 拒绝、旧 example 标记）；`.env.production.example` → exit 1（占位符）；不打印密钥 |
+| ④ 旧配置收敛 | 见 ③；`deploy/Caddyfile.production.example`、`deploy/docker-compose.production.example.yml` 顶部 DEPRECATED 指向 `deploy/Caddyfile.production` / `deploy/docker-compose.production.yml`。 | 同上 | `prodPreflight.test.ts` 断言标记与指向 |
+| ⑤-E runtime DB 启动断言 | `db/runtime-role-guard.ts`：`isProductionRuntimeDbRole`/`assertProductionRuntimeDbRole`（current_user=session_user、非 superuser/createrole/createdb/bypassrls、非 DB owner、不拥有 public 关系/schema、无 public/database CREATE、audit 无 UPDATE/DELETE/TRUNCATE 且有 INSERT/SELECT、reserved 无列 UPDATE、mfa secret/key_version 无列 UPDATE、关键表存在）；`index.ts` 仅 `NODE_ENV==='production'` 在 listen 前断言，失败 `pool.end()` 后抛通用 `Runtime database role verification failed.`（无 DSN/SQL/角色信息）；test 环境不启用。 | `apps/api/src/db/runtime-role-guard.ts:29,78,150`；`apps/api/src/index.ts:6,16-22` | `runtimeGuard.test.ts` **3/3**（provisioned runtime 通过；owner/superuser 拒绝且通用错误不泄露；DB 异常 fail-closed）；`runtimeLeastPrivilege.test.ts` **6/6**（DDL/ALTER/DROP/SET ROLE 拒；audit UPDATE/DELETE/TRUNCATE 拒、INSERT 允许；reserved/MFA secret/financial/immutable 列拒；窄更新允许；DELETE 业务表拒；仅预期原子函数 EXECUTE，PUBLIC 已 REVOKE） |
+| ⑤-F CSRF / 413 | `http/csrf.ts`：服务端签名双提交 `v1.<nonce43>.<hmac43>`（HMAC 由 `SECURITY_ENCRYPTION_KEY` 派生）；生产拒绝任何未签名/旧/异钥/畸形令牌，非生产保留 legacy 32–128 `[A-Za-z0-9_-]` 以兼容 `notifications.test.ts` 等夹具；Origin/Host 同源（默认/显式端口、IPv6、userinfo/path/query 拒绝；`X-Forwarded-Proto` 存在时校验协议）；`Sec-Fetch-Site` 仅 `same-origin`/`none`（缺省不误杀）；`ensureCsrfToken` 替换攻击者自选 cookie。`app.ts` 对 `entity.too.large`/413 返回通用 `payload_too_large`（不回显 body/parser 细节）。 | `apps/api/src/http/csrf.ts:30,61,75,110,159,172,217`；`apps/api/src/app.ts:186-199` | `httpHardening.test.ts` **7/7**；`authRbac` 16/16、`notifications` 13/13、`catalogV1` 5/5、`orderConfirmation` 32/32 等回归通过；E2E 均从 `/api/auth/csrf` 取真实令牌（非硬编码）。**残留**：session-bound 轮换按裁决延后（§3 R-4） |
+| ⑥ 维护模式（新发现→闭环） | 复核发现 `ops/maintenance.ts:514` 的 `maintenanceGuard` 已实现但全仓无挂载（“维护模式写绕过”）。Lead 已挂到 `apps/api/src/app.ts:118`（`if (auth)` 开头、`/api/auth` 之前）；ACTIVE 时非豁免 unsafe 方法 → 503 `maintenance_mode`，GET/auth/ops/security 可用；END 后恢复；DB 异常 fail-open。 | `apps/api/src/ops/maintenance.ts:514-548`；`apps/api/src/app.ts:118` | `maintenanceGuard.test.ts` **4/4**（业务写 503 + `Retry-After`/`no-store`；GET/health/ready/auth login/ops 读与写可用；COMPLETED 后写恢复 401/非 503；探针 DB 异常 fail-open → 401 而非 503） |
 
 ---
 
-## 3. 风险与发现
+## 2. 新功能独立复核矩阵（P11/P13/P15/P24–P29/P26/P30–P35/P33–P34/Test Kit v2）
 
-### H-1 · [首轮高 → MFA 已修，绑定列残留中] runtime 列级授权过宽：可 UPDATE TOTP secret 与审批/step-up 绑定列
-
-> **状态更新（见 §0.1）**：MFA 部分（`mfa_enrollments.secret_ciphertext/secret_key_version`）已修复并独立验证 DENIED；finance/delete 绑定列风险保留为**中残留**，后续处理。下方为首轮原始记录。
-
-- **证据**：`apps/api/src/db/provision-runtime-role.ts:73-74`：
-  ```sql
-  GRANT UPDATE (status, secret_ciphertext, secret_key_version, last_used_step, verified_at,
-    revoked_at, revoked_by_user_id, revoke_reason, updated_at) ON mfa_enrollments TO ${role};
-  ```
-  独立探针实测 `UPDATE mfa_enrollments SET secret_ciphertext='x'` 返回 `rowCount=4`（ALLOWED）。同文件 `:116-117` 允许 runtime UPDATE `refund_requests(... approval_step_up_challenge_id ...)`；`:113-115` 对 `finance_reversals` 同类；`:79-82` 对 `order_delete_requests.step_up_challenge_id` 同类。
-- **影响**：
-  - 获得 runtime 凭据/借 SQL 注入的对手可覆盖全部内部用户 TOTP 密文 → 解密失败 → 全员 MFA 锁定（拒绝服务/可用性事故），并破坏 MFA 数据完整性；AES-256-GCM+AAD（`security/mfaSecret.ts`）阻止伪造有效 secret 或跨用户复用，因此**不构成 2FA 绕过**，但仍是 AT44 最小权限与“MFA secret 完整”缺陷。
-  - 可把 `refund_requests.approval_step_up_challenge_id` 等审计/审批引用置空或改写；应用层状态/step-up 校验仍会阻止未授权业务变更，但审计链与审批绑定证据可被破坏。
-  - 另：`secret_key_version` 更新本可用于密钥轮换；轮换应走受控路径而非让通用 runtime 持长期 UPDATE 权。
-- **建议修复**：
-  1. `mfa_enrollments`：UPDATE 仅保留 `status, last_used_step, verified_at, revoked_at, revoked_by_user_id, revoke_reason, updated_at`；**移除 `secret_ciphertext`, `secret_key_version`**。密钥轮换用受控迁移/owner 或专用函数（SECURITY DEFINER + 版本/审批），或单独轮换角色；如确需 runtime 轮换，须单列风险接受并加审计/测试。
-  2. 对 `approval_step_up_challenge_id`/`step_up_challenge_id` 增加“仅从 NULL→非 NULL 且与已消费 challenge 匹配”的 DB 约束/触发器，或拆出专用受控函数；至少禁止 runtime 将该列改回 NULL。
-  3. 在 `apps/api/tests/security/` 增加 runtime 负向断言：`UPDATE mfa_enrollments SET secret_ciphertext`、`SET secret_key_version`、`SET approval_step_up_challenge_id=NULL` 均被拒；`last_used_step`/`used_at` 正常推进。
-- **阻断性判断**：非阻断级（需 runtime 凭据/SQLi 前提、非 2FA 绕过）；但属高优先最小权限缺陷，建议 RC 前修复并复测。
-
-### H-2 · [首轮高/交付缺口 → 已登记范围缺口] P11 管理员代操作（R02 特权代操作）无实现/无用例
-
-> **状态更新（见 §0.2）**：Lead 确认为当前范围缺口并已登记于 `DEVELOPMENT_STATUS.md:36`、`IMPLEMENTATION_STATUS.md:39,74`、`PR_READINESS.md:10,20,40`、`PR_BODY.md`；不宣称完成，不作为未修复高优安全缺陷。下方为首轮原始记录。
-
-- **证据**：
-  - `apps/api/src/security/stepUp.ts:100` 仅注册动作 `ORDER_ADMIN_OPERATE`；
-  - `apps/api/migrations/011_v1_commercial.sql:947,971,992` 定义 `orders.operate_on_behalf` 权限并授予 `admin`；
-  - `apps/api/src/fulfillment/shared.ts:186` 将 `orders.operate_on_behalf` 并入 `canReadAllOrders`；
-  - `grep -rn 'ORDER_ADMIN_OPERATE\|operate_on_behalf\|onBehalf' apps/api/src apps/api/tests` 无路由/服务/测试消费该动作；`p11Orders.test.ts` 仅 2 例（逻辑删除/归档；多确认账户），无代操作测试。
-  - 存在 `on_behalf_of_user_id` 审计列（`migrations/011:917`、`security/audit.ts:93`），但无入口写入。
-- **影响**：P11/R02“最高管理员可代操作但不能绕过金额、库存、状态、签收、凭证、租户隔离、审计”的交付与验收无法成立；当前管理员无 `sales.write`，不能代提交方案/确认/代操作订单；若产品/验收矩阵宣称 P11 含代操作，属未完成/未验证。安全上无越权（只是缺能力），但验收/范围风险高。
-- **建议**：请 Lead 确认 P11 代操作是范围裁剪还是漏接。若需交付：补代操作路由/服务（`orders.operate_on_behalf` + `ORDER_ADMIN_OPERATE` step-up + `on_behalf_of_user_id` + reason + 特权标识 + 审计），强制不绕过金额/库存/状态/签收/凭证/租户/买方接受（不得代买方接受），限制代操作范围与 SoD，并补正向/负向/越权/审计测试；若裁剪，更新任务板/验收矩阵/追溯，避免宣称完成。
-
-### M-1 · [中] 审计无集中脱敏器（仅约定）
-
-- **证据**：`apps/api/src/security/audit.ts:14-16` 注释要求调用方不得传敏感值；`:84-120` 直接 `JSON.stringify(input.details/beforeData/afterData)`；旧 `apps/api/src/audit/audit.ts:19-35` 同样无 redaction。
-- **现状**：已跑流程（P09 审计测试、P10/P11/finance/notifications）未发现口令/TOTP/恢复码/令牌/密钥入库；审计字段（actor/role/session/request id/ip hash/step-up/on-behalf/before-after）已扩展。但新调用方（P18–P38）可能误传；当前是“约定安全”非“强制安全”。
-- **建议**：统一 redactor/键白名单（password、secret、totp、recovery、token、cookie、authorization、key、voucher 内容、bank 完整账号等），递归处理对象/数组并截断；审计 writer 拒绝/替换敏感键；加单测/集成测试扫描审计与日志。优先级中（RC 前建议完成）。
-
-### M-2 · [中] P37 preflight 校验不完整（overlay 已缓解大部分）
-
-- **证据**：`scripts/v1/prod-preflight.mjs` 校验 DOMAIN/DB 角色分离/会话时长/密钥格式+占位符/Real/overlay/Caddyfile；**未校验 `TRUST_PROXY`**（`.env.production.example:35` 与 overlay `deploy/docker-compose.production.yml:23` 已设 1，故实际经 overlay 部署已缓解）；未校验镜像 digest/发布清单/`API_IMAGE`/`WEB_IMAGE`；`SECURITY_ENCRYPTION_KEY` 仅 32B 长度+占位符（全零键可过 preflight，但 `keys.ts:43-54` 运行时熵检查会拒绝启动）；`OFFSITE_BACKUP_TARGET`/外部通道/`AUDIT_ARCHIVE_KEY` 仅 warning（Owner 门禁）；旧 `deploy/*.example` 仍并存。
-- **建议**：preflight 增加 `TRUST_PROXY===1`（拒绝 0/true）、发布清单/digest 校验（或引用 `release-manifest` 校验步骤）、密钥熵（复用 `parseSecurityEncryptionKey`）、`LOGIN_*` 合理范围、旧 example 标记/移除；CI 运行 preflight 正/负样例。
-
-### L-1 · [低] 未独立覆盖项与配置漂移
-
-- 未在本轮时间盒内独立执行：Playwright/真实浏览器、真实企业微信/SMTP/WS/外部探活、P33 SSRF 实际出站测试、P35/P36 归档/备份/恢复演练、图片/Excel 批量上传、P12–P15 定价引擎全量负向、P30/P31 分析与导出越权全量。上述由 Lead 实测/各域测试覆盖或仍为未验证；在 `SECURITY_THREAT_MODEL.md` 门禁与下一步复核中继续跟踪。
-- 旧 `deploy/docker-compose.production.example.yml`、`deploy/Caddyfile.production.example` 与新生产文件并存；建议合并前废弃旧文件并统一文档/runbook/CI 引用。
-- 审计/日志中 `finance.test.ts` 故障注入用例输出 `Unhandled API error: error`（无敏感值；仅错误名，符合“不泄露”设计；可接受）。
+| # | 复核项 | 结论 | 证据（静态 + 独立/实测） |
+|---|---|---|---|
+| 1 | **P11 管理员代操作**（R02-Q08） | **通过（独立复核 + 负向测试；无阻断）** | 静态：`orders/routes.ts:383-560` 代操作路由均 `requirePermission('orders.operate_on_behalf')`，位于 `createAdminOrderRouter`（`requireAuth`+`requireCsrfForUnsafeMethods`+read-all，`app.ts:126` 挂 `/api/admin/orders`）；`proxyService.ts`：强制 reason 1–500、step-up 绑定 `ORDER_OPERATE_ON_BEHALF` + `target=order:<id>` + **完整请求体（去 stepUpToken）**；`access.ts:258-382` 锁公司/订单并重读会话与权限，`onBehalfOf` 始终取公司当前归属业务员（不接受调用方伪造）；`planService.ts:335-400,776,844`、`confirmationService.ts:318-367,920,956`、`reservationService.ts:223-280,658-720,774` 复用同一业务校验与事务内审计（`proxyAudit.ts` 走集中脱敏）；买方接受/拒绝路由 `/plan-decision`、`/accept` **显式 403 `customer_only_action`** 并写 `PROXY_CUSTOMER_ACCEPTANCE_DENIED` 审计。实测：`p11ProxySecurity.test.ts` **4/4**（匿名 401、销售 403、admin 缺 CSRF 403、reason 缺失/空白/超长/非字符串 400、无/伪造 step-up → 403 且**无审计/无已消费挑战/订单不变**、买方接受两路由 403+审计、销售无法调买方端点）；owner 测试 `p11AdminProxy.test.ts` **3/3**（正向代保存/代确认 + privileged audit/on-behalf/无买方接受；代理无法绕过底价/BELOW_FLOOR/验收/库存/状态；转交后按当前归属代延长期/放行并审计）。`p11Orders` 2/2。**残留**：代操作正向 E2E 依赖 owner 测试（已通过）；若最终提交偏离快照需重跑（§3 R-10） |
+| 2 | **P15/BELOW_FLOOR**（R09-Q05） | **通过（代码审查 + 独立测试通过）** | 静态：`orders/pricing.ts` 统一定价/底价/例外/促销/等级；`planService.ts:1201-1244`：BELOW_FLOOR 决策要求 `pricing.exception.approve`（仅 admin）**且** step-up `FLOOR_EXCEPTION_APPROVE` 绑定 `order:<id>` + 精确 params（approvalId/decision/note/expectedPlanVersion）；`approvalRoutes.ts:80-105` 路由放宽为 `orders.approve_price` 或 `pricing.exception.approve`，kind 在订单锁内判定，业务经理无法决定 BELOW_FLOOR；`confirmationService.ts:466-520,745-790` 在验收与确认再次按当前底价/例外/已批准 BELOW_FLOOR 复验；`orders/service.ts` 提交时固化参考价与定价快照；`cart/catalog` 使用统一引擎；`customerPricing` 客户可见字段不含内部底价/审批细节。实测：`p15PricingChain.test.ts` **6/6**（base 路径、等级+促销快照、手动改价审批、促销触底→BELOW_FLOOR 审批闭环（admin+step-up）、例外覆盖/验收/确认复验、底价上调后逐 SKU 复验）；`pricingV1.test.ts` **3/3**（P12/P14 底价/例外/引擎/step-up）；`orderConfirmation.test.ts` **32/32**；`catalogV1` 5/5。**残留**：本轮未新增独立 BELOW_FLOOR 端到端测试（采用 owner 测试 + 代码审查）；见 §3 R-11 |
+| 3 | **P13 客户等级** | **通过** | `pricing/routes.ts:143-180` tier CRUD 需 `pricing.tier.manage`（admin + business_admin，符合 R04-Q01 业务经理自由管理）；`customerTierRoutes.ts` 仅 customer 会话且按自身 `auth.user.companyId` 返回进度（无跨公司参数）；`getCustomerTierProgress` 只读本企业；新测试 `p13TierLifecycle.test.ts` 纳入最终全量；`pricingV1` P14 覆盖等级/停用迁移。无新增发现 |
+| 4 | **P24–P29 履约/售后/更正/异常** | **通过（测试通过；1 项设计观察）** | 实测：`p24P29Fulfillment.test.ts` **2/2**（文档/装箱/发运/物流/签收；售后/责任/更正 step-up/统计）、`p29AnomaliesConcurrency.test.ts` **2/2**（错发冲销、冻结链、并发串行化/保持冻结）、`p28AfterSalesNotify.test.ts` **2/2**、`p24P26DocumentsPdf.test.ts` **2/2**。静态：库存更正的批准/执行均消费独立 step-up（`INVENTORY_CORRECTION_APPROVE`/`EXECUTE`，`fulfillment/shared.ts:371-376`、`service.ts:4074-4190`）；非 admin 自批禁止（`service.ts:4123`），admin 自批标 `privileged` 并审计；执行经原子函数 `aoking_apply_inventory_correction`（PUBLIC 已 REVOKE，仅 runtime EXECUTE）；文档/附件/更正证据下载按订单范围/公司/发布状态校验（`service.ts:2296-2440,4320-4350`），草稿/未发布不可下载，响应 `attachment` + `nosniff`，内部路由带 `no-store`。**观察**：admin 同时持有 request/approve/execute 且可自批（非 admin 不可），可自请求→自批→自执行；因 step-up + privileged 审计 + R02 最高管理员全业务能力，记为需 Owner 确认的 SoD 观察（§3 R-2），非阻断 |
+| 5 | **P26 PDF/模板/海关打印** | **通过** | 静态：`templateVars.ts` 仅声明式 `{{var}}`/`{{#lines}}`/`{{#cartons}}`，无表达式/属性/管道/嵌套/原始输出；未知变量、active content（script/iframe/svg/style/on*/javascript: 等）在创建与渲染双重拒绝；单遍转义，业务值不会二次解释；PDF 由受控文本渲染（`documentRender.ts`/`pdf.ts`）；模板/规则/默认值管理权限细分；客户下载校验 company + `published_to_customer` + ISSUED/SUPERSEDED，内部下载校验订单范围，草稿 409；`attachmentDisposition` 清洗文件名。实测：`templateRendering.test.ts` **5/5**（语法/active content 拒绝；`<script>`/`{{var}}` 注入值转义且不重解释；块作用域；PDF 文本不是 HTML）；`p24P26DocumentsPdf.test.ts` **2/2**（真实 PDF/版本/权限/海关打印/legacy HTML） |
+| 6 | **P30/P31/P32 分析/目标/跟进/快捷下单** | **通过（新测试已转绿）** | 静态：`analytics/routes.ts` 全部 `analytics.read` + 内部会话 + no-store；销售与管理员路由分离；导出任务 `report_exports` 按 `requested_by_user_id` 归属，下载重校验权限（`canDownloadReport`：`AUDIT_LOGS` 仅 `audit.export`，其它仅 `analytics.export`）、`scope=ALL` 再校验 read-all、过期 410、路径穿越拒绝、sha256 完整性；CSV/XLSX 公式注入中和（`exportFiles.ts:46-110`）；审计导出字段经 `maskSensitiveFields`。实测：`p30P35.test.ts` **8/8**（在 backend-intel 收敛后；含分析、目标/排名不泄露他人明细、跟进/备注、快捷下单、导出、审计导出、维护窗口、模板/提醒、外部适配器）；`exportSecurity.test.ts` **4/4**；`notifications` 13/13；`p28` 2/2。**过程记录**：早期运行该新测试文件 5/14 失败（路由未挂载/提醒文案/映射 404），属 WIP 未收敛；收敛后 8/8 全绿。未逐端点 fuzz；深度分析报表口径由 owner 测试/QA 验证 |
+| 7 | **P33/P34 外部通道适配器** | **通过（安全默认；真实外发为 Owner 门禁）** | 静态：`adapters.ts` 实现真实 WeCom webhook 发送器的 SSRF 校验（HTTPS、主机 allowlist、端口白名单、DNS 全地址校验、拒绝重定向、超时、响应/errcode 分类、错误摘要不含 provider body/secret）；但 `externalWorker.ts` **仅允许非生产 stub 渠道**，生产渠道强制禁用；SMTP 仅 stub，非 stub 失败关闭（`config_error`）；WS 无实时连接，始终 `disabled`（`owner_gate_pending`/`ws_transport_not_implemented`），不伪造成功；`channelAdmin` 仅返回掩码配置/密钥引用，凭据加密存储；日志经 `redactErrorForLog`/`redactSensitiveText`。实测：`webhookSecurity.test.ts` **4/4**（私网/回环/元数据/CGNAT/IPv6 映射分类拒绝；公网 allowlist 通过；http/userinfo/fragment/非白名单/端口/私网/混合 DNS/空答案/DNS 失败拒绝；重定向拒绝；URL 脱敏/指纹不可逆不含密钥）；`notifications-*` 单元与 `p30P35` 适配器用例通过。**未验证**：真实租户 webhook/SMTP/WS（Owner/环境门禁）；真实 HTTP 发送器仅有注入 fetch 单测，未接生产 |
+| 8 | **P35 审计导出/归档/维护** | **通过（导出/维护已测；归档脚本未独立执行）** | 导出：见 #6；审计导出仅 `audit.export`（admin-only），`ops/routes.ts:306-327` 与 `/api/admin/exports` 双入口均重校验；`buildAuditExportData` 输出脱敏 details/before/after + 脱敏字段掩码；下载 owner-only。维护：`ops/routes.ts:329-390` 请求/批准/启动/结束/取消；approve/start 各消费 `MAINTENANCE_APPROVE` step-up（target `maintenance:<id>`）；ACTIVE 写阻断经 `maintenanceGuard`（§1 ⑥）4/4；`maintenance_windows` 单 ACTIVE 唯一索引；`securitySummary` 只读。**未独立执行**：`scripts/v1/archive-audit.mjs`（WIP 修改中）加密归档/保留/检索、`monitor-health.mjs` 告警；无真实归档密钥/对象存储，属 Owner/环境门禁（§3 R-12） |
+| 9 | **Test Kit v2** | **通过（守卫/生产禁用/凭据保护）；完整流程待 QA 演练** | 静态：`test-kit/v2/lib/core.mjs` 强制 `NODE_ENV=production`、env `NODE_ENV/API_NODE_ENV=production`、含 prod 项目名拒绝；保护项目（real/UAT/QA/devtest/main/verify）与端口（8087/8088/18889/55489/55490/55491）写操作恒拒；仅 `127.0.0.1` 回环目标；外部 QA/RC 项目需 `--allow-project`；env 文件必须 0600；凭据仅写 `test-kit/v2/.state`（目录 0700/文件 0600，`.gitignore` 忽略 `.state/`）；不打印密码/TOTP/恢复码/session；TOTP 严格递进防重放；`--uninstall` 有业务交易时拒绝（exit 4）并引导 `--retire`；`verifySchema` 动态按仓库迁移文件核对（已含 015，`required` 014 为子集，015 不破坏）；`bin/testkit.mjs` 先评 guards 再接触目标。实测：`testkitGuards.test.ts` **6/6**（`--help`；进程/env 生产 NODE_ENV 拒写；prod 项目名拒写；受保护项目+端口即使 `--allow-project` 仍拒；未归属/外部项目无 allow 拒；`AOKING_TESTKIT_ALLOW_PRODUCTION` 无效；0644 env 文件拒；输出不含凭据）。**未独立执行**：完整 `--install/--verify/--uninstall/--retire` 与真实 2FA 登录（会改隔离栈；由 QA/Lead 按 `docs/v1/TEST_KIT_V2.md` 演练）；`install.mjs` 文案仍写 “001–014” 属文案滞后（`verifySchema` 实际动态）。**TT2 文件在快照时仍未提交（untracked）**，需 QA/Lead 提交 |
+| 10 | **015 迁移/QA 栈/CI** | **部分：55433/CI 配置已验证；QA 栈待 QA** | 55433：`1 applied`→再跑 `0 applied/15 skipped`；`db.test`/`orderNumberCompatibility`/`finance`/`p11Orders`/`p09Security` 等通过。CI：`Database integration tests` 用 5432 服务并 `npm run api:test:db`（自动迁移 015）；`prod-preflight` 步骤生成合成 manifest/digest。QA 栈（55490/55491）：未由本轮触碰/重启；`migrate` 由 QA 栈重建自动应用，需 QA 复跑确认 |
 
 ---
 
-## 4. 12/15、pending 门禁、轮询、step-up 的静态核对要点（无新问题）
+## 3. 发现、残留与未验证
 
-- **MFA 默认拒绝**：`requireAuth` 的 `allowMfaIncomplete` 仅 `auth/routes.ts:78` 使用；业务 router 均默认（含 finance/orders/sales/admin/pricing/notifications/analytics/intelligence/inventory/catalog/cart/media/companies/ops）；`computeMfaInfo` 以 `internal → required=true`、`enrolled && mfa_verified_at && !mfa_pending` 判定，旧会话 `mfa_pending=false` 不足以放行。
-- **轮询不续期**：`isActivityRequest` 仅不安全方法或 `x-aoking-activity: user`；`findSession` 仅 activity=true 延长 idle，且 `LEAST(..., absolute_expires_at)`；后台 GET 轮询/心跳不续。已由 p09 测试覆盖。
-- **step-up**：挑战由密码+TOTP/恢复码签发，绑定 actor/session/action/target(+params digest)，TTL 300s，DB 仅存 hash，事务内 CAS 消费；`runHighRiskWithStepUpAudit` 覆盖 P10 员工/RBAC/客户审批、P11 删除、财务退款/冲销、P12 底价（`pricing/routes.ts`），并写安全审计。
-- **财务**：内部 router `internal + CSRF + no-store`；customer router 独立；退款 `approval` 决策参数与 `execute` 金额均绑定 step-up；超额/跨单/重复流水/冲销追加等由 13 个财务测试覆盖；导出权限+列白名单+公式中和+私有下载由 finance 测试覆盖。
-- **P11**：自批禁止、直删仅 admin、按订单状态/财务/库存前置校验、保留订单事实；深链接/通知转交隐藏由 notifications 测试覆盖；`p09/p10/p11/finance/notifications` 共 42 例独立复跑全绿。
+### 3.1 本轮闭环
 
----
+| 项 | 原状态 | 现状 |
+|---|---|---|
+| H-1 MFA 列级 UPDATE 过宽 | 首轮高 | **已修**（`provision-runtime-role.ts` 移除 secret/key_version UPDATE；`runtimeLeastPrivilege` 6/6 复测 DENIED）；绑定列残留由 **015 触发器**约束（§1 ②） |
+| H-2 P11 代操作缺口 | 首轮高/范围缺口 | **已落地并复核**：`orders/routes.ts:383-560` + `proxyService.ts` + `access.ts:258-382`；`p11ProxySecurity` 4/4（独立负向）+ `p11AdminProxy` 3/3（owner 正/负向）；无绕过 |
+| M-1 审计无集中脱敏 | 中 | **已修**（§1 ①，`auditRedaction` 7/7；`proxyAudit` 已接入；`create-admin` 直插见 R-1） |
+| M-2 preflight 不完整 | 中 | **已修**（§1 ③，`prodPreflight` 9/9） |
+| L-1 旧 deploy example 并存 | 低 | **已标 DEPRECATED** 并指向新配置（未删除） |
+| 维护模式写绕过（本轮新发现） | 高（控制缺失） | **已修**：Lead 挂载 `app.ts:118`；`maintenanceGuard` 4/4 通过 |
 
-## 5. 未验证 / 剩余门禁
+### 3.2 残留（已接受/需 Owner 确认；不阻断）
+
+- **R-1（低）** `apps/api/src/auth/create-admin.ts:95` 直接 `INSERT INTO audit_logs`，`details={email,roles,mustChange}` 未经集中 redactor。该路径是本地 bootstrap CLI（`bootstrap-cli`，system actor），打印管理员邮箱是既有行为；internal staff email 属裁决 A 保留身份范围。建议后续 2 行接入 `redactAuditRecord` 或明确接受；不影响外部/客户数据。
+- **R-2（低/待 Owner 确认，SoD 观察）** 库存更正：admin 可自请求、自批准（`service.ts:4123` 仅非 admin 禁自批；admin 自批标 `privileged: true` 并审计）且 admin 持有 `inventory.correction.execute`，可自执行；两次操作均强 step-up + 审计。R02 授予最高管理员全业务能力，R09-Q10 的“独立授权库存人员执行”按权限独立授权理解成立；若 Owner 要求“执行人不得为审批人”，需额外约束（非本轮授权范围）。建议 Owner 确认口径。
+- **R-3（中，已接受；D 裁决）** runtime 仍保留 refund/reversal/order_delete 绑定列 UPDATE；015 触发器阻止回写/换值/改 actor/伪造绑定，但 runtime 若有 SQL 注入仍可插入伪造 `step_up_challenges` 行或改状态列。**纵深防御而非边界**；真正的边界是 runtime 凭据保护 + 无 SQL 注入 + 审计监控；记录不宣称“已完全最小权限”。
+- **R-4（中，已接受；F 裁决）** CSRF 未做会话绑定/登录轮换；生产以签名令牌 + 同源 Origin/Host + Sec-Fetch-Site 抵御跨站；XSS/会话固定下的 CSRF 残留由 CSP/输出编码/会话撤销覆盖；非生产接受 legacy 测试夹具。后续跟进项。
+- **R-5（低，设计）** `maintenanceGuard` 在探测 DB 异常时 fail-open（保证运维可结束维护/不被锁死）；此场景业务自身也会失败；不视为绕过。
+- **R-6（低，裁决 A）** internal `actorLabel` 保留员工邮箱身份；外部 email 掩码；历史（修复前）审计行不追溯脱敏；审计导出（admin-only）包含内部 actor label 与脱敏后 details。已在报告与测试中固定该语义。
+- **R-7（低）** Test Kit v2 完整演练/文档证据由 QA/Lead 提供；`install.mjs:1064,1067` 文案“001–014”滞后（校验动态含 015）；`test-kit/`、`scripts/v1/testkit*` 在快照时未提交。
+- **R-8（低）** preflight manifest 要求 `git.dirty=false`：本地脏树无法端到端生成真实 manifest（测试用真实生成器输出+模拟 clean 校验；CI 干净检出可满足）；真实 `.env.production` 与 GitHub Actions 执行未由本轮完成。
+- **R-9（信息）** 快照时 `docs/v1/GO_NO_GO.md` 尚未出现在 `docs/v1/`（`RC_RUNBOOK.md` 已链接）；`TEST_KIT_V2.md` 已出现（未提交）。请 Lead/QA 补齐并纳入 RC 文档集。
+- **R-10（低）** P11 代操作的独立正向 E2E 由 owner `p11AdminProxy.test.ts` 覆盖（3/3，本轮已跑）；若最终提交版本变化需重跑。`p11ProxySecurity.test.ts` 为安全负向（授权/CSRF/reason/step-up/买方边界/审计）；未覆盖“有效 step-up 后业务失败回滚”的独立用例（代码为同事务消费，owner 用例覆盖业务不绕过）。
+- **R-11（信息）** P15 未由安全侧新增独立 BELOW_FLOOR E2E；已通过 owner `p15PricingChain` 6/6 + `pricingV1` 3/3 + `orderConfirmation` 32/32 + 静态审查（admin+step-up+复验）确认。
+- **R-12（信息/门禁）** 真实外部通道（WeCom/SMTP/WS）、异地加密备份/恢复、审计归档检索、真实部署/DNS/TLS、真实客户试运行、目标机器容量/压测均未由本轮执行；当前实现为安全默认（stub/禁用/警告），不得宣称已完成真实外部发送或恢复演练。
+- **R-13（信息/QA）** 浏览器 E2E/QA 栈回归、`015` 在 QA 栈的应用、Test Kit v2 完整演练由 QA/Lead 收口；CSRF 生产模式（签名令牌+Origin）已在 API 集成与单测验证，E2E 使用真实 `/api/auth/csrf` 令牌。
+
+### 3.3 未验证清单（本轮未独立执行）
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-| 真实浏览器/设备（Safari/Chrome、移动） | 未独立执行 | 本轮仅 API/DB 集成与探针；以 Lead/QA E2E 与本文件外证据为准 |
-| 真实企业微信 Webhook/WS/SMTP/外部监控 | 未验证（Owner/Environment gate） | 无真实凭据；仅静态/单测（`notifications-security.test.ts` 等） |
-| P33 SSRF 实际出站（DNS/重定向/内网） | 未独立执行 | 本轮未起本地 SSRF 监听器；建议后续按 `SECURITY_THREAT_MODEL.md` P33 门禁做端到端 |
-| P35 365 天归档/加密/恢复检索 | 未独立执行 | 时间盒内未做归档演练；表/脚本存在 |
-| P36 备份加密/异地/隔离恢复/小时级恢复 | 未独立执行 | Own/Owner 门禁与恢复演练未跑；旧本地备份路径仍在 |
-| P37 真实部署/镜像 digest/preflight 正例 | 部分 | 仅负例（`.env.production.example` 7 项失败）；未验证安全 env 正例/真实镜像/端口/浏览器头 |
-| 图片/Excel 批量上传与 P05/P07 负向 | 未独立执行 | 由对应域测试覆盖，未在本轮复跑 |
-| runtime 新表全量授权清单核对 | 部分 | 已实测 mfa/audit/finance/order_confirmations/refund 关键项；未逐一枚举全部 010–014 表/函数（探针发现 H-1 后应补测试） |
-| 通知每个深链接端点逐条转交/越权 | 部分 | notifications 集成测试覆盖主要转交场景；未逐端点 fuzz |
+| 真实浏览器/移动 E2E、QA 栈回归 | 未由安全侧执行 | API 集成 + 单测通过；E2E 由 QA/Lead 复跑 |
+| 真实 WeCom/SMTP/WS/监控外发 | 未验证（Owner 门禁） | 当前 stub/禁用，不发真实消息；真实发送器仅注入 fetch 单测 |
+| P35 归档加密/检索、P36 备份/异地/恢复演练 | 未验证（Owner 门禁） | 表/脚本/元数据路由已测；真实归档/恢复未跑 |
+| 真实生产部署/DNS/TLS/真实 `.env.production`/CI 实际运行 | 部分 | preflight 正/负例 9/9；CI 合成配置更新；实际执行待 Lead/Owner |
+| QA 栈 015 自动应用 | 待 QA | 55433 与 `db.test`/Compatibility 已验证；QA 栈重建即应用 |
+| Test Kit v2 完整 install/verify/uninstall/retire | 待 QA/Lead | 守卫/生产禁用/凭据 6/6；完整演练需改隔离栈，未由安全侧运行 |
+| P30/P31/P32/P35 全端点 fuzz/越权矩阵 | 部分 | `p30P35` 8/8 + 导出/维护/SSRF 单测；未逐端点 fuzz |
+| 015 在真实旧数据（006→015）上的 QA 栈升级 | 部分 | `orderNumberCompatibility` 006→015、`db.test`、55433 已验；QA 栈待验 |
 
-**清理与影响声明**：测试仅使用隔离库 55433；p09/p10/p11/finance/notifications 测试按既有约定 DROP/CREATE schema；临时 runtime 角色已删除；仅测试库 4 行 mfa_enrollments 被探针改写（属测试数据）；未触碰 8087/8088/55489/55490/55491、未访问真实业务数据/凭据/外部通道；未修改业务源码/共享测试/迁移；未 commit/push。
+---
 
-## 6. 复核结论（首轮记录；**最终结论以 §0 为准**）
+## 4. 独立验证命令与结果（真实输出摘要）
 
-- **P09**：**通过**独立安全复核（11/11 负向/并发/会话/策略用例 + 静态门禁核对）。未发现 pending/legacy 绕过、TOTP 重放、恢复码双花、step-up 跨账户/跨会话/回滚缺陷或轮询续期缺陷。
-- **P10 / P11 逻辑删除与确认授权 / 财务 P18–P23 / 通知转交隔离**：**通过**独立复跑与静态核对；但 **P11 管理员代操作未实现/未测试（H-2）**需 Lead 裁决。
-- **runtime 最小权限**：DDL/审计改删/预留/不可变证据/删除拒绝均通过；**H-1 列级 UPDATE 过宽**需修复并补负向测试。
-- **审计无密钥**：已测流程通过；**M-1 集中脱敏**建议补齐。
-- **P37**：核心 fail-closed 与 preflight 负例通过；**M-2 校验项**建议补齐；真实部署/外部通道/恢复演练仍为 Owner/环境门禁。
-- **是否阻断**：无阻断级安全绕过；首轮 H-1（MFA 部分已修并验证，binding 列转中残留）、H-2（已登记范围缺口）。**最终（第二轮）**：阻断 0、开放高危 0；中残留=finance/delete binding 列最小权限、审计集中脱敏、preflight/旧配置；未验证项见 §5。后续：补 P33/P35/P36/P37 端到端与真实环境验收，按 `SECURITY_THREAT_MODEL.md` §5 独立渗透式复核。
+```text
+# 安全独立套件（隔离库 55433；12 文件 / 65 例）
+NODE_ENV=test TEST_DATABASE_DESTRUCTIVE=yes \
+TEST_DATABASE_URL=postgres://aoking_test:***@127.0.0.1:55433/aoking_direct_test \
+npx vitest run --config apps/api/tests/security/vitest.security.config.ts
+=> Test Files 12 passed (12); Tests 65 passed (65); Duration 5.05s
+   （auditRedaction 7 · httpHardening 7 · runtimeGuard 3 · runtimeLeastPrivilege 6 ·
+     stepUpBinding 6 · maintenanceGuard 4 · prodPreflight 9 · templateRendering 5 ·
+     exportSecurity 4 · webhookSecurity 4 · testkitGuards 6 · p11ProxySecurity 4）
+
+# 受影响共享集成套件（安静库、顺序执行；15 文件 / 119 例）
+NODE_ENV=test TEST_DATABASE_DESTRUCTIVE=yes TEST_DATABASE_URL=…:55433/aoking_direct_test \
+npx vitest run --config vitest.integration.config.ts \
+  db orderNumberCompatibility finance p11Orders p09Security p10Rbac authRbac catalogV1 \
+  pricingV1 p24P26DocumentsPdf p24P29Fulfillment p28AfterSalesNotify p15PricingChain \
+  notifications orderConfirmation
+=> Test Files 15 passed (15); Tests 119 passed (119); Duration 115.09s
+
+# 新增/收敛测试单独复跑（顺序）
+p11AdminProxy.test.ts => 3/3 passed（代操作正向 + 不可绕过 + 转交后当前归属）
+p29AnomaliesConcurrency.test.ts => 2/2 passed
+p30P35.test.ts => 8/8 passed（收敛后；早期 WIP 5 失败已消除）
+p13TierLifecycle.test.ts => 随最终全量（见下）
+
+# 全量集成（23 文件，fileParallelism:false；收敛中）
+=> 22/23 files passed; 218 passed, 2 failed；唯一失败文件 p13TierLifecycle.test.ts
+   （新 WIP 用例：PURCHASE_PROMOTION / NO_PURCHASE_DOWNGRADE 期望未满足）
+   单独复跑 p13TierLifecycle.test.ts => 3/3 passed（4.2s）→ 属 WIP/共享库竞态，非稳定失败；
+   由 owner/Lead 在 backend-core 收敛后做最终全量复跑确认。
+# 更早 20 文件时点：18/20；orderConfirmation 因共享 55433 被其它进程重置失败（安静 32/32 通过）、
+# p30P35 为 WIP（收敛后 8/8 通过）
+
+# 单元 / 类型 / 迁移
+npm run api:test   => Test Files 19 passed; Tests 432 passed
+npm run api:lint   => tsc（src + tests）通过
+MIGRATION_DATABASE_URL=…:55433/… npx tsx apps/api/src/db/migrate.ts
+=> Migrations complete: 0 applied, 15 skipped（此前 1 applied 为 015）
+psql: schema_migrations=15, max=015_security_hardening.sql, schema_version=v1.0
+
+# preflight / Test Kit 负向
+node scripts/v1/prod-preflight.mjs .env.production.example => exit 1（占位符/缺 digest；无密钥回显）
+testkitGuards.test.ts => 6/6（生产/protected/端口/归属/0600/无凭据泄露）
+```
+
+**CI 建议步骤（Lead 加入 `backend-foundation`，紧随 `Database integration tests` 之后；不新增 check）**：
+
+```yaml
+      - name: Security regression tests
+        env:
+          NODE_ENV: test
+          TEST_DATABASE_DESTRUCTIVE: 'yes'
+          TEST_DATABASE_URL: postgres://aoking_test:aoking_test_password@127.0.0.1:5432/aoking_direct_test
+        run: npx vitest run --config apps/api/tests/security/vitest.security.config.ts
+```
+
+- **已提交基线**：`3ec8c35`（含 `auditRedaction/httpHardening/prodPreflight/runtimeGuard/stepUpBinding` + `vitest.security.config.ts`）。
+- **待提交（本轮新增，已通过；Lead 随 backend-intel/RC 批提交）**：`apps/api/tests/security/{maintenanceGuard,runtimeLeastPrivilege,templateRendering,exportSecurity,webhookSecurity,testkitGuards,p11ProxySecurity}.test.ts`、`docs/v1/SECURITY_REVIEW.md`（本文件）；另 `apps/api/tests/integration/p11AdminProxy.test.ts`、`p29AnomaliesConcurrency.test.ts`、`p30P35.test.ts`、`p13TierLifecycle.test.ts`、`test-kit/**`、`scripts/v1/testkit*` 等由各自 owner 提交。
+- 验证配置：`fileParallelism:false`、超时 30s；独立 DB 上 `stepUpBinding` 6/6、整套 12 文件 65/65 顺序通过；`assertSafeTestDatabase` 强制 `NODE_ENV=test` + `TEST_DATABASE_DESTRUCTIVE=yes` + loopback `aoking_test/aoking_direct_test`；CI 5432 服务满足。
+
+---
+
+## 5. 历史发现闭环（task-23 → task-31）
+
+| ID | 首轮/二轮结论 | task-31 状态 |
+|---|---|---|
+| H-1 | runtime 可 UPDATE MFA secret（高） | **已修**（二轮 MFA；本轮 `runtimeLeastPrivilege` 复测）；绑定列由 015 触发器约束（R-3 残留） |
+| H-2 | P11 代操作未实现（高/范围缺口） | **已落地**：P11 路由/服务/step-up/审计/on-behalf + 买方接受禁止；`p11ProxySecurity` 4/4 + `p11AdminProxy` 3/3；待提交 |
+| M-1 | 审计无集中脱敏（中） | **已修**：集中 redactor + 旧 writer/proxyAudit 接入；`auditRedaction` 7/7（R-1 例外） |
+| M-2 | preflight 校验不完整（中） | **已修**：TRUST_PROXY/密钥熵/digest/manifest/overlay pin；`prodPreflight` 9/9 |
+| L-1 | 旧 deploy example 并存/未验证项（低） | **已收敛**：旧 example DEPRECATED；未验证项更新于 §3.3/§4 |
+
+历史轮次（task-23 首轮/二轮）的原始矩阵与记录保留在 git 历史（`f3a1999` 之前版本）；本文件为 RC 最终版，与旧版不一致处以本文件为准。
+
+---
+
+## 6. Go/No-Go（安全侧）
+
+- **安全侧意见：Go（有条件）**。已复核范围内无阻断、无开放高危；所有本轮安全修复与负向测试通过；P11/P15/P24–P29/P30–P35/Test Kit 守卫/维护模式均通过独立或 owner 测试。
+- **条件/门禁**（不满足时对应范围不得宣称完成）：
+  1. 最终全量集成在收敛工作树全绿（含 `p13TierLifecycle` 等新增测试）且无并发/DB 争用导致的假失败；
+  2. QA 真实浏览器 E2E + QA 栈回归通过，`015` 在 QA 栈自动应用确认；
+  3. Test Kit v2 完整 install/verify/uninstall/retire 与文档证据由 QA/Lead 提供；
+  4. 真实 `.env.production` preflight 通过、CI 实际执行；`GO_NO_GO.md` 等 RC 文档补齐；
+  5. Owner/环境门禁（真实外发、异地加密备份/恢复、真实部署/DNS/TLS、归档检索、真实客户试运行）按 RC_RUNBOOK 执行，不把 stub/警告当作已完成。
+- **若发现以下任一情形，安全侧建议 No-Go/降级**：P11 代操作最终版本偏离已复核行为（绕过验收/金额/库存/租户或买方接受可被代操作）；P30–P35 全量/E2E 失败且未修复；`015` 在 QA/生产迁移失败或触发绑定列触发误伤合法流程；preflight 在真实生产 env 被绕过；任何真实外部发送/凭据/备份密钥泄露。
+
+---
+
+## 7. 本轮修改/新增文件、清理与影响声明
+
+**修改/新增（安全侧）**：
+- 源码：`apps/api/src/security/audit.ts`、`apps/api/src/audit/audit.ts`、`apps/api/src/http/csrf.ts`、`apps/api/src/app.ts`（仅 413；维护模式挂载由 Lead 加入）、`apps/api/src/index.ts`、`apps/api/src/db/runtime-role-guard.ts`（新）、`apps/api/src/db/readiness.ts`、`apps/api/migrations/015_security_hardening.sql`（新）。
+- 测试：`apps/api/tests/security/{vitest.security.config.ts,auditRedaction,httpHardening,runtimeGuard,runtimeLeastPrivilege,stepUpBinding,maintenanceGuard,prodPreflight,templateRendering,exportSecurity,webhookSecurity,testkitGuards,p11ProxySecurity}.test.ts`；同步 `apps/api/tests/integration/{db,orderNumberCompatibility}.test.ts`。
+- 配置/脚本/文档：`scripts/v1/prod-preflight.mjs`、`.env.production.example`、`.github/workflows/ci.yml`、`deploy/Caddyfile.production.example`、`deploy/docker-compose.production.example.yml`、`docs/v1/MIGRATIONS.md`、`docs/v1/RC_RUNBOOK.md`、`docs/v1/SECURITY_REVIEW.md`（本文件）。
+- **未修改**：001–014 迁移；认证/订单/定价/履约业务实现；`package.json` 与 CI 安全 job 之外的 job；未 commit/push（由 Lead 提交）。
+
+**清理与影响**：独立测试仅使用隔离库 55433；测试创建临时 runtime 角色/夹具并清理（`DROP OWNED/DROP ROLE`、行删除）；`stepUpBinding` 夹具清理；安全套件结束已重新 migrate 到 015（`0 applied, 15 skipped`；`schema_migrations=15`；`schema_version=v1.0`）。**未触碰** 8087/8088/55489/55490/55491/QA 栈/真实业务库；未发起任何真实外部网络发送；Test Kit 负向测试仅 `--install` 在 guard 拦截路径执行（未接触目标栈/DB）；未运行会修改栈的 Test Kit 命令。`create-admin` 直插审计（R-1）与 admin 自批/自执行观察（R-2）已如实记录，未擅自扩大写范围。

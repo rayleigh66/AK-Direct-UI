@@ -36,6 +36,14 @@ import {
   requestOrderRelease,
   requestReservationExtension,
 } from './reservationService.js';
+import {
+  CUSTOMER_ONLY_ACTION_ERROR,
+  parseProxyReason,
+  proxyBindingParams,
+  proxyResponseMeta,
+  proxyTokenFromRequest,
+} from './proxyService.js';
+import { writeAudit } from '../audit/audit.js';
 
 const uuidParam = (_req: Request, _res: Response, next: NextFunction, value: string) => {
   if (!isUuid(value)) {
@@ -56,6 +64,20 @@ function queryBool(value: unknown): boolean {
 function stepUpHeader(req: Request): string | undefined {
   const value = req.get('X-Step-Up-Token');
   return typeof value === 'string' && value.trim() ? value : undefined;
+}
+
+/**
+ * P11 proxy context: reason is mandatory, the step-up token comes from the
+ * `X-Step-Up-Token` header (or body fallback), and the binding params are the
+ * exact request body without `stepUpToken`.
+ */
+function proxyOperation(req: Request, config: AuthConfig) {
+  return {
+    config,
+    reason: parseProxyReason(req.body?.reason),
+    params: proxyBindingParams(req.body),
+    stepUpToken: proxyTokenFromRequest(req.get('X-Step-Up-Token'), req.body),
+  };
 }
 
 function impactKind(value: unknown): ImpactKind {
@@ -357,6 +379,163 @@ export function createAdminOrderRouter(pool: DbPool, config: AuthConfig): Router
       res.status(200).json(result);
     })
   );
+
+  // --- P11 privileged administrator proxy (orders.operate_on_behalf) --------
+  // Same business validation as the salesperson routes; the real actor is the
+  // administrator, on_behalf_of is the order's CURRENT assigned salesperson,
+  // every write needs a reason + one-time ORDER_OPERATE_ON_BEHALF step-up, and
+  // buyer plan acceptance is explicitly forbidden.
+
+  router.post(
+    '/:id/plans',
+    requirePermission('orders.operate_on_behalf'),
+    asyncHandler(async (req, res) => {
+      const proxy = proxyOperation(req, config);
+      const result = await saveSalesPlan(
+        pool,
+        req.auth!,
+        req.params.id,
+        {
+          expectedRevision: req.body?.expectedRevision,
+          expectedPlanVersion: req.body?.expectedPlanVersion,
+          lines: req.body?.lines,
+          idempotencyKey: req.body?.idempotencyKey,
+        },
+        proxy
+      );
+      res.status(200).json({
+        ...result,
+        proxy: await proxyResponseMeta(
+          pool,
+          req.auth!,
+          result.order.currentAssignedSalesUserId ?? null,
+          proxy.reason
+        ),
+      });
+    })
+  );
+
+  router.post(
+    '/:id/confirm',
+    requirePermission('orders.operate_on_behalf'),
+    asyncHandler(async (req, res) => {
+      const proxy = proxyOperation(req, config);
+      const order = await confirmOrder(
+        pool,
+        req.auth!,
+        req.params.id,
+        {
+          expectedRevision: req.body?.expectedRevision,
+          expectedPlanVersion: req.body?.expectedPlanVersion,
+          planDigest: req.body?.planDigest,
+          acceptanceId: req.body?.acceptanceId,
+          allocations: req.body?.allocations,
+          idempotencyKey: req.body?.idempotencyKey,
+        },
+        proxy
+      );
+      res.status(200).json({
+        order,
+        proxy: await proxyResponseMeta(
+          pool,
+          req.auth!,
+          order.currentAssignedSalesUserId ?? null,
+          proxy.reason
+        ),
+      });
+    })
+  );
+
+  router.post(
+    '/:id/extension-requests',
+    requirePermission('orders.operate_on_behalf'),
+    asyncHandler(async (req, res) => {
+      const proxy = proxyOperation(req, config);
+      const result = await requestReservationExtension(
+        pool,
+        req.auth!,
+        req.params.id,
+        {
+          expectedRevision: req.body?.expectedRevision,
+          expectedReservationVersion: req.body?.expectedReservationVersion,
+          additionalHours: req.body?.additionalHours,
+          reason: req.body?.reason,
+          idempotencyKey: req.body?.idempotencyKey,
+        },
+        proxy
+      );
+      res.status(201).json({
+        ...result,
+        proxy: await proxyResponseMeta(
+          pool,
+          req.auth!,
+          result.order.currentAssignedSalesUserId ?? null,
+          proxy.reason
+        ),
+      });
+    })
+  );
+
+  router.post(
+    '/:id/release-requests',
+    requirePermission('orders.operate_on_behalf'),
+    asyncHandler(async (req, res) => {
+      const proxy = proxyOperation(req, config);
+      const result = await requestOrderRelease(
+        pool,
+        req.auth!,
+        req.params.id,
+        {
+          expectedRevision: req.body?.expectedRevision,
+          expectedReservationVersion: req.body?.expectedReservationVersion,
+          reason: req.body?.reason,
+          paymentVerification: req.body?.paymentVerification,
+          shipmentVerification: req.body?.shipmentVerification,
+          verificationNote: req.body?.verificationNote,
+          idempotencyKey: req.body?.idempotencyKey,
+        },
+        proxy
+      );
+      res.status(201).json({
+        ...result,
+        proxy: await proxyResponseMeta(
+          pool,
+          req.auth!,
+          result.order.currentAssignedSalesUserId ?? null,
+          proxy.reason
+        ),
+      });
+    })
+  );
+
+  // Buyer acceptance/rejection can never be delegated to a privileged proxy,
+  // regardless of role or step-up. Rejection/resubmission stays customer-only.
+  for (const path of ['/:id/plan-decision', '/:id/accept']) {
+    router.post(
+      path,
+      requirePermission('orders.operate_on_behalf'),
+      asyncHandler(async (req, res) => {
+        await writeAudit(pool, {
+          actorType: req.auth!.user.type,
+          actorId: req.auth!.user.id,
+          actorLabel: req.auth!.user.username,
+          action: 'PROXY_CUSTOMER_ACCEPTANCE_DENIED',
+          targetType: 'order',
+          targetId: req.params.id,
+          details: {
+            attempted: path,
+            reason:
+              typeof req.body?.reason === 'string' ? String(req.body.reason).slice(0, 500) : '',
+          },
+        }).catch(() => {});
+        throw new HttpError(
+          CUSTOMER_ONLY_ACTION_ERROR.status,
+          CUSTOMER_ONLY_ACTION_ERROR.code,
+          CUSTOMER_ONLY_ACTION_ERROR.message
+        );
+      })
+    );
+  }
 
   router.get(
     '/:id',

@@ -16,6 +16,7 @@ import {
   type DocumentRenderMeta,
 } from './documentRender.js';
 import { validateTemplateBody } from './templateVars.js';
+import { applyCorrectionAnomalySideEffects } from './anomalies.js';
 import {
   UUID_RE,
   auditFulfillment,
@@ -56,6 +57,24 @@ const CASE_STATUSES = ['OPEN', 'IN_REVIEW', 'LIABILITY_CONFIRMED', 'IN_PROGRESS'
 const LIABILITY_OWNERS = ['COMPANY', 'CARRIER', 'WAREHOUSE', 'INTERNAL', 'CUSTOMER', 'OTHER'] as const;
 const CORRECTION_TYPES = ['DISPATCH_ERROR', 'STOCK_COUNT_RESOLUTION', 'RELEASE_REMAINING_RESERVATION', 'AFTER_SALES_RETURN', 'AFTER_SALES_REPLACEMENT', 'OTHER'] as const;
 const CORRECTION_LINE_KINDS = ['ADJUST_ON_HAND', 'REVERSE_DISPATCH', 'RELEASE_RESERVED', 'AFTER_SALES_RETURN_IN', 'AFTER_SALES_REPLACEMENT_OUT'] as const;
+
+/**
+ * P28 after-sales notification audience: the currently assigned salesperson
+ * (resolved at delivery time), managers holding the liability-confirm
+ * permission, and the highest administrators. Customer-facing email/in-app
+ * channels are intentionally not targeted by these internal events.
+ */
+const AFTER_SALES_NOTIFY_RECIPIENTS: { currentSales: boolean; permissionKeys: string[]; admins: boolean } = {
+  currentSales: true,
+  permissionKeys: ['after_sales.liability.confirm'],
+  admins: true,
+};
+
+function notificationSummary(value: string, max = 600): string {
+  const cleaned = value.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '—';
+  return cleaned.length > max ? `${cleaned.slice(0, max - 1)}…` : cleaned;
+}
 
 function oneOf<T extends readonly string[]>(value: unknown, allowed: T, field: string): T[number] {
   if (typeof value !== 'string' || !allowed.includes(value)) {
@@ -3238,6 +3257,22 @@ async function registerAfterSalesCore(
     await auditFulfillment(client, auth, meta, 'AFTER_SALES_REGISTERED', 'after_sales_case', caseId, {
       details: { orderId, orderNo: order.order_no, lineCount: resolvedLines.length, reportedByType: options.customer ? 'customer' : 'internal' },
     });
+    // P28: outbox notification to the current salesperson, managers and admin.
+    // Dedupe seed is per case so an idempotent retry cannot enqueue twice.
+    await enqueueFulfillmentOutbox(client, 'AFTER_SALES_REGISTERED', {
+      aggregateType: 'after_sales_case',
+      aggregateId: caseId,
+      orderId,
+      companyId: order.company_id,
+      dedupeSeed: `after-sales:registered:${caseId}`,
+      data: {
+        orderId,
+        orderNo: order.order_no,
+        reportedByLabel: auth.user.username,
+        summary: notificationSummary(summary),
+      },
+      recipients: AFTER_SALES_NOTIFY_RECIPIENTS,
+    });
     const dto = await caseDto(client as unknown as DbPool, caseId);
     const result = { case: dto };
     await finishIdempotency(client, scope, auth, idemKey, 'after_sales_case', caseId, result);
@@ -3379,6 +3414,22 @@ export async function confirmLiability(
       beforeData: { liabilityStatus: locked.rows[0].liability_status },
       afterData: { liabilityStatus, ownerType },
     });
+    const liabilityLabel = liabilityStatus === 'CONFIRMED' ? ownerType ?? 'OTHER' : 'NOT_APPLICABLE';
+    await enqueueFulfillmentOutbox(client, 'AFTER_SALES_LIABILITY_CONFIRMED', {
+      aggregateType: 'after_sales_case',
+      aggregateId: caseUuid,
+      orderId: current.order_id,
+      companyId: current.company_id,
+      // Re-confirming the same liability state dedupes; a different owner or
+      // NOT_APPLICABLE produces a new occurrence.
+      dedupeSeed: `after-sales:liability:${caseUuid}:${liabilityLabel}`,
+      data: {
+        orderId: current.order_id,
+        orderNo: current.order_no,
+        liabilityOwnerType: liabilityLabel,
+      },
+      recipients: AFTER_SALES_NOTIFY_RECIPIENTS,
+    });
     const dto = await caseDto(client as unknown as DbPool, caseUuid);
     const result = { case: dto };
     await finishIdempotency(client, 'after_sales.liability', auth, idemKey, 'after_sales_case', caseUuid, result);
@@ -3423,9 +3474,6 @@ export async function updateAfterSalesStatus(
     }
     if (targetStatus === 'LIABILITY_CONFIRMED' && locked.rows[0].liability_status !== 'CONFIRMED') {
       throw new HttpError(409, 'liability_not_confirmed', 'Liability must be confirmed before this status.');
-    }
-    if (targetStatus === 'IN_PROGRESS' && !['LIABILITY_CONFIRMED', 'IN_REVIEW'].includes(locked.rows[0].liability_status) && locked.rows[0].liability_status !== 'PENDING') {
-      throw new HttpError(409, 'invalid_transition', 'Invalid after-sales status transition.');
     }
     const terminal = ['COMPLETED', 'REJECTED', 'CANCELLED'].includes(targetStatus);
     if (terminal) {
@@ -3484,6 +3532,36 @@ export async function updateAfterSalesStatus(
       beforeData: { status: currentStatus },
       afterData: { status: targetStatus },
     });
+    if (targetStatus === 'COMPLETED') {
+      await enqueueFulfillmentOutbox(client, 'AFTER_SALES_COMPLETED', {
+        aggregateType: 'after_sales_case',
+        aggregateId: caseUuid,
+        orderId: current.order_id,
+        companyId: current.company_id,
+        dedupeSeed: `after-sales:completed:${caseUuid}`,
+        data: {
+          orderId: current.order_id,
+          orderNo: current.order_no,
+          summary: notificationSummary(current.summary),
+        },
+        recipients: AFTER_SALES_NOTIFY_RECIPIENTS,
+      });
+    } else {
+      await enqueueFulfillmentOutbox(client, 'AFTER_SALES_STATUS_CHANGED', {
+        aggregateType: 'after_sales_case',
+        aggregateId: caseUuid,
+        orderId: current.order_id,
+        companyId: current.company_id,
+        dedupeSeed: `after-sales:status:${caseUuid}:${currentStatus}->${targetStatus}`,
+        data: {
+          orderId: current.order_id,
+          orderNo: current.order_no,
+          fromStatus: currentStatus,
+          toStatus: targetStatus,
+        },
+        recipients: AFTER_SALES_NOTIFY_RECIPIENTS,
+      });
+    }
     const dto = await caseDto(client as unknown as DbPool, caseUuid);
     const result = { case: dto };
     await finishIdempotency(client, 'after_sales.status', auth, idemKey, 'after_sales_case', caseUuid, result);
@@ -4031,14 +4109,27 @@ export async function decideCorrection(
     const locked = await client.query<{
       id: string;
       status: string;
+      executed_at: Date | null;
       requested_by_user_id: string;
       request_type: string;
       order_id: string | null;
-    }>('SELECT id, status, requested_by_user_id, request_type, order_id FROM inventory_correction_requests WHERE id = $1 FOR UPDATE', [id]);
+    }>(
+      `SELECT id, status, executed_at, requested_by_user_id, request_type, order_id
+         FROM inventory_correction_requests WHERE id = $1 FOR UPDATE`,
+      [id]
+    );
     const row = locked.rows[0];
     if (!row) throw new HttpError(404, 'correction_not_found', 'Correction request not found.');
-    if (row.status !== 'PENDING') {
+    // P29 recovery path: an APPROVED request that cannot execute (e.g. a
+    // concurrent correction consumed the remaining stock) may be withdrawn via
+    // REJECT with a note; executed requests are immutable. Approval still only
+    // applies to PENDING requests.
+    const withdrawApproved = decision === 'REJECT' && row.status === 'APPROVED';
+    if (row.status !== 'PENDING' && !withdrawApproved) {
       throw new HttpError(409, 'correction_not_pending', 'Only a pending correction request can be decided.');
+    }
+    if (withdrawApproved && row.executed_at) {
+      throw new HttpError(409, 'correction_already_executed', 'An executed correction request cannot be rejected.');
     }
     if (decision === 'APPROVE' && row.requested_by_user_id === auth.user.id && !isAdmin(auth)) {
       throw new HttpError(409, 'self_approval_forbidden', 'The requester cannot approve their own correction request unless they are the highest administrator.');
@@ -4061,7 +4152,7 @@ export async function decideCorrection(
       stepUpChallengeId: challengeId,
       privileged: decision === 'APPROVE' && row.requested_by_user_id === auth.user.id,
       details: { decision, requestType: row.request_type, orderId: row.order_id },
-      beforeData: { status: 'PENDING' },
+      beforeData: { status: row.status },
       afterData: { status: decision === 'APPROVE' ? 'APPROVED' : 'REJECTED' },
     });
     await enqueueFulfillmentOutbox(client, decision === 'APPROVE' ? 'INVENTORY_CORRECTION_APPROVED' : 'INVENTORY_CORRECTION_REJECTED', {
@@ -4213,18 +4304,47 @@ export async function executeCorrection(
         // Discrepancy linkage is best-effort; the correction/ledger facts are authoritative.
       }
     }
+    // Dispatch-anomaly/loss chain: release linked SKU/order freezes and
+    // auto-resolve our own FROZEN_DISPATCH anomaly when no other linked
+    // correction or anomaly remains open (finance-owned anomalies stay open).
+    let anomalyEffects: Awaited<ReturnType<typeof applyCorrectionAnomalySideEffects>> = {
+      resolvedAnomalyIds: [],
+      keptOpenAnomalyIds: [],
+      releasedFreezeIds: [],
+      keptFreezeIds: [],
+      releasedSkuFreezeIds: [],
+      keptSkuFreezeIds: [],
+    };
+    try {
+      anomalyEffects = await applyCorrectionAnomalySideEffects(client, id, auth);
+    } catch (error) {
+      mapPgError(error);
+    }
     if (row.order_id) {
       await client.query(
         `INSERT INTO order_fulfillment_events
           (id, order_id, company_id, event_type, details, actor_type, actor_id, actor_label, created_at)
          VALUES ($1, $2, $3, 'CORRECTION_EXECUTED', $4::jsonb, 'internal', $5, $6, now())`,
-        [randomUUID(), row.order_id, row.company_id, JSON.stringify({ correctionRequestId: id, requestType: row.request_type, note }), auth.user.id, auth.user.username]
+        [
+          randomUUID(),
+          row.order_id,
+          row.company_id,
+          JSON.stringify({ correctionRequestId: id, requestType: row.request_type, note, anomalyEffects }),
+          auth.user.id,
+          auth.user.username,
+        ]
       );
     }
     await auditFulfillment(client, auth, meta, 'INVENTORY_CORRECTION_EXECUTED', 'inventory_correction_request', id, {
       reason: note || null,
       stepUpChallengeId: challengeId,
-      details: { requestType: row.request_type, orderId: row.order_id, afterSalesCaseId: row.after_sales_case_id, lineCount: lines.rows.length },
+      details: {
+        requestType: row.request_type,
+        orderId: row.order_id,
+        afterSalesCaseId: row.after_sales_case_id,
+        lineCount: lines.rows.length,
+        anomalyEffects,
+      },
     });
     await enqueueFulfillmentOutbox(client, 'INVENTORY_CORRECTION_EXECUTED', {
       aggregateType: 'inventory_correction_request',

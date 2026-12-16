@@ -45,13 +45,22 @@ import {
 import {
   createAdminAnalyticsRouter,
   createAdminSalesTargetsRouter,
+  createAuditLogsRouter,
   createCrmRouter,
   createCustomerNotesRouter,
+  createExportsRouter,
   createFollowupCompleteRouter,
   createSalesAnalyticsRouter,
   createSalesSalesTargetsRouter,
 } from './analytics/routes.js';
 import { createOpsAdminRouter } from './ops/routes.js';
+import { maintenanceGuard } from './ops/maintenance.js';
+import { createSecuritySummaryRouter } from './ops/securitySummary.js';
+import { createCustomerTierRouter } from './pricing/customerTierRoutes.js';
+import {
+  createCustomerQuickOrderRouter,
+  createSalesQuickOrderRouter,
+} from './intelligence/quickOrderRoutes.js';
 import { HttpError } from './http/errors.js';
 
 export interface AuthDependencies {
@@ -103,6 +112,10 @@ export function createApp({ checkReadiness, auth, mediaRoot }: AppDependencies) 
   });
 
   if (auth) {
+    // P35/P36: block business writes while a maintenance window is ACTIVE
+    // (503 maintenance_mode; reads/auth/ops/security remain available). The
+    // guard fails open on DB errors so operators can always end maintenance.
+    app.use(maintenanceGuard(auth.pool));
     app.use('/api/auth', createAuthRouter(auth.pool, auth.config));
     app.use('/api/companies', createCompanyRouter(auth.pool, auth.config));
     app.use('/api/catalog', createCustomerCatalogRouter(auth.pool, auth.config));
@@ -137,12 +150,22 @@ export function createApp({ checkReadiness, auth, mediaRoot }: AppDependencies) 
     // P30/P31/P35/P36 analytics, CRM follow-ups/notes and ops metadata.
     app.use('/api/admin/analytics', createAdminAnalyticsRouter(auth.pool, auth.config));
     app.use('/api/sales/analytics', createSalesAnalyticsRouter(auth.pool, auth.config));
+    // P30/P35: private analytics/audit export jobs, audit query superset and
+    // security-centre summary; mounted before the generic admin router.
+    app.use('/api/admin/exports', createExportsRouter(auth.pool, auth.config));
+    app.use('/api/admin/audit-logs', createAuditLogsRouter(auth.pool, auth.config));
+    app.use('/api/admin/security', createSecuritySummaryRouter(auth.pool, auth.config));
+    // P32 quick order (customer and sales read/current-price previews).
+    app.use('/api/customer/quick-order', createCustomerQuickOrderRouter(auth.pool, auth.config));
+    app.use('/api/sales/quick-order', createSalesQuickOrderRouter(auth.pool, auth.config));
+    // P13 customer tier progress (also mirrored at /api/catalog/tier).
+    app.use('/api/customer', createCustomerTierRouter(auth.pool, auth.config));
     app.use('/api/admin/sales-targets', createAdminSalesTargetsRouter(auth.pool, auth.config));
     app.use('/api/sales/sales-targets', createSalesSalesTargetsRouter(auth.pool, auth.config));
     app.use('/api/admin/customers', createCrmRouter(auth.pool, auth.config, 'admin'));
     app.use('/api/sales/customers', createCrmRouter(auth.pool, auth.config, 'sales'));
-    app.use('/api/admin', createFollowupCompleteRouter(auth.pool, auth.config));
-    app.use('/api/sales', createFollowupCompleteRouter(auth.pool, auth.config));
+    app.use('/api/admin/followups', createFollowupCompleteRouter(auth.pool, auth.config));
+    app.use('/api/sales/followups', createFollowupCompleteRouter(auth.pool, auth.config));
     app.use('/api/customer/notes', createCustomerNotesRouter(auth.pool, auth.config));
     app.use('/api/admin/ops', createOpsAdminRouter(auth.pool, auth.config));
     app.use('/api/sales/orders', createSalesOrderRouter(auth.pool, auth.config));
@@ -160,6 +183,17 @@ export function createApp({ checkReadiness, auth, mediaRoot }: AppDependencies) 
   app.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
     if (res.headersSent) {
       next(error);
+      return;
+    }
+    // RC hardening: oversized JSON / raw image bodies surface as a generic
+    // 413 instead of an unhandled 500. body-parser marks these as
+    // `entity.too.large` with status 413; never echo the body or parser detail.
+    const errorStatus = (error as { status?: unknown } | null)?.status;
+    const errorType = (error as { type?: unknown } | null)?.type;
+    if (errorType === 'entity.too.large' || errorStatus === 413) {
+      res.status(413).json({
+        error: { code: 'payload_too_large', message: 'Request body is too large.' },
+      });
       return;
     }
     if (

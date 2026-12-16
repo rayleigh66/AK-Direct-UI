@@ -582,6 +582,7 @@ const WorkspaceShell: React.FC<{
       {activeTab === 'orders' && (
         <OrdersView
           scope={orderScope}
+          canOperateOnBehalf={can('orders.operate_on_behalf')}
           extraSections={{
             finance: order => (
               <FinanceOrderPanel orderId={order.id} scope={orderScope} can={can} />
@@ -604,6 +605,7 @@ const WorkspaceShell: React.FC<{
       {activeTab === 'approvals' && (
         <ApprovalsView
           canApprovePrice={can('orders.approve_price')}
+          canApproveBelowFloor={can('pricing.exception.approve')}
           canApproveExtension={can('orders.approve_extension')}
           canApproveRelease={can('orders.approve_release')}
           canManageConfirmers={can('orders.manage_confirmers')}
@@ -618,6 +620,19 @@ const WorkspaceShell: React.FC<{
           canReadHistory={canAny('catalog.read', 'catalog.manage')}
           onOpenImport={() => selectTab('product-import')}
           onOpenMedia={() => selectTab('media')}
+          onOpenPricing={
+            canAny(
+              'catalog.read',
+              'catalog.manage',
+              'pricing.base.write',
+              'pricing.floor.write',
+              'pricing.tier.manage',
+              'promotions.manage',
+              'pricing.exception.approve'
+            )
+              ? () => selectTab('pricing')
+              : undefined
+          }
         />
       )}
       {activeTab === 'media' && (

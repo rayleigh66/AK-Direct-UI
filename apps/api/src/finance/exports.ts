@@ -346,6 +346,19 @@ interface ExportRow {
   requested_by_user_id: string;
 }
 
+/**
+ * Deterministic download filename. The runtime role is intentionally not
+ * allowed to UPDATE report_exports.params (only completion metadata), so new
+ * exports derive the name from report_type/format/id instead of mutating
+ * params during completion; legacy rows that already stored params.fileName
+ * keep using it.
+ */
+function exportFileName(row: Pick<ExportRow, 'id' | 'report_type' | 'format'> & { params?: Record<string, unknown> }): string {
+  const stored = row.params?.fileName;
+  if (typeof stored === 'string' && stored.length > 0) return stored;
+  return `finance-${row.report_type.toLowerCase().replace(/_/g, '-')}-${row.id.slice(0, 8)}.${row.format === 'CSV' ? 'csv' : 'xlsx'}`;
+}
+
 function mapExportRow(row: ExportRow): ExportDto {
   const params = row.params ?? {};
   return {
@@ -357,7 +370,7 @@ function mapExportRow(row: ExportRow): ExportDto {
     rowCount: row.row_count === null ? null : Number(row.row_count),
     fileByteSize: row.file_byte_size === null ? null : Number(row.file_byte_size),
     fileSha256: row.file_sha256,
-    fileName: typeof params.fileName === 'string' ? params.fileName : null,
+    fileName: exportFileName(row),
     expiresAt: toIso(row.expires_at),
     completedAt: toIso(row.completed_at),
     createdAt: toIso(row.created_at) ?? '',
@@ -796,7 +809,6 @@ export async function createExport(
       .filter((column): column is ColumnDef => Boolean(column));
     const content = format === 'CSV' ? buildCsv(columnDefs, rows) : buildXlsx(columnDefs, rows);
     const stored = await writeExportFile(mediaRoot, format === 'CSV' ? 'csv' : 'xlsx', content);
-    const fileName = `finance-${reportType.toLowerCase().replace(/_/g, '-')}-${exportId.slice(0, 8)}.${format === 'CSV' ? 'csv' : 'xlsx'}`;
     const mimeType =
       format === 'CSV'
         ? 'text/csv'
@@ -805,8 +817,7 @@ export async function createExport(
       `UPDATE report_exports
           SET status = 'completed', file_storage_key = $2, file_mime_type = $3,
               file_sha256 = $4, file_byte_size = $5, row_count = $6,
-              completed_at = now(), updated_at = now(),
-              params = params || $7::jsonb
+              completed_at = now(), updated_at = now()
         WHERE id = $1
         RETURNING id, report_type, format, scope, status, params, row_count,
                   file_storage_key, file_mime_type, file_sha256, file_byte_size,
@@ -818,7 +829,6 @@ export async function createExport(
         stored.sha256,
         stored.byteSize,
         rows.length,
-        JSON.stringify({ fileName }),
       ]
     );
     await auditFinance(pool, req, {
@@ -927,10 +937,7 @@ export async function downloadExport(
     }
   }
   const file = await readExportFile(mediaRoot, row.file_storage_key);
-  const fileName =
-    typeof params.fileName === 'string'
-      ? params.fileName
-      : `finance-export-${id.slice(0, 8)}.${row.format === 'CSV' ? 'csv' : 'xlsx'}`;
+  const fileName = exportFileName(row);
   await auditFinance(pool, req, {
     action: 'FINANCE_EXPORT_DOWNLOADED',
     targetType: 'report_export',

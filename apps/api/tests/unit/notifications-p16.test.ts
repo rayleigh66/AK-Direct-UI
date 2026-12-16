@@ -103,6 +103,21 @@ describe('outbox event ids, dedupe keys and defaults', () => {
       permissionKeys: ['finance.fee.approve'],
       admins: true,
     });
+    // P28 after-sales events default to current owner + liability approvers + admin oversight.
+    for (const event of [
+      'AFTER_SALES_REGISTERED',
+      'AFTER_SALES_LIABILITY_CONFIRMED',
+      'AFTER_SALES_STATUS_CHANGED',
+      'AFTER_SALES_COMPLETED',
+      'AFTER_SALES_OVERDUE',
+    ] as const) {
+      expect(DEFAULT_OUTBOX_RECIPIENTS[event]).toMatchObject({
+        currentSales: true,
+        permissionKeys: ['after_sales.liability.confirm'],
+        admins: true,
+      });
+    }
+    expect(DEFAULT_OUTBOX_RECIPIENTS.CUSTOMER_FOLLOWUP_DUE).toMatchObject({ currentSales: true });
     expect(DEFAULT_OUTBOX_RECIPIENTS.OFFLINE_PURCHASE_REQUESTED).toMatchObject({
       permissionKeys: ['offline_purchase.approve'],
       admins: true,

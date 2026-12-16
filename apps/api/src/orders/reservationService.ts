@@ -14,7 +14,14 @@ import {
   assertCurrentSession,
   lockOrderForApproval,
   lockOrderForCurrentSalesWrite,
+  lockOrderForProxyOperator,
 } from './access.js';
+import {
+  consumeProxyStepUp,
+  proxyAuditDetails,
+  writeProxyAudit,
+  type ProxyOperation,
+} from './proxyService.js';
 import {
   queueBusinessAdminNotifications,
   queueInternalNotification,
@@ -212,7 +219,8 @@ export async function requestReservationExtension(
   pool: DbPool,
   auth: AuthContext,
   orderId: string,
-  input: ExtensionRequestInput
+  input: ExtensionRequestInput,
+  proxy?: ProxyOperation
 ): Promise<{ order: InternalOrderDto; request: ExtensionRequestDto }> {
   const expectedRevision = revision(input.expectedRevision);
   const expectedVersion = requireReservationVersion(input.expectedReservationVersion);
@@ -240,7 +248,16 @@ export async function requestReservationExtension(
   });
 
   return withTransaction(pool, async client => {
-    const { order, companyId } = await lockOrderForCurrentSalesWrite(client, auth, orderId);
+    const locked = proxy
+      ? await lockOrderForProxyOperator(client, auth, orderId)
+      : await lockOrderForCurrentSalesWrite(client, auth, orderId);
+    const { order, companyId } = locked;
+    const proxyOnBehalf = proxy
+      ? {
+          onBehalfOfUserId: (locked as { onBehalfOfUserId: string | null }).onBehalfOfUserId,
+          onBehalfOfLabel: (locked as { onBehalfOfLabel: string | null }).onBehalfOfLabel,
+        }
+      : null;
     const scope = {
       operation: 'REQUEST_RESERVATION_EXTENSION',
       actorType: 'internal' as const,
@@ -255,6 +272,9 @@ export async function requestReservationExtension(
       request: ExtensionRequestDto;
     }>(client, scope);
     if (replayed) return replayed;
+
+    let proxyChallengeId: string | null = null;
+    if (proxy) proxyChallengeId = await consumeProxyStepUp(client, auth, proxy, orderId);
 
     if (order.status !== 'CONFIRMED') {
       throw new HttpError(409, 'order_status_conflict', 'Only a confirmed order can be extended.');
@@ -336,15 +356,28 @@ export async function requestReservationExtension(
       message: `${auth.user.username} requested ${additionalHours}h for order ${order.order_no}.`,
       permission: 'orders.approve_extension',
     });
-    await writeAudit(client, {
-      actorType: auth.user.type,
-      actorId: auth.user.id,
-      actorLabel: auth.user.username,
-      action: 'REQUEST_RESERVATION_EXTENSION',
-      targetType: 'order',
-      targetId: orderId,
-      details: { orderNo: order.order_no, additionalHours, reason },
-    });
+    if (proxy && proxyChallengeId && proxyOnBehalf) {
+      await writeProxyAudit(client, auth, {
+        action: 'REQUEST_RESERVATION_EXTENSION',
+        order,
+        onBehalfOfUserId: proxyOnBehalf.onBehalfOfUserId,
+        onBehalfOfLabel: proxyOnBehalf.onBehalfOfLabel,
+        proxy,
+        stepUpChallengeId: proxyChallengeId,
+        details: { additionalHours, reason },
+        afterData: { additionalHours, requestId: id },
+      });
+    } else {
+      await writeAudit(client, {
+        actorType: auth.user.type,
+        actorId: auth.user.id,
+        actorLabel: auth.user.username,
+        action: 'REQUEST_RESERVATION_EXTENSION',
+        targetType: 'order',
+        targetId: orderId,
+        details: { orderNo: order.order_no, additionalHours, reason },
+      });
+    }
     const requestRow = await client.query<ExtensionRequestRow>(
       'SELECT * FROM order_extension_requests WHERE id = $1',
       [id]
@@ -621,7 +654,8 @@ export async function requestOrderRelease(
   pool: DbPool,
   auth: AuthContext,
   orderId: string,
-  input: ReleaseRequestInput
+  input: ReleaseRequestInput,
+  proxy?: ProxyOperation
 ): Promise<{ order: InternalOrderDto; request: ReleaseRequestDto }> {
   const expectedRevision = revision(input.expectedRevision);
   const expectedVersion = requireReservationVersion(input.expectedReservationVersion);
@@ -656,7 +690,16 @@ export async function requestOrderRelease(
   });
 
   return withTransaction(pool, async client => {
-    const { order, companyId } = await lockOrderForCurrentSalesWrite(client, auth, orderId);
+    const locked = proxy
+      ? await lockOrderForProxyOperator(client, auth, orderId)
+      : await lockOrderForCurrentSalesWrite(client, auth, orderId);
+    const { order, companyId } = locked;
+    const proxyOnBehalf = proxy
+      ? {
+          onBehalfOfUserId: (locked as { onBehalfOfUserId: string | null }).onBehalfOfUserId,
+          onBehalfOfLabel: (locked as { onBehalfOfLabel: string | null }).onBehalfOfLabel,
+        }
+      : null;
     const scope = {
       operation: 'REQUEST_ORDER_RELEASE',
       actorType: 'internal' as const,
@@ -671,6 +714,9 @@ export async function requestOrderRelease(
       request: ReleaseRequestDto;
     }>(client, scope);
     if (replayed) return replayed;
+
+    let proxyChallengeId: string | null = null;
+    if (proxy) proxyChallengeId = await consumeProxyStepUp(client, auth, proxy, orderId);
 
     if (order.status !== 'CONFIRMED') {
       throw new HttpError(409, 'order_status_conflict', 'Only a confirmed order can be released.');
@@ -725,21 +771,39 @@ export async function requestOrderRelease(
       message: `${auth.user.username} requested a verified full release for order ${order.order_no}.`,
       permission: 'orders.approve_release',
     });
-    await writeAudit(client, {
-      actorType: auth.user.type,
-      actorId: auth.user.id,
-      actorLabel: auth.user.username,
-      action: 'REQUEST_ORDER_RELEASE',
-      targetType: 'order',
-      targetId: orderId,
-      details: {
-        orderNo: order.order_no,
-        reason,
-        paymentVerification: 'unpaid',
-        shipmentVerification: 'not_shipped',
-        verificationNote,
-      },
-    });
+    if (proxy && proxyChallengeId && proxyOnBehalf) {
+      await writeProxyAudit(client, auth, {
+        action: 'REQUEST_ORDER_RELEASE',
+        order,
+        onBehalfOfUserId: proxyOnBehalf.onBehalfOfUserId,
+        onBehalfOfLabel: proxyOnBehalf.onBehalfOfLabel,
+        proxy,
+        stepUpChallengeId: proxyChallengeId,
+        details: {
+          reason,
+          paymentVerification: 'unpaid',
+          shipmentVerification: 'not_shipped',
+          verificationNote,
+        },
+        afterData: { requestId: id, paymentVerification: 'unpaid', shipmentVerification: 'not_shipped' },
+      });
+    } else {
+      await writeAudit(client, {
+        actorType: auth.user.type,
+        actorId: auth.user.id,
+        actorLabel: auth.user.username,
+        action: 'REQUEST_ORDER_RELEASE',
+        targetType: 'order',
+        targetId: orderId,
+        details: {
+          orderNo: order.order_no,
+          reason,
+          paymentVerification: 'unpaid',
+          shipmentVerification: 'not_shipped',
+          verificationNote,
+        },
+      });
+    }
     const requestRow = await client.query<ReleaseRequestRow>(
       'SELECT * FROM order_release_requests WHERE id = $1',
       [id]

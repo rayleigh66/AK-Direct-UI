@@ -127,8 +127,8 @@ function createTestApp() {
   app.use('/api/sales/sales-targets', createSalesSalesTargetsRouter(pool, config));
   app.use('/api/admin/customers', createCrmRouter(pool, config, 'admin'));
   app.use('/api/sales/customers', createCrmRouter(pool, config, 'sales'));
-  app.use('/api/admin', createFollowupCompleteRouter(pool, config));
-  app.use('/api/sales', createFollowupCompleteRouter(pool, config));
+  app.use('/api/admin/followups', createFollowupCompleteRouter(pool, config));
+  app.use('/api/sales/followups', createFollowupCompleteRouter(pool, config));
   app.use('/api/customer/notes', createCustomerNotesRouter(pool, config));
   app.use('/api/admin/ops', createOpsAdminRouter(pool, config));
   app.use((_req: Request, res: Response) => {
@@ -514,7 +514,7 @@ describeDb('P16 notifications, outbox worker and workbench (PostgreSQL)', () => 
     });
     expect(settled.inserted).toBe(true);
 
-    const firstRun = await runNotificationWorkerOnce(pool);
+    const firstRun = await runNotificationWorkerOnce(pool, { followupReminders: false, alertProducers: false });
     expect(firstRun.outbox).toMatchObject({
       scanned: 2,
       delivered: 2,
@@ -536,7 +536,7 @@ describeDb('P16 notifications, outbox worker and workbench (PostgreSQL)', () => 
     });
     expect(replay.inserted).toBe(false);
     expect(replay.id).toBe(submitted.id);
-    const secondRun = await runNotificationWorkerOnce(pool);
+    const secondRun = await runNotificationWorkerOnce(pool, { followupReminders: false, alertProducers: false });
     expect(secondRun.outbox.scanned).toBe(0);
 
     // Sales1: ORDER_SUBMITTED + ORDER_SETTLED, newest first.
@@ -771,7 +771,7 @@ describeDb('P16 notifications, outbox worker and workbench (PostgreSQL)', () => 
       dedupeSeed: 'order-modified:OD2026121501:1',
     });
 
-    const run = await runNotificationWorkerOnce(pool);
+    const run = await runNotificationWorkerOnce(pool, { followupReminders: false, alertProducers: false });
     expect(run.outbox.scanned).toBe(2);
     // ORDER_SETTLED delivered (admin + sales1); ORDER_MODIFIED suppressed for
     // its only recipient (sales1) → non-mandatory event cancelled, not dead-lettered.
@@ -804,7 +804,7 @@ describeDb('P16 notifications, outbox worker and workbench (PostgreSQL)', () => 
       data: { orderId: ORDER_PENDING, orderNo: 'OD2026121501' },
       dedupeSeed: 'order-cancelled:OD2026121501:1',
     });
-    await runNotificationWorkerOnce(pool);
+    await runNotificationWorkerOnce(pool, { followupReminders: false, alertProducers: false });
     const cancelled = await pool.query<{ status: string; last_error_code: string }>(
       'SELECT status, last_error_code FROM domain_outbox WHERE id = $1',
       [onlySuppressed.id]
@@ -844,7 +844,7 @@ describeDb('P16 notifications, outbox worker and workbench (PostgreSQL)', () => 
       [unknownId, ORDER_PENDING, `outbox:v1:${unknownId}:event:domain:outbox`]
     );
 
-    const run = await runNotificationWorkerOnce(pool);
+    const run = await runNotificationWorkerOnce(pool, { followupReminders: false, alertProducers: false });
     expect(run.outbox).toMatchObject({ scanned: 2, deadLettered: 2, delivered: 0, failed: 0 });
     const rows = await pool.query<{ id: string; status: string; last_error_code: string; completed_at: Date | null }>(
       'SELECT id, status, last_error_code, completed_at FROM domain_outbox WHERE id = ANY($1::uuid[]) ORDER BY id',
@@ -879,7 +879,7 @@ describeDb('P16 notifications, outbox worker and workbench (PostgreSQL)', () => 
       dedupeSeed: 'customer-confirmed:OD2026121502:1',
     });
     expect(confirmed.inserted).toBe(true);
-    const run = await runNotificationWorkerOnce(pool);
+    const run = await runNotificationWorkerOnce(pool, { followupReminders: false, alertProducers: false });
     expect(run.outbox).toMatchObject({ scanned: 1, delivered: 1 });
 
     const list = await request(app)
@@ -964,7 +964,7 @@ describeDb('P16 notifications, outbox worker and workbench (PostgreSQL)', () => 
       [legacySalesId, ORDER_PENDING, COMPANY_ID, SALES1_ID, legacyCustomerId, ORDER_PAYMENT]
     );
 
-    const run = await runNotificationWorkerOnce(pool);
+    const run = await runNotificationWorkerOnce(pool, { followupReminders: false, alertProducers: false });
     expect(run.legacy).toMatchObject({ scanned: 2, sent: 2, cancelled: 0, failed: 0 });
     expect(run.legacy.notificationsCreated).toBe(2);
 
@@ -999,7 +999,7 @@ describeDb('P16 notifications, outbox worker and workbench (PostgreSQL)', () => 
     ).toBe(true);
 
     // Replay: nothing pending → no duplicate notifications.
-    const again = await runNotificationWorkerOnce(pool);
+    const again = await runNotificationWorkerOnce(pool, { followupReminders: false, alertProducers: false });
     expect(again.legacy.scanned).toBe(0);
     const count = await pool.query<{ count: number }>(
       `SELECT COUNT(*)::int AS count FROM notifications WHERE outbox_id IS NULL`
@@ -1049,7 +1049,7 @@ describeDb('P16 notifications, outbox worker and workbench (PostgreSQL)', () => 
       COMPANY_ID,
     ]);
 
-    const run = await runNotificationWorkerOnce(pool);
+    const run = await runNotificationWorkerOnce(pool, { followupReminders: false, alertProducers: false });
     expect(run.outbox).toMatchObject({ scanned: 2, delivered: 2, failed: 0 });
 
     // Old owner: all order-linked notifications are hidden from list/unread;
@@ -1757,7 +1757,7 @@ describeDb('P16 notifications, outbox worker and workbench (PostgreSQL)', () => 
       .set('Cookie', sales2Cookie)
       .set('x-csrf-token', CSRF)
       .send({});
-    expect(completedFollowup.status).toBe(200);
+    expect(completedFollowup.status, JSON.stringify(completedFollowup.body)).toBe(200);
     expect(completedFollowup.body.followup.status).toBe('DONE');
     expect(completedFollowup.body.followup.completedAt).toEqual(expect.any(String));
     const completeAgain = await request(app)
@@ -1873,13 +1873,23 @@ describeDb('P16 notifications, outbox worker and workbench (PostgreSQL)', () => 
       .send({ updates: [{ category: 'CUSTOMER', thresholdKey: 'active_days', value: 45 }] });
     expect(patchedThreshold.status).toBe(200);
     expect(patchedThreshold.body.updated).toEqual([{ category: 'CUSTOMER', thresholdKey: 'active_days' }]);
+    // Admin-only threshold categories require step-up (action SECURITY_POLICY_CHANGE,
+    // target thresholds:policy, params {updates}); missing token → 403 step_up_required.
     const stepUpRequired = await request(app)
       .patch('/api/admin/ops/thresholds')
       .set('Cookie', adminCookie)
       .set('x-csrf-token', CSRF)
-      .send({ updates: [{ category: 'FINANCE', thresholdKey: 'x', value: 1 }] });
-    expect(stepUpRequired.status).toBe(409);
+      .send({ updates: [{ category: 'OPS', thresholdKey: 'backup_age_alert_hours', value: 26 }] });
+    expect(stepUpRequired.status).toBe(403);
     expect(stepUpRequired.body.error.code).toBe('step_up_required');
+    // Business managers cannot touch admin-only categories at all.
+    const managerAdminCategory = await request(app)
+      .patch('/api/admin/ops/thresholds')
+      .set('Cookie', cookieHeader(tokens.manager))
+      .set('x-csrf-token', CSRF)
+      .send({ updates: [{ category: 'OPS', thresholdKey: 'backup_age_alert_hours', value: 26 }] });
+    expect(managerAdminCategory.status).toBe(403);
+    expect(managerAdminCategory.body.error.code).toBe('forbidden');
     const opsAudit = await pool.query<{ count: number }>(
       `SELECT COUNT(*)::int AS count FROM audit_logs WHERE action IN
         ('SALES_TARGET_SET','CUSTOMER_FOLLOWUP_CREATED','CUSTOMER_FOLLOWUP_COMPLETED','CUSTOMER_NOTE_CREATED',

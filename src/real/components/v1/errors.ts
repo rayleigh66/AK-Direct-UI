@@ -196,6 +196,119 @@ const KNOWN: Record<string, { en: string; zh: string }> = {
     en: 'Re-authentication was cancelled; no changes were made.',
     zh: '已取消再次验证，本次未做任何修改。',
   },
+  // --- P15 order pricing / BELOW_FLOOR approvals / P11 admin proxy -----
+  floor_price_reapproval_required: {
+    en: 'The current effective price is below the floor price, and the existing approval does not cover it (the floor may have changed). Resubmit the plan for a new BELOW_FLOOR approval from the highest administrator, or use a valid floor-price exception before confirming.',
+    zh: '当前有效价低于底价，且现有审批未覆盖该低价（底价可能已变化）。请重新提交方案以取得最高管理员的 BELOW_FLOOR 审批，或使用有效低价例外后再确认。',
+  },
+  floor_price_blocked: {
+    en: 'The automatic price falls below the SKU floor price and no valid floor-price exception covers it. Adjust the price or ask the highest administrator for a scoped exception.',
+    zh: '自动计算价格低于该 SKU 底价，且没有生效的低价例外覆盖；请调整价格或联系最高管理员申请限定范围的例外。',
+  },
+  below_floor_approval_required: {
+    en: 'A manual price below the floor price requires a BELOW_FLOOR approval from the highest administrator. Submit the plan for approval before the buyer can accept.',
+    zh: '人工单价低于底价时必须取得最高管理员的 BELOW_FLOOR 审批；请先提交方案审批，采购账号才能认可。',
+  },
+  price_approval_required: {
+    en: 'This plan changes the price and needs business-administrator approval before the buyer can accept.',
+    zh: '本方案改动了价格，需业务管理员批准后采购账号才能认可。',
+  },
+  price_approval_pending: {
+    en: 'The price approval for this plan is still pending. The buyer cannot accept until it is approved.',
+    zh: '本方案的价格审批仍在等待处理，审批通过前采购账号不能认可。',
+  },
+  price_approval_rejected: {
+    en: 'The price approval was declined. Sales must submit a new price state.',
+    zh: '价格审批已被驳回，业务员必须提交新的价格状态。',
+  },
+  approval_not_pending: {
+    en: 'This approval request is no longer pending (it may have been decided, superseded or expired). Refresh to see the latest state.',
+    zh: '该审批已不在待处理状态（可能已处理、已失效或已过期）；请刷新查看最新状态。',
+  },
+  approval_superseded: {
+    en: 'This approval request was superseded by a newer plan/price state and can no longer be used.',
+    zh: '该审批已被更新的方案/价格状态取代，不能继续使用。',
+  },
+  approval_expired: {
+    en: 'This approval request has expired or is no longer valid. A new plan/approval is required.',
+    zh: '该审批已过期或失效，需要重新提交方案/审批。',
+  },
+  approval_kind_forbidden: {
+    en: 'This is a BELOW_FLOOR approval: only the highest administrator with pricing.exception.approve (plus step-up) can decide it. orders.approve_price alone is not sufficient.',
+    zh: '该审批为 BELOW_FLOOR（低于底价）审批：只有具备 pricing.exception.approve 的最高管理员并在再次验证后才能处理；仅 orders.approve_price 权限不足。',
+  },
+  below_floor_approval_forbidden: {
+    en: 'This is a BELOW_FLOOR approval: only the highest administrator with pricing.exception.approve (plus step-up) can decide it.',
+    zh: '该审批为 BELOW_FLOOR（低于底价）审批：只有具备 pricing.exception.approve 的最高管理员并在再次验证后才能处理。',
+  },
+  pricing_snapshot_missing: {
+    en: 'The pricing snapshot for this plan is missing or incomplete. Reload the order and resubmit the plan.',
+    zh: '该方案缺少价格快照或不完整；请刷新订单后重新提交方案。',
+  },
+  pricing_snapshot_stale: {
+    en: 'The pricing snapshot is stale relative to the current plan. Reload and resubmit the plan.',
+    zh: '价格快照与当前方案不一致（已过期）；请刷新并重新提交方案。',
+  },
+  plan_price_stale: {
+    en: 'The plan price is stale relative to the current pricing configuration. Review the latest prices and resubmit the plan.',
+    zh: '方案价格相对当前定价配置已过期；请核对最新价格后重新提交方案。',
+  },
+  catalog_unavailable: {
+    en: 'One or more SKUs in this order are no longer available (unpublished, discontinued, brand not authorized or frozen). Remove or adjust those lines before confirming.',
+    zh: '订单中部分 SKU 已不可售（下架、停用、品牌未授权或已冻结）；确认前请移除或调整相关行。',
+  },
+  sku_frozen: {
+    en: 'A SKU in this order is frozen for new sales because of a stock-count discrepancy. Existing reservations remain valid, but this order cannot confirm new sales until the freeze is released.',
+    zh: '订单中某 SKU 因盘亏差异被冻结新增销售；已有预占仍有效，但解冻前无法确认新增销售。',
+  },
+  admin_proxy_forbidden: {
+    en: 'Operating on behalf of a salesperson requires the orders.operate_on_behalf permission (highest administrator only).',
+    zh: '管理员代操作需要 orders.operate_on_behalf 权限（仅最高管理员）。',
+  },
+  proxy_accept_forbidden: {
+    en: 'Administrators cannot accept or reject a plan on behalf of the buyer. The authorized buyer account must decide.',
+    zh: '管理员不能代替买方接受或退回方案；必须由获授权的采购账号操作。',
+  },
+  proxy_reason_required: {
+    en: 'A reason is required for an administrator on-behalf operation; it is recorded in audit and order history.',
+    zh: '管理员代操作必须填写原因；原因会写入审计与订单历史。',
+  },
+  on_behalf_required: {
+    en: 'An on-behalf target (the current salesperson or order owner) is required for an administrator proxy operation.',
+    zh: '管理员代操作必须指定被代理对象（当前业务员/订单归属）。',
+  },
+  invalid_approval_type: {
+    en: 'Unknown approval type.',
+    zh: '未知的审批类型。',
+  },
+  invalid_approval_status: {
+    en: 'Unknown approval status.',
+    zh: '未知的审批状态。',
+  },
+  approval_stale: {
+    en: 'This approval is stale: the plan version, price fingerprint or epoch changed. The decision was not applied; refresh the order and submit a new plan/request.',
+    zh: '该审批已失效：方案版本、价格指纹或价格 epoch 已变化。本次决定未生效；请刷新订单并重新提交方案/审批。',
+  },
+  approval_already_decided: {
+    en: 'This approval has already been decided and cannot be changed. Refresh to see the latest state.',
+    zh: '该审批已处理完成，不能重复决定；请刷新查看最新状态。',
+  },
+  pricing_snapshot_mismatch: {
+    en: 'The pricing snapshot does not match the current plan. Nothing was confirmed; reload the order and resubmit the plan.',
+    zh: '价格快照与当前方案不一致，未执行确认；请刷新订单并重新提交方案。',
+  },
+  reason_required: {
+    en: 'A reason is required for this operation.',
+    zh: '该操作必须填写原因。',
+  },
+  customer_only_action: {
+    en: 'Buyer plan acceptance/rejection must be performed by an authorized customer account. An administrator or privileged proxy cannot accept or reject a plan on behalf of the buyer.',
+    zh: '采购方案接受/退回必须由获授权的客户账号操作；管理员或特权代操作不能代替买方接受或拒绝方案。',
+  },
+  plan_approval_required: {
+    en: 'This plan requires price approval before the buyer can accept.',
+    zh: '该方案需要先完成价格审批，采购账号才能认可。',
+  },
 };
 
 export function describeUiError(err: unknown, language: Lang): UiErrorDescription {
@@ -229,6 +342,24 @@ export function describeUiError(err: unknown, language: Lang): UiErrorDescriptio
         language === 'zh'
           ? `${message} 缺少图片的 SKU：${list}`
           : `${message} Missing images for: ${list}`;
+    }
+    const belowFloorCodes = [
+      info.details.skuCodes,
+      info.details.belowFloorSkuCodes,
+      info.details.missingSkuCodes,
+    ].find(Array.isArray) as unknown[] | undefined;
+    if (
+      (info.code === 'floor_price_reapproval_required' ||
+        info.code === 'floor_price_blocked' ||
+        info.code === 'below_floor_approval_required') &&
+      Array.isArray(belowFloorCodes) &&
+      belowFloorCodes.length
+    ) {
+      const list = belowFloorCodes.map(String).join(', ');
+      message =
+        language === 'zh'
+          ? `${message} 相关 SKU：${list}`
+          : `${message} Affected SKU(s): ${list}`;
     }
     const overlaps = info.details.overlaps;
     if (info.code === 'promotion_overlap' && Array.isArray(overlaps) && overlaps.length) {

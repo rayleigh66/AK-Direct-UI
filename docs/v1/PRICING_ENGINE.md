@@ -187,3 +187,12 @@
 3. **P17 商业/权限/库存并发专项矩阵**：未新增专门并发测试（现有旧并发测试与 `catalogV1`/`pricingV1` 覆盖部分；建议后续补：并发底价/促销重叠/例外撤销与确认、盘亏与加购/确认竞态、同键并发导入/提交）。
 4. **P07 冻结/盘亏 outbox 通知**：盘亏记录、冻结创建/释放、审计、阻断均已实现并通过 `catalogV1.test.ts`，但**未写 `domain_outbox` 通知事件**（R09-Q09「通知」部分待与 backend-intel 的 outbox/通知 helper 对齐后接线；当前仅 `PRICING_FLOOR_CHANGED` 写入了 outbox）。
 5. 其余：`PATCH /skus/:id` 的 `idempotencyKey` 仅被接受未做幂等去重（base-price/floor-price 路由按值幂等，未建幂等表）；`P07` 盘亏 `RESOLVED` 需 013 已 APPROVED 的 correction 行（P29 执行链路未上线，当前以 `DISMISSED` 或等待 P29 为主）；XLSX 模板静态文件由 Lead 放置；未做真实浏览器 E2E（由 QA task-19 覆盖）。
+
+### 9.5 后续完成状态（2026-12-16，commit `3ec8c35` + P11 批）
+
+§9.4 中 P15/P13 的“未完成”项已在后续批次完成（`P15/P13` 核心已随 `3ec8c35` 提交；P11 代操作与 P13 生命周期测试见 `docs/v1/P11_P13_P15_DELIVERY.md`）。以下为当前真实状态：
+
+- **P15 订单全链路（已完成）**：客户目录/购物车有效价（`pricing` 对象；客户 DTO 无底价/例外/`evaluatedAt`；自动折扣被底价阻断时回退基础价 + `blockedPolicy`）；提交参考价快照（`orders.pricing_mode` 仅在有 tier>0/促销/底价 时为 `v1_engine`，否则 `base_reference` 兼容 4B；提交上下文写入 `SUBMITTED` 事件）；`order_pricing_snapshots(+lines)` 每个 plan version 不可变写入（`plan_id` 列因运行时角色无 UPDATE 权限保持 NULL，以 `(order_id, plan_version)` 唯一识别；DTO 用当前 plan id 回填）；`order_plan_lines` 扩展列；促销过期保留提交参考价（R04-Q09）；**BELOW_FLOOR** 审批（admin + `pricing.exception.approve` + step-up `FLOOR_EXCEPTION_APPROVE`，target `order:<id>`，params `{operation:'BELOW_FLOOR_DECISION',approvalId,decision,note,expectedPlanVersion}`；`below_floor_sku_ids` 全量；更严格审批取代旧 PENDING PRICE_CHANGE）；接受/确认二次校验当前底价与例外，`covered = 有效例外覆盖 或 APPROVED BELOW_FLOOR 审批覆盖当前全部低于底价 SKU`，否则 409 `floor_price_reapproval_required`；确认写 final lines 新列与 `order_confirmations.pricing_snapshot_id/below_floor`；确认顺序：接受/授权 → 底价/例外+BELOW_FLOOR → 旧 `requires_price_approval` → 目录/库存/预留。
+- **P13 客户等级（已完成进度 API + 生命周期测试）**：新增 `pricing/customerTier.ts`（`GET /api/customer/tier`、`/api/catalog/tier` 别名、`GET /api/admin/catalog/preview/companies/:id/tier` 与预览响应顶层 `tier`）：当前等级/折扣 bp/滚动有效采购额（USD 分、12 月窗口）/下一级与差额/最高级标记/降级条件与时间/`noHistory`；不修改 `finance/core`。`finance/core.recalculateCompanyTier` 的自动晋升/保级/无采购降级/退款/冲销/线下采购联动已由 `p13TierLifecycle.test.ts` 专门覆盖（含 18/12 默认与 `threshold_settings` 可配置 6/3、退款/冲销后保级、19 个月降一级、13 个月后再降一级、最高级与降级展示）。
+- **P11 管理员代操作（已完成）**：见 `docs/v1/P11_P13_P15_DELIVERY.md`（4 个代理端点 + 禁止代买方接受 + 审计/`lastPrivilegedOperation` + 测试）。
+- **仍未完成（明确保留）**：P17 商业/权限/库存并发专项矩阵；P07 冻结/盘亏 outbox 通知（等 backend-intel helper）；P13 等级评估未在财务表单外单独提供“手动重算”API（由结算/退款/冲销/线下采购事务触发，按期重算可用既有管理任务）；财务/履约/售后端点的 admin 代操作由各自模块另行接入 `orders.operate_on_behalf`/审计；未做真实浏览器 E2E（QA 覆盖）。

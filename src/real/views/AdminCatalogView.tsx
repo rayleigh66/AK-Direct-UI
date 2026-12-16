@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  BadgeDollarSign,
   ChevronDown,
   ChevronUp,
   Images,
@@ -57,6 +58,8 @@ export interface AdminCatalogViewProps {
   /** Optional navigation callbacks wired by the workspace. */
   onOpenImport?: () => void;
   onOpenMedia?: () => void;
+  /** Jump to the Pricing & promotions workbench (tier/promotion/floor/exception/quote). */
+  onOpenPricing?: () => void;
 }
 
 export const AdminCatalogView: React.FC<AdminCatalogViewProps> = ({
@@ -67,6 +70,7 @@ export const AdminCatalogView: React.FC<AdminCatalogViewProps> = ({
   canReadHistory = true,
   onOpenImport,
   onOpenMedia,
+  onOpenPricing,
 }) => {
   const { t, language } = useInternalLanguage();
   const [products, setProducts] = useState<AdminProductDto[]>([]);
@@ -152,6 +156,15 @@ export const AdminCatalogView: React.FC<AdminCatalogViewProps> = ({
     );
   }, [products, search]);
 
+  // P15 price-display summary: base price is the default price; the floor is
+  // the minimum sellable price. Effective prices come from the pricing engine
+  // (tier + promotions + scoped exceptions) in the workbench.
+  const skuPriceStats = useMemo(() => {
+    const skus = products.flatMap(product => product.skus);
+    const withFloor = skus.filter(sku => typeof sku.floorPriceCents === 'number').length;
+    return { total: skus.length, withFloor, withoutFloor: skus.length - withFloor };
+  }, [products]);
+
   if (loading) return <LoadingBlock label="Loading products… / 正在加载商品…" />;
 
   return (
@@ -229,6 +242,17 @@ export const AdminCatalogView: React.FC<AdminCatalogViewProps> = ({
               <Images className="w-4 h-4" aria-hidden="true" /> {t('Image workbench', '图片工作台')}
             </button>
           )}
+          {onOpenPricing && (
+            <button
+              type="button"
+              onClick={onOpenPricing}
+              data-testid="catalog-open-pricing"
+              className="h-10 px-3 rounded-xl border border-slate-300 bg-white text-xs font-bold flex items-center gap-1.5"
+            >
+              <BadgeDollarSign className="w-4 h-4" aria-hidden="true" />{' '}
+              {t('Pricing & promotions', '定价与促销')}
+            </button>
+          )}
           {canWrite && (
             <button
               type="button"
@@ -250,6 +274,51 @@ export const AdminCatalogView: React.FC<AdminCatalogViewProps> = ({
               setShowCreate(false);
             }}
           />
+        )}
+      </section>
+
+      <section
+        data-testid="catalog-price-summary"
+        className="rounded-2xl border border-slate-200 bg-white p-3 text-[11px] text-slate-600 space-y-1"
+      >
+        <div className="font-bold text-slate-700">
+          {t('Price display (P15 pricing engine)', '价格展示（P15 定价引擎）')}
+        </div>
+        <div>
+          {t(
+            'Base price is the default price for a SKU. Floor price is the minimum sellable unit price: automatic tier/promotion prices below the floor are blocked and fall back to the base price unless a scoped floor exception applies. Effective prices, customer tiers, promotions, floor exceptions and quote previews are managed in Pricing & promotions; historical orders and confirmed snapshots are never rewritten by later price changes.',
+            '基础价是 SKU 的默认价格；底价是最低可售单价：自动等级/促销价低于底价会被阻断并回退基础价（除非命中限定范围的低价例外）。有效价、客户等级、促销、低价例外与试算在“定价与促销”中管理；历史订单与已确认快照不会因后续改价而改写。'
+          )}
+        </div>
+        {skuPriceStats.total > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5" data-testid="catalog-price-stats">
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">
+              {t(`SKUs: ${skuPriceStats.total}`, `SKU：${skuPriceStats.total}`)}
+            </span>
+            <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
+              {t(`Floor set: ${skuPriceStats.withFloor}`, `已设底价：${skuPriceStats.withFloor}`)}
+            </span>
+            <span
+              className={`rounded-full px-2 py-0.5 font-semibold ${
+                skuPriceStats.withoutFloor > 0
+                  ? 'bg-amber-50 text-amber-800'
+                  : 'bg-slate-100 text-slate-600'
+              }`}
+              data-testid="catalog-floor-missing-count"
+            >
+              {t(`Floor not set: ${skuPriceStats.withoutFloor}`, `未设底价：${skuPriceStats.withoutFloor}`)}
+            </span>
+            {onOpenPricing && (
+              <button
+                type="button"
+                onClick={onOpenPricing}
+                data-testid="catalog-pricing-link"
+                className="ml-auto min-h-[30px] rounded-lg border border-slate-300 px-2.5 text-[10px] font-bold text-slate-700"
+              >
+                {t('Open pricing workbench', '打开定价工作台')}
+              </button>
+            )}
+          </div>
         )}
       </section>
 
@@ -1562,10 +1631,31 @@ const SkuRow: React.FC<{
         <span className="font-mono text-[10px] text-slate-400">{sku.skuCode}</span>
         <span className="font-semibold">{sku.colorNameEn}</span>
         <span className="text-[10px] text-slate-500">{sku.colorName}</span>
-        <span className="ml-auto font-bold">${usd(sku.basePriceCents)}</span>
-        {typeof sku.floorPriceCents === 'number' && (
-          <span className="rounded-full border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] font-bold text-slate-600">
+        <span
+          className="ml-auto font-bold"
+          data-testid={`sku-price-base-${sku.skuCode}`}
+          data-price-kind="base"
+        >
+          <span className="mr-1 text-[9px] font-semibold text-slate-400">
+            {t('Base', '基础价')}
+          </span>
+          ${usd(sku.basePriceCents)}
+        </span>
+        {typeof sku.floorPriceCents === 'number' ? (
+          <span
+            className="rounded-full border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] font-bold text-slate-600"
+            data-testid={`sku-price-floor-${sku.skuCode}`}
+            data-price-kind="floor"
+          >
             {t('Floor', '底价')} ${usd(sku.floorPriceCents)}
+          </span>
+        ) : (
+          <span
+            className="rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[9px] font-bold text-amber-800"
+            data-testid={`sku-price-floor-unset-${sku.skuCode}`}
+            data-price-kind="floor-unset"
+          >
+            {t('Floor not set', '未设底价')}
           </span>
         )}
         <span

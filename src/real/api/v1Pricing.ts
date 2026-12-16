@@ -10,6 +10,7 @@
  * `StepUpProvider` (`components/v1Ops`); this client only forwards the header.
  */
 import { apiJson, type ApiRequestOptions } from '../../auth/api';
+import type { InternalOrderDto } from '../types';
 import type {
   DeactivateTierResult,
   FloorExceptionDto,
@@ -212,5 +213,181 @@ export async function getPriceQuote(
   return apiJson<PricingQuoteResponse>(
     'GET',
     withQuery('/api/admin/pricing/quote', { companyId, skuIds: skuIds.join(',') })
+  );
+}
+
+
+/* ------------------------------------------------------------------ */
+/* P15 · BELOW_FLOOR approval decisions (step-up for BELOW_FLOOR)      */
+/* ------------------------------------------------------------------ */
+
+export interface PriceApprovalDecisionInput {
+  decision: 'APPROVED' | 'REJECTED';
+  /** Written to audit; for BELOW_FLOOR this is bound into the step-up params as `note`. */
+  note?: string;
+  expectedPlanVersion: number;
+  idempotencyKey: string;
+  /** Required for BELOW_FLOOR (header X-Step-Up-Token); ignored/optional for PRICE_CHANGE. */
+  stepUpToken?: string;
+}
+
+export interface PriceApprovalDecisionResult {
+  order: InternalOrderDto;
+  approval: {
+    id: string;
+    status: string;
+    kind?: 'PRICE_CHANGE' | 'BELOW_FLOOR' | string;
+    belowFloorSkuIds?: string[];
+    decidedByLabel?: string | null;
+    decidedAt?: string | null;
+    decidedPlanVersion?: number | null;
+    decisionNote?: string | null;
+  };
+}
+
+/**
+ * Decide a price approval. `PRICE_CHANGE` uses `orders.approve_price` (no
+ * step-up); `BELOW_FLOOR` requires `pricing.exception.approve` (admin only) and
+ * a step-up token bound to `FLOOR_EXCEPTION_APPROVE` / `order:<orderId>` /
+ * `{ operation:'BELOW_FLOOR_DECISION', approvalId, decision, note: note ?? '',
+ * expectedPlanVersion }`.
+ */
+export async function decidePriceApprovalV1(
+  id: string,
+  input: PriceApprovalDecisionInput
+): Promise<PriceApprovalDecisionResult> {
+  return apiJson<PriceApprovalDecisionResult>(
+    'POST',
+    `/api/admin/order-approvals/price/${encodeURIComponent(id)}/decision`,
+    {
+      decision: input.decision,
+      ...(input.note !== undefined ? { note: input.note } : {}),
+      expectedPlanVersion: input.expectedPlanVersion,
+      idempotencyKey: input.idempotencyKey,
+    },
+    input.stepUpToken ? { stepUpToken: input.stepUpToken } : undefined
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* P11 · Admin privileged proxy operations                             */
+/* ------------------------------------------------------------------ */
+
+export interface ProxyOperationMeta {
+  operatorUserId?: string;
+  operatorLabel?: string;
+  onBehalfOfUserId?: string | null;
+  onBehalfOfLabel?: string | null;
+  reason?: string;
+  privileged?: boolean;
+  [key: string]: unknown;
+}
+
+export interface AdminProxyResult<TPlan = unknown> {
+  order: InternalOrderDto;
+  plan?: TPlan;
+  request?: unknown;
+  proxy?: ProxyOperationMeta;
+  [key: string]: unknown;
+}
+
+export interface AdminProxySavePlanInput {
+  expectedRevision: number;
+  expectedPlanVersion: number;
+  lines: Array<{ skuId: string; quantity: number; unitPriceCents: number }>;
+  /** On-behalf operation reason (required; bound into step-up params and audit). */
+  reason: string;
+  idempotencyKey: string;
+}
+
+export interface AdminProxyConfirmInput {
+  expectedRevision: number;
+  expectedPlanVersion: number;
+  planDigest: string;
+  acceptanceId: string;
+  allocations: Array<{ skuId: string; warehouseId: string; quantity: number }>;
+  reason: string;
+  idempotencyKey: string;
+}
+
+export interface AdminProxyExtensionInput {
+  expectedRevision: number;
+  expectedReservationVersion: number;
+  additionalHours: number;
+  reason: string;
+  idempotencyKey: string;
+}
+
+export interface AdminProxyReleaseInput {
+  expectedRevision: number;
+  expectedReservationVersion: number;
+  reason: string;
+  paymentVerification: 'unpaid';
+  shipmentVerification: 'not_shipped';
+  verificationNote: string;
+  idempotencyKey: string;
+}
+
+function adminProxyOptions(stepUpToken?: string): ApiRequestOptions | undefined {
+  return stepUpToken ? { stepUpToken } : undefined;
+}
+
+/**
+ * P11 privileged admin proxy operations. The body is identical to the matching
+ * sales endpoint plus a required `reason`; the one-time step-up token is bound
+ * to `ORDER_OPERATE_ON_BEHALF` / `order:<orderId>` / the full body (minus
+ * `stepUpToken`). The proxied party is always the order's current salesperson;
+ * the backend also rejects any attempt to accept/reject a plan on behalf of
+ * the buyer (`POST /plans-decisions` → 403 `customer_only_action`).
+ */
+export async function adminProxySavePlan(
+  orderId: string,
+  input: AdminProxySavePlanInput,
+  stepUpToken: string
+): Promise<AdminProxyResult> {
+  return apiJson<AdminProxyResult>(
+    'POST',
+    `/api/admin/orders/${encodeURIComponent(orderId)}/plans`,
+    input,
+    adminProxyOptions(stepUpToken)
+  );
+}
+
+export async function adminProxyConfirmOrder(
+  orderId: string,
+  input: AdminProxyConfirmInput,
+  stepUpToken: string
+): Promise<AdminProxyResult> {
+  return apiJson<AdminProxyResult>(
+    'POST',
+    `/api/admin/orders/${encodeURIComponent(orderId)}/confirm`,
+    input,
+    adminProxyOptions(stepUpToken)
+  );
+}
+
+export async function adminProxyRequestExtension(
+  orderId: string,
+  input: AdminProxyExtensionInput,
+  stepUpToken: string
+): Promise<AdminProxyResult> {
+  return apiJson<AdminProxyResult>(
+    'POST',
+    `/api/admin/orders/${encodeURIComponent(orderId)}/extension-requests`,
+    input,
+    adminProxyOptions(stepUpToken)
+  );
+}
+
+export async function adminProxyRequestRelease(
+  orderId: string,
+  input: AdminProxyReleaseInput,
+  stepUpToken: string
+): Promise<AdminProxyResult> {
+  return apiJson<AdminProxyResult>(
+    'POST',
+    `/api/admin/orders/${encodeURIComponent(orderId)}/release-requests`,
+    input,
+    adminProxyOptions(stepUpToken)
   );
 }

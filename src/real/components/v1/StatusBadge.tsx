@@ -12,6 +12,9 @@ export type StatusKind =
   | 'importBatch'
   | 'source'
   | 'imageAction'
+  | 'priceSource'
+  | 'approvalKind'
+  | 'pricingMode'
   | 'generic';
 
 export interface StatusBadgeProps {
@@ -95,6 +98,22 @@ const MAP: Record<Exclude<StatusKind, 'generic'>, Record<string, Mapping>> = {
     IMAGE_WORKBENCH: { tone: 'info', en: 'Image workbench', zh: '图片工作台' },
     PUBLISH: { tone: 'success', en: 'Publish', zh: '发布' },
     SYSTEM: { tone: 'neutral', en: 'System', zh: '系统' },
+  },
+  priceSource: {
+    base_price: { tone: 'neutral', en: 'Base price', zh: '基础价' },
+    tier_discount: { tone: 'info', en: 'Tier discount', zh: '等级折扣' },
+    promotion: { tone: 'orange', en: 'Promotion', zh: '促销' },
+    tier_promotion: { tone: 'orange', en: 'Tier + promotion', zh: '等级折扣 + 促销' },
+    manual_override: { tone: 'warning', en: 'Manual override', zh: '人工改价' },
+    base_reference: { tone: 'neutral', en: 'Base reference', zh: '基础参考价' },
+  },
+  approvalKind: {
+    PRICE_CHANGE: { tone: 'info', en: 'Price change approval', zh: '改价审批' },
+    BELOW_FLOOR: { tone: 'danger', en: 'Below-floor approval', zh: '低于底价审批' },
+  },
+  pricingMode: {
+    v1_engine: { tone: 'info', en: 'Engine pricing', zh: '引擎定价' },
+    base_reference: { tone: 'neutral', en: 'Base reference', zh: '基础参考价' },
   },
   imageAction: {
     UPLOADED: { tone: 'success', en: 'Uploaded', zh: '已上传' },

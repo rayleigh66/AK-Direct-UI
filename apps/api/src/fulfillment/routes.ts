@@ -83,6 +83,12 @@ import {
   type RegisterAfterSalesInput,
   type SavePackingInput,
 } from './service.js';
+import { runAfterSalesOverdueScan, runShipmentOverdueScan } from './reminders.js';
+import {
+  listDispatchAnomalies,
+  registerDispatchLoss,
+  reportDispatchAnomaly,
+} from './anomalies.js';
 
 export interface FulfillmentRouterOptions {
   /** Root for private fulfilment files; defaults to `MEDIA_ROOT` or `./media`. */
@@ -184,6 +190,79 @@ export function createAdminFulfillmentRouter(
     'inventory.correction.execute',
   ]);
   const rawAttachment = express.raw({ type: RAW_ATTACHMENT_TYPES, limit: '10mb' });
+
+  // P24/P29 dispatch anomalies and loss registration (auto correction +
+  // finance anomaly + order/SKU freeze; approve/execute via the existing
+  // inventory-corrections endpoints so separation of duties is preserved).
+  const anomalyWrite = requireAnyPermission([
+    'fulfillment.dispatch',
+    'fulfillment.logistics.write',
+    'inventory.correction.request',
+  ]);
+  router.post(
+    '/orders/:orderId/dispatch-anomalies',
+    anomalyWrite,
+    asyncHandler(async (req, res) => {
+      const input = body(req) as {
+        anomalyType?: unknown;
+        reason?: unknown;
+        evidence?: unknown;
+        estimatedLossCents?: unknown;
+        lines?: unknown;
+        idempotencyKey?: unknown;
+      };
+      res.status(201).json(await reportDispatchAnomaly(pool, req.auth!, req.params.orderId, input, req, mediaRoot));
+    })
+  );
+  router.get(
+    '/orders/:orderId/dispatch-anomalies',
+    readPerm,
+    asyncHandler(async (req, res) => {
+      const kindRaw = queryString(req.query.kind);
+      const kind = kindRaw === 'anomaly' || kindRaw === 'loss' ? kindRaw : 'all';
+      res.status(200).json(await listDispatchAnomalies(pool, req.auth!, req.params.orderId, kind));
+    })
+  );
+  router.post(
+    '/orders/:orderId/losses',
+    anomalyWrite,
+    asyncHandler(async (req, res) => {
+      const input = body(req) as {
+        anomalyType?: unknown;
+        reason?: unknown;
+        evidence?: unknown;
+        estimatedLossCents?: unknown;
+        lines?: unknown;
+        idempotencyKey?: unknown;
+      };
+      res.status(201).json(await registerDispatchLoss(pool, req.auth!, req.params.orderId, input, req, mediaRoot));
+    })
+  );
+  router.get(
+    '/orders/:orderId/losses',
+    readPerm,
+    asyncHandler(async (req, res) => {
+      const result = await listDispatchAnomalies(pool, req.auth!, req.params.orderId, 'loss');
+      res.status(200).json({ losses: result.losses, accountingBoundary: result.losses[0]?.accountingBoundary ?? null });
+    })
+  );
+
+  // P24/P28 overdue reminder scan (idempotent; safe for cron/API).
+  const scanPermission = requireAnyPermission([
+    'orders.read_all',
+    'sales.read_all',
+    'orders.operate_on_behalf',
+    'fulfillment.dispatch',
+    'fulfillment.logistics.write',
+  ]);
+  router.post(
+    '/overdue-scan',
+    scanPermission,
+    asyncHandler(async (req, res) => {
+      const input = body(req) as { asOf?: unknown; graceHours?: unknown; receiptOverdueDays?: unknown; dryRun?: unknown };
+      res.status(200).json(await runShipmentOverdueScan(pool, req.auth!, input, req));
+    })
+  );
 
   // --- Raw evidence upload (delivery evidence / correction evidence) --------
   router.post(
@@ -491,6 +570,15 @@ export function createAdminAfterSalesRouter(pool: DbPool, config: AuthConfig): R
           to: queryString(req.query.to),
         })
       );
+    })
+  );
+  // P28 pending/overdue after-sales reminder scan (idempotent daily dedupe).
+  router.post(
+    '/overdue-scan',
+    readPerm,
+    asyncHandler(async (req, res) => {
+      const input = body(req) as { asOf?: unknown; olderThanDays?: unknown; dryRun?: unknown };
+      res.status(200).json(await runAfterSalesOverdueScan(pool, req.auth!, input, req));
     })
   );
   router.get(

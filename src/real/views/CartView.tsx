@@ -92,6 +92,9 @@ export const CartView: React.FC<{
 
   const cartPricing = normalizeCartPricing(cart);
   const isEngineCart = cartPricing.pricingMode === 'v1_engine';
+  const hasBlockedPolicyItem = cart.items.some(
+    item => normalizeCartItemPricing(item, cartPricing.pricingMode)?.blockedPolicy === true
+  );
 
   if (success) {
     const pieces = success.lines.reduce((sum, line) => sum + line.quantity, 0);
@@ -484,6 +487,11 @@ export const CartView: React.FC<{
                 {customerUsd(locale, cart.referenceTotalCents)}
               </span>
             </div>
+            {isEngineCart && hasBlockedPolicyItem && (
+              <p className="text-[10px] text-slate-500" data-testid="cart-blocked-policy-note">
+                {t('Some items are not eligible for tier discounts or promotions.')}
+              </p>
+            )}
             <p className="text-[10px] text-slate-500" data-testid="cart-price-note">
               {customerCartPriceNote(locale, cartPricing.pricingMode, cart.priceNote)}
             </p>

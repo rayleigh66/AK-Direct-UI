@@ -142,7 +142,10 @@ export const CustomerPriceBreakdown: React.FC<CustomerPriceBreakdownProps> = ({
   const title = skuCode
     ? customerMessage(locale, 'Price details for {sku}', { sku: skuCode })
     : customerText(locale, 'Price details');
-  const showDiscountRows = hasTier || hasPromotion || price.isDiscounted || price.priceSource === 'manual_override';
+  // When the engine blocks tier/promotion policy, the customer sees the base
+  // price plus a public explanation; the reason (floor/exception) is never shown.
+  const isBlocked = price.isEngine && price.blockedPolicy;
+  const showDiscountRows = isBlocked || hasTier || hasPromotion || price.isDiscounted || price.priceSource === 'manual_override';
   if (!showDiscountRows) return null;
   return (
     <section
@@ -189,6 +192,11 @@ export const CustomerPriceBreakdown: React.FC<CustomerPriceBreakdownProps> = ({
           <dd className="font-extrabold tabular-nums text-orange-900">{customerUsd(locale, price.effectiveUnitPriceCents)}</dd>
         </div>
       </dl>
+      {isBlocked && (
+        <p className="mt-1.5 text-[10px] text-slate-500" data-testid={`${testId}-blocked`}>
+          {customerText(locale, 'Tier discount and promotions are not available for this item.')}
+        </p>
+      )}
       {sourceLabel && (
         <p className="mt-1.5 text-[10px] text-slate-500" data-testid={`${testId}-source`}>
           {sourceLabel}

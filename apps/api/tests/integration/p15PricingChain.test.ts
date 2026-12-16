@@ -1296,6 +1296,139 @@ describeDb('P15 pricing engine chain: snapshots, BELOW_FLOOR, floor exceptions a
     expect(confirmF.status, JSON.stringify(confirmF.body)).toBe(200);
   }, 300_000);
 
+  it('rejects a BELOW_FLOOR approval, supersedes it on a new price state and requires approval for the replacement price', async () => {
+    const item = await createPublishedProduct(12_000);
+    await setFloor(item.skuId, 9_000);
+    const added = await addToCart(item.skuId, 10);
+    expect(added.status).toBe(200);
+    const order = await submitOrder();
+    // Silver tier 10% on 12000 = 10800 (>= floor 9000); no exception needed.
+    expect(order.lines[0]).toMatchObject({
+      referenceUnitPriceCents: 10_800,
+      priceSource: 'tier_discount',
+      tierDiscountBps: 1_000,
+    });
+
+    // v1: manual 8000 (< floor 9000) => BELOW_FLOOR approval pending.
+    const planV1 = await savePlanOk(order.id, [{ skuId: item.skuId, quantity: 10, unitPriceCents: 8_000 }]);
+    const approval1 = planV1.plan.priceApproval.id as string;
+    expect(planV1.plan.priceApproval).toMatchObject({ kind: 'BELOW_FLOOR', status: 'PENDING' });
+
+    // Admin rejects with step-up bound to the exact REJECTED decision payload.
+    const rejectNote = 'below the authorised launch floor';
+    const rejectParams = {
+      operation: 'BELOW_FLOOR_DECISION',
+      approvalId: approval1,
+      decision: 'REJECTED',
+      note: rejectNote,
+      expectedPlanVersion: planV1.plan.version,
+    };
+    const rejectToken = await issueStepUp(admin, ADMIN_EMAIL, 'FLOOR_EXCEPTION_APPROVE', `order:${order.id}`, rejectParams);
+    const rejected = await decidePriceApproval(admin, approval1, {
+      decision: 'REJECTED',
+      note: rejectNote,
+      expectedPlanVersion: planV1.plan.version,
+      stepUpToken: rejectToken,
+    });
+    expect(rejected.status, JSON.stringify(rejected.body)).toBe(200);
+    expect(rejected.body.approval).toMatchObject({
+      status: 'REJECTED',
+      kind: 'BELOW_FLOOR',
+      belowFloorSkuIds: [item.skuId],
+      decisionNote: rejectNote,
+    });
+    const rejectedOrder = await salesOrder(order.id);
+    expect(rejectedOrder.currentPlan).toMatchObject({ version: 1, status: 'REJECTED' });
+    expect(rejectedOrder.currentPlan.priceApproval).toMatchObject({ status: 'REJECTED', kind: 'BELOW_FLOOR' });
+    const rejectAudit = await pool.query(
+      `SELECT privileged, step_up_challenge_id, reason, details
+         FROM audit_logs WHERE action = 'REJECT_PRICE_CHANGE' AND target_id = $1`,
+      [order.id]
+    );
+    expect(rejectAudit.rows).toHaveLength(1);
+    expect(rejectAudit.rows[0]).toMatchObject({ privileged: true, reason: rejectNote });
+    expect(rejectAudit.rows[0]!.step_up_challenge_id).toBeTruthy();
+    expect(rejectAudit.rows[0]!.details).toMatchObject({ approvalKind: 'BELOW_FLOOR', decision: 'REJECTED' });
+    // The rejected plan is no longer acceptable; the customer must wait for a
+    // revised plan (the exact code is plan_not_acceptable or price_approval_rejected,
+    // matching the 4B-05 acceptance contract).
+    const acceptRejected = await acceptPlan(order.id);
+    expect(acceptRejected.status).toBe(409);
+    expect(['plan_not_acceptable', 'price_approval_rejected']).toContain(acceptRejected.body.error.code);
+
+    // v2: new manual 8500 (< floor) creates a new epoch and a fresh BELOW_FLOOR request.
+    const planV2 = await savePlanOk(order.id, [{ skuId: item.skuId, quantity: 10, unitPriceCents: 8_500 }]);
+    const approval2 = planV2.plan.priceApproval.id as string;
+    expect(planV2.plan.priceApproval).toMatchObject({ kind: 'BELOW_FLOOR', status: 'PENDING' });
+    expect(planV2.order.currentPlan.version).toBe(2);
+    const approvalRows = await pool.query(
+      `SELECT id, status, approval_kind FROM order_price_approvals WHERE order_id = $1 ORDER BY requested_at, id`,
+      [order.id]
+    );
+    expect(new Set(approvalRows.rows.map(row => row.status))).toEqual(new Set(['REJECTED', 'PENDING']));
+    expect(approvalRows.rows.every(row => row.approval_kind === 'BELOW_FLOOR')).toBe(true);
+
+    // v3: manual 9500 (>= floor) supersedes the pending BELOW_FLOOR request and
+    // needs an ordinary PRICE_CHANGE approval instead.
+    const planV3 = await savePlanOk(order.id, [{ skuId: item.skuId, quantity: 10, unitPriceCents: 9_500 }]);
+    const approval3 = planV3.plan.priceApproval.id as string;
+    expect(planV3.order.currentPlan.version).toBe(3);
+    expect(planV3.plan.belowFloor).toBe(false);
+    expect(planV3.plan.priceApproval).toMatchObject({ kind: 'PRICE_CHANGE', status: 'PENDING' });
+    const superseded = await pool.query(
+      'SELECT status, decision_note FROM order_price_approvals WHERE id = $1',
+      [approval2]
+    );
+    expect(superseded.rows[0]).toMatchObject({ status: 'SUPERSEDED' });
+    expect(String(superseded.rows[0]!.decision_note)).toMatch(/Superseded/);
+    // The historical REJECTED request is preserved, never rewritten.
+    expect((await pool.query('SELECT status FROM order_price_approvals WHERE id = $1', [approval1])).rows[0]!.status).toBe('REJECTED');
+
+    // A superseded BELOW_FLOOR request can no longer be decided (and its
+    // rolled-back step-up does not authorise anything).
+    const staleParams = {
+      operation: 'BELOW_FLOOR_DECISION',
+      approvalId: approval2,
+      decision: 'APPROVED',
+      note: 'late approval',
+      expectedPlanVersion: 2,
+    };
+    const staleToken = await issueStepUp(admin, ADMIN_EMAIL, 'FLOOR_EXCEPTION_APPROVE', `order:${order.id}`, staleParams);
+    const staleDecision = await decidePriceApproval(admin, approval2, {
+      decision: 'APPROVED',
+      note: 'late approval',
+      expectedPlanVersion: 2,
+      stepUpToken: staleToken,
+    });
+    expect(staleDecision.status).toBe(409);
+    expect(staleDecision.body.error.code).toBe('approval_already_decided');
+
+    // Manager approves the replacement PRICE_CHANGE without step-up.
+    const decided = await decidePriceApproval(manager, approval3, {
+      decision: 'APPROVED',
+      note: '9500 is acceptable',
+      expectedPlanVersion: planV3.plan.version,
+    });
+    expect(decided.status, JSON.stringify(decided.body)).toBe(200);
+    expect(decided.body.approval).toMatchObject({ kind: 'PRICE_CHANGE', status: 'APPROVED' });
+
+    await acceptPlanOk(order.id);
+    const confirmed = await confirmOrder(order.id, [{ skuId: item.skuId, quantity: 10 }]);
+    expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
+    // 9500 is at/above the current floor 9000 => no below-floor approval needed.
+    expect(confirmed.body.order.confirmation.finalLines[0]).toMatchObject({
+      unitPriceCents: 9_500,
+      referenceUnitPriceCents: 10_800,
+      baseUnitPriceCents: 12_000,
+      priceSource: 'manual_override',
+      manualOverride: true,
+      belowFloor: false,
+      floorPriceCents: 9_000,
+      floorExceptionId: null,
+    });
+    expect((await pool.query('SELECT below_floor FROM order_confirmations WHERE order_id = $1', [order.id])).rows[0]!.below_floor).toBe(false);
+  }, 240_000);
+
   it('revalidates a raised floor at acceptance and requires coverage of every currently below-floor SKU', async () => {
     // --- Acceptance revalidation: floor raised after plan save, before accept ---
     const itemE = await createPublishedProduct(12_000);

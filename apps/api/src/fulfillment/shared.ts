@@ -350,8 +350,8 @@ export async function enqueueFulfillmentOutbox(
       customerCompany?: boolean;
     };
   }
-): Promise<void> {
-  await enqueueOutbox(client, {
+): Promise<{ id: string; dedupeKey: string; inserted: boolean }> {
+  return enqueueOutbox(client, {
     eventType,
     aggregateType: input.aggregateType,
     aggregateId: input.aggregateId,

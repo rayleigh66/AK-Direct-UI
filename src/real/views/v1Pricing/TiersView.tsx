@@ -45,11 +45,15 @@ const EMPTY_FORM: TierFormState = {
  * P13 customer tier configuration (replaces the read-only preview for
  * authorized managers; the legacy TierPreviewView stays intact for 4B tests).
  *
- * Configuration only affects future pricing: automatic promotion / retention /
- * no-purchase downgrade depends on the P19 settlement ledger and is not wired
- * yet, so the page states that honestly. Deactivating a tier requires choosing
- * an active replacement tier and a reason; affected companies are migrated in
- * one transaction and recorded in history.
+ * Configuration affects future pricing only. The P13 automatic lifecycle
+ * (promotion / retention / no-purchase downgrade) is executed by the finance
+ * tier recalculation inside P19 settlement, refund, reversal and offline
+ * purchase transactions, using the PRICING/tier_* thresholds configured here;
+ * customer-facing progress is read from GET /api/customer/tier. Changing a
+ * tier or threshold never rewrites historical orders, plan snapshots or
+ * confirmed deals. Deactivating a tier requires choosing an active replacement
+ * tier and a reason; affected companies are migrated in one transaction and
+ * recorded in history.
  */
 export const TiersView: React.FC<TiersViewProps> = ({ canManage = false }) => {
   const { t, language } = useInternalLanguage();
@@ -216,8 +220,8 @@ export const TiersView: React.FC<TiersViewProps> = ({ canManage = false }) => {
       setFormOpen(false);
       setNotice(
         t(
-          `Tier "${nameEn}" created. Automatic promotion/retention/downgrade is not active until the P19 settlement ledger is connected; the configuration only affects future pricing.`,
-          `等级“${nameEn}”已创建。自动晋升/保级/无采购降级需待 P19 结算台账接入后生效；当前配置仅影响未来定价。`
+          `Tier "${nameEn}" created. Automatic promotion, retention and no-purchase downgrade is applied by the P19 settlement/refund/reversal/offline-purchase tier recalculation using the configured thresholds; this configuration only affects future pricing.`,
+          `等级“${nameEn}”已创建。自动晋升、保级与无采购降级由 P19 结算/退款/冲正/线下采购的等级重算按已配置阈值执行；当前配置仅影响未来定价。`
         )
       );
       await load();
@@ -448,8 +452,8 @@ export const TiersView: React.FC<TiersViewProps> = ({ canManage = false }) => {
 
       <InlineAlert tone="info" testId="tiers-automation-note">
         {t(
-          'Automatic promotion, retention and no-purchase downgrade depend on the P19 settlement ledger and are not active yet. Until then this page manages configuration only; tier assignment is not recalculated automatically, and changing a tier never rewrites historical deals.',
-          '自动晋升、保级与无采购降级依赖 P19 结算台账，当前尚未接线。在此之前本页仅管理等级配置，不会自动重算客户等级；变更等级不会改写历史成交。'
+          'Automatic promotion, retention and no-purchase downgrade is applied by the P19 settlement/refund/reversal/offline-purchase tier recalculation using the PRICING/tier_* thresholds configured here (promotion on qualifying purchases, no-purchase downgrade on the configured window, at most one step per interval). Customers see their progress at GET /api/customer/tier. Changing a tier or threshold affects future pricing only and never rewrites historical orders, plan snapshots or confirmed deals.',
+          '自动晋升、保级与无采购降级由 P19 结算/退款/冲正/线下采购的等级重算按本页 PRICING/tier_* 阈值执行（达标采购晋升、无采购窗口到期降级、每个间隔最多降一级）。客户可在 GET /api/customer/tier 查看进度。变更等级或阈值仅影响未来定价，不会改写历史订单、方案快照或已确认成交。'
         )}
       </InlineAlert>
 

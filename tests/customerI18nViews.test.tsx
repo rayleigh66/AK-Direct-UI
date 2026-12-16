@@ -754,6 +754,66 @@ describe('P15 effective pricing display (catalog, gallery, cart)', () => {
     expect(document.body.textContent ?? '').not.toContain('4B-05');
     expect(dialog).toBeTruthy();
   });
+
+  it('explains a blocked tier/promotion policy publicly without exposing floor data', () => {
+    const product = pricedProduct();
+    product.skus[0] = {
+      ...product.skus[0],
+      pricing: {
+        ...engineTierPricing,
+        effectiveUnitPriceCents: 4200,
+        priceSource: 'base_price',
+        tierDiscountBps: null,
+        tierUnitPriceCents: null,
+        promotion: null,
+        discountCents: 0,
+        blockedPolicy: true,
+      },
+    } as unknown as CustomerProductDto['skus'][number];
+    renderCustomer(<ProductGallery product={product} onBack={vi.fn()} onOrder={vi.fn()} />, 'en');
+    fireEvent.click(screen.getAllByTestId('catalog-gallery-colour')[0]);
+    const price = screen.getByTestId('catalog-gallery-price');
+    expect(price.textContent).toContain('$42.00');
+    expect(price.textContent).not.toContain('Tier price');
+    const text = screen.getByTestId('catalog-gallery-price-details').textContent ?? '';
+    expect(text).toContain('Tier discount and promotions are not available for this item.');
+    expect(text).toContain('Base price');
+    expect(text).toContain('Your price');
+    expect(text).not.toContain('Tier discount:');
+    expect(text).not.toContain('Promotion:');
+    expect(document.body.textContent ?? '').not.toContain('FLOOR-INTERNAL-777');
+  });
+
+  it('shows a public blocked-policy note in the cart without internal floor/bank fields', () => {
+    const blockedItem = pricedCartItem({
+      unitPriceCents: 4200,
+      effectiveUnitPriceCents: 4200,
+      baseUnitPriceCents: 4200,
+      lineTotalCents: 50400,
+      priceSource: 'base_price',
+      tierDiscountBps: null,
+      promotion: null,
+      blockedPolicy: true,
+    });
+    const cart = {
+      ...cartFixture([blockedItem]),
+      pricingMode: 'v1_engine',
+      pricingVersion: 'pricing-engine-v1',
+      referenceTotalCents: 50400,
+      priceNote: '',
+    } as unknown as CartDto;
+    mockCart({ cart });
+    renderCustomer(<CartView user={customerUser} onBrowse={vi.fn()} onViewOrders={vi.fn()} />, 'en');
+    const itemText = screen.getByTestId('cart-item').textContent ?? '';
+    expect(itemText).toContain('$42.00');
+    expect(itemText).not.toContain('$39.90');
+    expect(screen.getByTestId('cart-blocked-policy-note').textContent).toContain(
+      'Some items are not eligible for tier discounts or promotions.'
+    );
+    expect(screen.getByTestId('cart-reference-total').textContent).toContain('$504.00');
+    expect(document.body.textContent ?? '').not.toContain('FLOOR-INTERNAL-777');
+    expect(document.body.textContent ?? '').not.toContain('SECRET-BANK-REF');
+  });
 });
 
 describe('PreviewLanguageProvider (F4: independent session-scoped preview language)', () => {

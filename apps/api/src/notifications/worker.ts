@@ -73,6 +73,9 @@ export interface NotificationWorkerLogger {
   error(message: string): void;
 }
 
+import { evaluateAlertProducers, type AlertProducerSummary } from './alertProducers.js';
+import { runFollowupReminderScan, type FollowupReminderSummary } from '../intelligence/followupReminders.js';
+
 export interface NotificationWorkerOptions {
   /** Max outbox rows processed per tick (default 25). */
   batchSize?: number;
@@ -81,6 +84,12 @@ export interface NotificationWorkerOptions {
   logger?: NotificationWorkerLogger;
   /** Injectable RNG for deterministic backoff when recovering unexpected failures. */
   random?: () => number;
+  /** Max due follow-ups scanned for reminders per tick (default 100). */
+  followupBatchSize?: number;
+  /** Set false to skip P31 follow-up reminder scanning (default true). */
+  followupReminders?: boolean;
+  /** Set false to skip P34 alert producer evaluation (default true). */
+  alertProducers?: boolean;
 }
 
 export interface OutboxRunSummary {
@@ -103,6 +112,8 @@ export interface LegacyRunSummary {
 export interface WorkerRunSummary {
   outbox: OutboxRunSummary;
   legacy: LegacyRunSummary;
+  followups: FollowupReminderSummary;
+  alerts: AlertProducerSummary & { errors: number };
   durationMs: number;
 }
 
@@ -1217,15 +1228,47 @@ export async function drainLegacyOrderNotifications(
 // Entry points
 // ---------------------------------------------------------------------------
 
-/** Run one full worker tick (outbox dispatch + legacy drain). */
+/**
+ * Run one full worker tick: follow-up reminders scan → outbox dispatch →
+ * legacy drain → alert producers (outbox lag / backup age).
+ *
+ * Reminders are enqueued before dispatch so a due reminder can be delivered in
+ * the same tick. Alert producers run after dispatch so a successfully drained
+ * backlog does not raise a transient lag incident. All stages are isolated:
+ * a producer/reminder failure never blocks outbox delivery.
+ */
 export async function runNotificationWorkerOnce(
   pool: DbPool,
   options: NotificationWorkerOptions = {}
 ): Promise<WorkerRunSummary> {
   const started = Date.now();
+  const followups: FollowupReminderSummary =
+    options.followupReminders === false
+      ? { scanned: 0, enqueued: 0, skipped: 0, failed: 0 }
+      : await runFollowupReminderScan(pool, {
+          batchSize: options.followupBatchSize,
+          logger: options.logger,
+        }).catch(error => {
+          options.logger?.error(
+            `[outbox-worker] follow-up scan failed: ${redactErrorForLog(error, { includeStack: false }).message}`
+          );
+          return { scanned: 0, enqueued: 0, skipped: 0, failed: 1 };
+        });
   const outbox = await dispatchDueOutbox(pool, options);
   const legacy = await drainLegacyOrderNotifications(pool, options);
-  return { outbox, legacy, durationMs: Date.now() - started };
+  const alerts: AlertProducerSummary & { errors: number } =
+    options.alertProducers === false
+      ? {
+          raised: 0,
+          resolved: 0,
+          errors: 0,
+          checked: {
+            outboxLag: { key: 'ops:outbox_lag', breach: false, raised: 0, resolved: 0, incidentId: null, summary: 'skipped' },
+            backupAge: { key: 'ops:backup_age', breach: false, raised: 0, resolved: 0, incidentId: null, summary: 'skipped' },
+          },
+        }
+      : await evaluateAlertProducers(pool, { logger: options.logger });
+  return { outbox, legacy, followups, alerts, durationMs: Date.now() - started };
 }
 
 export interface WorkerLoopOptions extends NotificationWorkerOptions {
@@ -1259,11 +1302,19 @@ export async function runNotificationWorkerLoop(
     try {
       const summary = await runNotificationWorkerOnce(pool, options);
       options.onTick?.(summary);
-      if (summary.outbox.scanned > 0 || summary.legacy.scanned > 0) {
+      if (
+        summary.outbox.scanned > 0 ||
+        summary.legacy.scanned > 0 ||
+        summary.followups.scanned > 0 ||
+        summary.alerts.raised > 0 ||
+        summary.alerts.resolved > 0
+      ) {
         logger?.info(
           `[outbox-worker] tick ${JSON.stringify({
             outbox: summary.outbox,
             legacy: summary.legacy,
+            followups: summary.followups,
+            alerts: { raised: summary.alerts.raised, resolved: summary.alerts.resolved },
             durationMs: summary.durationMs,
           })}`
         );

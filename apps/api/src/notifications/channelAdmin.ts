@@ -18,7 +18,9 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import type { AuthContext } from '../auth/types.js';
+import type { AuthContext, AuthConfig } from '../auth/types.js';
+import { consumeStepUpInTransaction } from '../security/stepUpService.js';
+import { STEP_UP_ACTIONS, buildStepUpTarget } from '../security/stepUp.js';
 import { writeAudit } from '../audit/audit.js';
 import type { DbPool } from '../db/pool.js';
 import { withTransaction } from '../db/transaction.js';
@@ -62,6 +64,8 @@ const MAX_REPLAY_COUNT = 5;
 
 export interface ChannelAdminOptions {
   nodeEnv?: string;
+  /** Explicit encryption key; falls back to SECURITY_ENCRYPTION_KEY via channelSecrets. */
+  encryptionKey?: Parameters<typeof encryptChannelCredentials>[3];
 }
 
 function nodeEnv(options?: ChannelAdminOptions): string {
@@ -444,7 +448,7 @@ export async function createNotificationChannel(
   let keyVersion: number | null = null;
   if (normalized.credentials) {
     try {
-      const encrypted = encryptChannelCredentials(normalized.credentials, channelType, id);
+      const encrypted = encryptChannelCredentials(normalized.credentials, channelType, id, options.encryptionKey);
       ciphertext = encrypted.ciphertext;
       keyVersion = encrypted.keyVersion;
     } catch (error) {
@@ -523,7 +527,7 @@ export async function updateNotificationChannel(
       (input.allowedHosts !== undefined || status !== 'disabled')
     ) {
       try {
-        const decrypted = decryptChannelCredentials(existing.credentials_ciphertext, existing.channel_type, existing.id);
+        const decrypted = decryptChannelCredentials(existing.credentials_ciphertext, existing.channel_type, existing.id, options.encryptionKey);
         existingUrl = typeof decrypted.webhookUrl === 'string' ? decrypted.webhookUrl : null;
       } catch (error) {
         if (error instanceof ChannelCredentialError) {
@@ -582,7 +586,7 @@ export async function updateNotificationChannel(
     let keyVersion = existing.credentials_key_version;
     if (nextCredentials) {
       try {
-        const encrypted = encryptChannelCredentials(nextCredentials, existing.channel_type, existing.id);
+        const encrypted = encryptChannelCredentials(nextCredentials, existing.channel_type, existing.id, options.encryptionKey);
         ciphertext = encrypted.ciphertext;
         keyVersion = encrypted.keyVersion;
       } catch (error) {
@@ -1087,6 +1091,162 @@ export async function retryNotificationDelivery(
       },
     });
     return { delivery: toDeliveryDto(updated.rows[0]), outboxStatus };
+  });
+}
+
+
+// ---------------------------------------------------------------------------
+// P33: channel test (step-up; stub / dedicated test target only)
+// ---------------------------------------------------------------------------
+
+export interface ChannelTestResult {
+  ok: boolean;
+  mode: 'stub';
+  externalSent: false;
+  message: string;
+  channel: {
+    id: string;
+    channelType: ConfigurableChannelType;
+    name: string;
+    status: ChannelStatus;
+    transport: 'stub';
+    eventTypes: string[];
+    allowedHosts: string[];
+    credentialsConfigured: boolean;
+    mappingCount: number | null;
+  };
+  messagePreview: string | null;
+  testedAt: string;
+  stepUpChallengeId: string;
+}
+
+/**
+ * Validate and "test" a channel without any external network call.
+ *
+ * Step-up: action `CHANNEL_TEST`, target `channel:<channelId>`, params `{}`.
+ * This build only supports stub channels: production is rejected with 409
+ * `external_delivery_gate_pending`, real transports are rejected, credentials
+ * must decrypt under the current key, and webhook URLs are re-validated against
+ * the channel allowlist (syntax + SSRF shape; no DNS/HTTP is performed).
+ * The response is explicit that no external message was sent.
+ */
+export async function testNotificationChannel(
+  pool: DbPool,
+  config: AuthConfig,
+  req: { auth?: AuthContext; get(name: string): string | undefined },
+  rawId: string,
+  options: ChannelAdminOptions = {}
+): Promise<ChannelTestResult> {
+  const auth = req.auth;
+  if (!auth) throw new HttpError(401, 'authentication_required', 'Sign in is required.');
+  const id = channelUuid(rawId);
+  const env = nodeEnv(options);
+  if (env === 'production') {
+    throw conflict(
+      'external_delivery_gate_pending',
+      'Channel test sends are disabled in production until real credentials and transports are verified (Owner/Environment gate).'
+    );
+  }
+  return withTransaction(pool, async client => {
+    const found = await client.query<ChannelRow>('SELECT * FROM notification_channels WHERE id = $1 FOR UPDATE', [id]);
+    const channel = found.rows[0];
+    if (!channel) throw new HttpError(404, 'channel_not_found', 'Notification channel not found.');
+    if (channel.status === 'disabled') {
+      throw conflict('channel_disabled', 'Enable (or test-configure) the channel before testing it.');
+    }
+    if (!channel.credentials_ciphertext || !channel.allowed_hosts || channel.allowed_hosts.length === 0) {
+      throw bad('invalid_channel_credentials', 'Channel credentials and allowedHosts are required before testing.');
+    }
+    if (channel.config?.transport !== 'stub') {
+      throw conflict(
+        'external_delivery_gate_pending',
+        'Only stub transport channels can be tested in this build; real external delivery is Owner/Environment gate pending.'
+      );
+    }
+    const consumed = await consumeStepUpInTransaction(client, auth, config.securityEncryptionKey, {
+      action: STEP_UP_ACTIONS.CHANNEL_TEST,
+      target: buildStepUpTarget('channel', id),
+      params: {},
+      token: req.get('X-Step-Up-Token') ?? undefined,
+    });
+    let decrypted: Record<string, unknown>;
+    try {
+      decrypted = decryptChannelCredentials(channel.credentials_ciphertext, channel.channel_type, channel.id, options.encryptionKey ?? config.securityEncryptionKey);
+    } catch (error) {
+      if (error instanceof ChannelCredentialError) {
+        throw new HttpError(500, 'channel_credentials_unavailable', 'Channel credentials could not be decrypted.');
+      }
+      throw error;
+    }
+    let messagePreview: string | null = null;
+    if (channel.channel_type === 'wecom_group_webhook') {
+      const webhookUrl = typeof decrypted.webhookUrl === 'string' ? decrypted.webhookUrl : '';
+      try {
+        validateWebhookUrlSyntax(webhookUrl, { allowedHosts: channel.allowed_hosts, allowedPorts: [443] });
+      } catch (error) {
+        if (error instanceof WebhookSecurityError) {
+          throw bad('invalid_webhook_url', 'Webhook URL is not allowed by the current SSRF policy/host allowlist.');
+        }
+        throw error;
+      }
+      messagePreview = 'WeCom group stub test: fixed minimal summary + @current salesperson only; no message was sent.';
+    } else if (channel.channel_type === 'email') {
+      if (!decrypted.smtpPassword) throw bad('invalid_channel_credentials', 'SMTP credentials are incomplete.');
+      messagePreview = 'SMTP stub test: message builder validated; no email was sent.';
+    } else {
+      if (!decrypted.secret) throw bad('invalid_channel_credentials', 'WebSocket credentials are incomplete.');
+      messagePreview = 'WeCom WebSocket alert stub test: credentials decryptable; no connection was opened and no message was sent.';
+    }
+    const mappingCount =
+      channel.channel_type === 'wecom_group_webhook'
+        ? Number(
+            (
+              await client.query<{ count: string }>(
+                'SELECT COUNT(*)::text AS count FROM wecom_user_mappings WHERE active = true'
+              )
+            ).rows[0]?.count ?? 0
+          )
+        : null;
+    const testedAt = new Date();
+    await client.query(
+      'UPDATE notification_channels SET last_tested_at = $2, updated_at = $2 WHERE id = $1',
+      [id, testedAt]
+    );
+    await writeAudit(client, {
+      actorType: 'internal',
+      actorId: auth.user.id,
+      actorLabel: auth.user.username,
+      action: 'NOTIFICATION_CHANNEL_TESTED',
+      targetType: 'notification_channel',
+      targetId: id,
+      details: {
+        channelType: channel.channel_type,
+        name: channel.name,
+        mode: 'stub',
+        externalSent: false,
+        stepUpChallengeId: consumed.challengeId,
+      },
+    });
+    return {
+      ok: true,
+      mode: 'stub',
+      externalSent: false,
+      message: 'Stub transport only: configuration and credentials were validated; no external message was sent (Owner/Environment gate for real delivery).',
+      channel: {
+        id: channel.id,
+        channelType: channel.channel_type,
+        name: channel.name,
+        status: channel.status,
+        transport: 'stub',
+        eventTypes: channel.event_types ?? [],
+        allowedHosts: channel.allowed_hosts ?? [],
+        credentialsConfigured: true,
+        mappingCount,
+      },
+      messagePreview,
+      testedAt: testedAt.toISOString(),
+      stepUpChallengeId: consumed.challengeId,
+    };
   });
 }
 

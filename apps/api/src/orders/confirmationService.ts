@@ -13,8 +13,14 @@ import {
   type InternalOrderDto,
   type OrderRow,
 } from './dto.js';
-import { lockOrderForConfirmation } from './access.js';
+import { lockOrderForConfirmation, lockOrderForProxyConfirmation } from './access.js';
 import { queueOrderNotifications } from './notifications.js';
+import {
+  consumeProxyStepUp,
+  proxyAuditDetails,
+  writeProxyAudit,
+  type ProxyOperation,
+} from './proxyService.js';
 import { floorReapprovalError, revalidatePlanFloor } from './pricing.js';
 import {
   actionPayloadDigest,
@@ -308,7 +314,8 @@ export async function confirmOrder(
   pool: DbPool,
   auth: AuthContext,
   orderId: string,
-  input: ConfirmOrderInput
+  input: ConfirmOrderInput,
+  proxy?: ProxyOperation
 ): Promise<InternalOrderDto> {
   const expectedRevision = revision(input.expectedRevision);
   const expectedPlanVersion = requirePlanVersion(input.expectedPlanVersion);
@@ -332,12 +339,16 @@ export async function confirmOrder(
   });
 
   return withTransaction(pool, async client => {
-    const { order, companyId } = await lockOrderForConfirmation(
-      client,
-      auth,
-      orderId,
-      expectedPlanVersion
-    );
+    const locked = proxy
+      ? await lockOrderForProxyConfirmation(client, auth, orderId, expectedPlanVersion)
+      : await lockOrderForConfirmation(client, auth, orderId, expectedPlanVersion);
+    const { order, companyId } = locked;
+    const proxyOnBehalf = proxy
+      ? {
+          onBehalfOfUserId: (locked as { onBehalfOfUserId: string | null }).onBehalfOfUserId,
+          onBehalfOfLabel: (locked as { onBehalfOfLabel: string | null }).onBehalfOfLabel,
+        }
+      : null;
     const scope = {
       operation: 'CONFIRM_ORDER',
       actorType: 'internal' as const,
@@ -349,6 +360,11 @@ export async function confirmOrder(
     };
     const replayed = await replayIdempotentResult<InternalOrderDto>(client, scope);
     if (replayed) return replayed;
+
+    // P11: consume the proxy step-up inside the confirmation transaction
+    // (after replay, before state/floor/stock validation).
+    let proxyChallengeId: string | null = null;
+    if (proxy) proxyChallengeId = await consumeProxyStepUp(client, auth, proxy, orderId);
 
     if (order.status !== 'PENDING_CONFIRMATION') {
       throw new HttpError(
@@ -901,6 +917,15 @@ export async function confirmOrder(
             .map(item => item.matchedExceptionId)
             .filter((id): id is string => Boolean(id)),
           approvalKind: floorState.approvedBelowFloorApprovalIds.length > 0 ? 'BELOW_FLOOR' : null,
+          ...(proxy && proxyChallengeId && proxyOnBehalf
+            ? proxyAuditDetails(
+                auth,
+                proxyOnBehalf.onBehalfOfUserId,
+                proxyOnBehalf.onBehalfOfLabel,
+                proxy,
+                proxyChallengeId
+              )
+            : {}),
         },
       ]
     );
@@ -913,30 +938,48 @@ export async function confirmOrder(
       customerMessage: `Order ${order.order_no} was confirmed and stock was reserved until ${expiresText}.`,
       salesMessage: `Order ${order.order_no} was confirmed. Reservation expires at ${expiresText}.`,
     });
-    await writeAudit(client, {
-      actorType: auth.user.type,
-      actorId: auth.user.id,
-      actorLabel: auth.user.username,
-      action: 'CONFIRM_ORDER',
-      targetType: 'order',
-      targetId: orderId,
-      details: {
-        orderNo: order.order_no,
-        planVersion: plan.plan_version,
-        planDigest: plan.plan_digest,
-        acceptanceId: acceptance.id,
-        reservationId,
-        expiresAt: expiresText,
-        totalCents: Number(plan.total_cents),
-        pricingMode: plan.pricing_mode,
-        pricingSnapshotId: plan.pricing_snapshot_id,
-        belowFloor: confirmedBelowFloor,
-        belowFloorSkuIds: floorState.belowFloorSkuIds,
-        floorExceptionIds: floorState.lines
-          .map(item => item.matchedExceptionId)
-          .filter((id): id is string => Boolean(id)),
-      },
-    });
+    const confirmAuditDetails = {
+      planVersion: plan.plan_version,
+      planDigest: plan.plan_digest,
+      acceptanceId: acceptance.id,
+      reservationId,
+      expiresAt: expiresText,
+      totalCents: Number(plan.total_cents),
+      pricingMode: plan.pricing_mode,
+      pricingSnapshotId: plan.pricing_snapshot_id,
+      belowFloor: confirmedBelowFloor,
+      belowFloorSkuIds: floorState.belowFloorSkuIds,
+      floorExceptionIds: floorState.lines
+        .map(item => item.matchedExceptionId)
+        .filter((id): id is string => Boolean(id)),
+    };
+    if (proxy && proxyChallengeId && proxyOnBehalf) {
+      await writeProxyAudit(client, auth, {
+        action: 'CONFIRM_ORDER',
+        order,
+        onBehalfOfUserId: proxyOnBehalf.onBehalfOfUserId,
+        onBehalfOfLabel: proxyOnBehalf.onBehalfOfLabel,
+        proxy,
+        stepUpChallengeId: proxyChallengeId,
+        details: confirmAuditDetails,
+        afterData: {
+          planVersion: plan.plan_version,
+          totalCents: Number(plan.total_cents),
+          reservationId,
+          belowFloor: confirmedBelowFloor,
+        },
+      });
+    } else {
+      await writeAudit(client, {
+        actorType: auth.user.type,
+        actorId: auth.user.id,
+        actorLabel: auth.user.username,
+        action: 'CONFIRM_ORDER',
+        targetType: 'order',
+        targetId: orderId,
+        details: { orderNo: order.order_no, ...confirmAuditDetails },
+      });
+    }
 
     const fresh = await orderRow(client, 'WHERE o.id = $1', [orderId]);
     if (!fresh) throw new HttpError(500, 'order_load_failed', 'The confirmed order could not be loaded.');

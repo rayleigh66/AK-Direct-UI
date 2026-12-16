@@ -550,6 +550,12 @@ export const BasePricesView: React.FC<BasePricesViewProps> = ({
           )}
         </InlineAlert>
       )}
+      <InlineAlert tone="info" testId="base-prices-engine-note">
+        {t(
+          'P15 engine rules: base price is the default price; automatic tier/promotion prices below the floor are blocked and orders fall back to the base price (blockedPolicy=true) rather than selling below the floor. A manual price below the floor needs a BELOW_FLOOR approval from the highest administrator (pricing.exception.approve + step-up), or a scoped, time-limited exception. Changing a base price or floor never rewrites historical orders, plan snapshots or confirmed deals; confirmation re-validates the current floor and exceptions.',
+          'P15 引擎规则：基础价为默认价格；自动等级/促销价低于底价时会被阻断，订单回退基础价（blockedPolicy=true）而不会低于底价成交。人工低于底价需最高管理员的 BELOW_FLOOR 审批（pricing.exception.approve + 再次验证），或限定范围与期限的低价例外。修改基础价/底价不会改写历史订单、方案快照或已确认成交；确认时会重新校验当前底价与例外。'
+        )}
+      </InlineAlert>
 
       <SectionCard
         title={t('SKU price list', 'SKU 价格列表')}

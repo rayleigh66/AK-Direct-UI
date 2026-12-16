@@ -222,6 +222,14 @@ export const DEFAULT_OUTBOX_RECIPIENTS: Readonly<
   FINANCE_ANOMALY_RESOLVED: ADMINS_AND_CURRENT_SALES,
   FINANCE_RISK_FROZEN: ADMINS_AND_CURRENT_SALES,
   FINANCE_RISK_RELEASED: ADMINS_AND_CURRENT_SALES,
+  // After-sales (P28): current owner + liability approvers + admin oversight.
+  AFTER_SALES_REGISTERED: { currentSales: true, permissionKeys: ['after_sales.liability.confirm'], admins: true },
+  AFTER_SALES_LIABILITY_CONFIRMED: { currentSales: true, permissionKeys: ['after_sales.liability.confirm'], admins: true },
+  AFTER_SALES_STATUS_CHANGED: { currentSales: true, permissionKeys: ['after_sales.liability.confirm'], admins: true },
+  AFTER_SALES_COMPLETED: { currentSales: true, permissionKeys: ['after_sales.liability.confirm'], admins: true },
+  AFTER_SALES_OVERDUE: { currentSales: true, permissionKeys: ['after_sales.liability.confirm'], admins: true },
+  // Follow-ups (P31): reminder goes to the customer's current salesperson.
+  CUSTOMER_FOLLOWUP_DUE: CURRENT_SALES,
   // System / operations
   SYSTEM_ALERT_RAISED: { permissionKeys: ['alerts.manage'], admins: true },
   SYSTEM_ALERT_RESOLVED: { permissionKeys: ['alerts.manage'], admins: true },

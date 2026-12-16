@@ -18,8 +18,10 @@ import { requireAuth, requirePermission, requireUserType } from '../auth/session
 import type { AuthConfig } from '../auth/types.js';
 import type { DbPool } from '../db/pool.js';
 import { requireCsrfForUnsafeMethods } from '../http/csrf.js';
-import { asyncHandler } from '../http/errors.js';
-import { singleQueryValue } from './validation.js';
+import { asyncHandler, HttpError } from '../http/errors.js';
+import { runHighRiskWithStepUpAudit } from '../security/stepUpService.js';
+import { STEP_UP_ACTIONS, buildStepUpTarget } from '../security/stepUp.js';
+import { isUuid, singleQueryValue } from './validation.js';
 import {
   activateNotificationTemplate,
   createNotificationChannel,
@@ -30,6 +32,7 @@ import {
   listWecomMappings,
   putWecomMappings,
   retryNotificationDelivery,
+  testNotificationChannel,
   updateNotificationChannel,
   type ChannelAdminOptions,
 } from './channelAdmin.js';
@@ -74,7 +77,7 @@ export function createNotificationAdminRouter(
   router.post(
     '/channels',
     asyncHandler(async (req, res) => {
-      res.status(201).json({ channel: await createNotificationChannel(pool, req.auth!, req.body, options) });
+      res.status(201).json({ channel: await createNotificationChannel(pool, req.auth!, req.body, { ...options, encryptionKey: config.securityEncryptionKey }) });
     })
   );
 
@@ -82,8 +85,21 @@ export function createNotificationAdminRouter(
     '/channels/:id',
     asyncHandler(async (req, res) => {
       res.status(200).json({
-        channel: await updateNotificationChannel(pool, req.auth!, req.params.id, req.body, options),
+        channel: await updateNotificationChannel(pool, req.auth!, req.params.id, req.body, { ...options, encryptionKey: config.securityEncryptionKey }),
       });
+    })
+  );
+
+  router.post(
+    '/channels/:id/test',
+    asyncHandler(async (req, res) => {
+      if (!isUuid(req.params.id)) throw new HttpError(404, 'channel_not_found', 'Notification channel not found.');
+      const channelId = req.params.id.toLowerCase();
+      const ctx = { action: STEP_UP_ACTIONS.CHANNEL_TEST, target: buildStepUpTarget('channel', channelId) };
+      const result = await runHighRiskWithStepUpAudit(pool, req.auth!, req, ctx, () =>
+        testNotificationChannel(pool, config, req, channelId, options)
+      );
+      res.status(200).json(result);
     })
   );
 

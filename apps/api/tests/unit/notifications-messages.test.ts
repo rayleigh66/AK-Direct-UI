@@ -76,6 +76,13 @@ const SAMPLE_DATA: Required<InternalNotificationData> = {
   backupLabel: 'daily-2026-12-15',
   channelName: 'WeCom sales group',
   problem: 'missing WeCom user mapping',
+  // P28 after-sales events
+  summary: 'Customer reported two damaged units on arrival',
+  reportedByLabel: 'sales.li',
+  liabilityOwnerType: 'WAREHOUSE',
+  fromStatus: 'IN_REVIEW',
+  toStatus: 'IN_PROGRESS',
+  ageDays: 8,
 };
 
 function expectTemplateError(fn: () => unknown, code: string): NotificationTemplateError {

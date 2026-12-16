@@ -255,6 +255,133 @@ export async function lockOrderForConfirmation(
   };
 }
 
+// --- P11 privileged administrator proxy locks -------------------------------
+
+export interface LockedProxyOrder {
+  order: OrderRow;
+  companyId: string;
+  /** Current assigned salesperson at lock time; null when the company is unassigned. */
+  onBehalfOfUserId: string | null;
+  onBehalfOfLabel: string | null;
+}
+
+/**
+ * Proxy operations require `orders.operate_on_behalf` (admin by default). They
+ * never require `sales.write` and never use the caller's own assignment; the
+ * real actor remains the administrator and `on_behalf_of_user_id` records the
+ * order's CURRENT assigned salesperson.
+ */
+export function requireProxyOperator(auth: AuthContext): void {
+  if (auth.user.type !== 'internal') {
+    throw new HttpError(403, 'forbidden', 'An internal session is required.');
+  }
+  if (!auth.user.permissions.includes('orders.operate_on_behalf')) {
+    throw new HttpError(
+      403,
+      'forbidden',
+      'The orders.operate_on_behalf permission is required for a privileged proxy operation.'
+    );
+  }
+}
+
+async function lockOrderForProxyInternal(
+  client: PoolClient,
+  auth: AuthContext,
+  orderId: string,
+  confirmationPlanVersion?: number
+): Promise<LockedProxyOrder> {
+  requireProxyOperator(auth);
+  requireUuid(orderId, 'orderId');
+  const pointer = await client.query<{ company_id: string }>(
+    'SELECT company_id FROM orders WHERE id = $1',
+    [orderId]
+  );
+  const companyId = pointer.rows[0]?.company_id;
+  if (!companyId) throw new HttpError(404, 'order_not_found', 'Order not found.');
+  const company = await client.query<{
+    assigned_sales_user_id: string | null;
+    status: string;
+  }>(
+    `SELECT assigned_sales_user_id, status FROM customer_companies
+     WHERE id = $1 FOR UPDATE`,
+    [companyId]
+  );
+  const companyRow = company.rows[0];
+  if (!companyRow) throw new HttpError(404, 'order_not_found', 'Order not found.');
+  // Re-read the session, account status and exact current permission under the
+  // company lock (request-start permissions cannot outlive a revocation).
+  await assertCurrentSession(client, auth, 'orders.operate_on_behalf');
+  if (companyRow.status !== 'active') {
+    throw new HttpError(403, 'account_inactive', 'The customer company is not active.');
+  }
+
+  // Confirmation re-reads catalogue state; lock product/SKU rows before the
+  // order row, matching the catalogue destructive lock order.
+  if (confirmationPlanVersion !== undefined && confirmationPlanVersion >= 1) {
+    const lines = await client.query<{ product_id: string; sku_id: string }>(
+      `SELECT pl.product_id, pl.sku_id
+       FROM order_plans p
+       JOIN order_plan_lines pl ON pl.plan_id = p.id
+       WHERE p.order_id = $1 AND p.plan_version = $2
+       ORDER BY pl.product_id, pl.sku_id`,
+      [orderId, confirmationPlanVersion]
+    );
+    if (lines.rows.length) {
+      const productIds = [...new Set(lines.rows.map(row => row.product_id))].sort();
+      const skuIds = [...new Set(lines.rows.map(row => row.sku_id))].sort();
+      await client.query(
+        'SELECT id FROM products WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE',
+        [productIds]
+      );
+      await client.query(
+        'SELECT id FROM product_skus WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE',
+        [skuIds]
+      );
+    }
+  }
+
+  const row = await client.query<OrderRow>(
+    `${ORDER_SELECT} WHERE o.id = $1 FOR UPDATE OF o`,
+    [orderId]
+  );
+  const order = row.rows[0];
+  if (!order) throw new HttpError(404, 'order_not_found', 'Order not found.');
+
+  let onBehalfOfLabel: string | null = null;
+  if (companyRow.assigned_sales_user_id) {
+    const label = await client.query<{ email: string }>(
+      'SELECT email FROM internal_users WHERE id = $1',
+      [companyRow.assigned_sales_user_id]
+    );
+    onBehalfOfLabel = label.rows[0]?.email ?? null;
+  }
+  return {
+    order,
+    companyId,
+    onBehalfOfUserId: companyRow.assigned_sales_user_id,
+    onBehalfOfLabel,
+  };
+}
+
+/** P11: lock an order for a proxy plan save / extension / release request. */
+export function lockOrderForProxyOperator(
+  client: PoolClient,
+  auth: AuthContext,
+  orderId: string
+): Promise<LockedProxyOrder> {
+  return lockOrderForProxyInternal(client, auth, orderId);
+}
+
+/** P11: lock an order for a proxy confirmation (catalogue -> company -> order). */
+export function lockOrderForProxyConfirmation(
+  client: PoolClient,
+  auth: AuthContext,
+  orderId: string,
+  planVersion: number
+): Promise<LockedProxyOrder> {
+  return lockOrderForProxyInternal(client, auth, orderId, planVersion);
+}
+
 export async function lockOrderPointer(
   client: PoolClient,
   orderId: string

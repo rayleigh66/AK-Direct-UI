@@ -529,6 +529,18 @@ export interface InternalNotificationData {
   backupLabel?: string;
   channelName?: string;
   problem?: string;
+  // P28 after-sales notifications
+  /** Short case summary (truncated; never includes secrets). */
+  summary?: string;
+  /** Internal user/customer label that registered the case. */
+  reportedByLabel?: string;
+  /** Liability owner type for AFTER_SALES_LIABILITY_CONFIRMED (`NOT_APPLICABLE` when n/a). */
+  liabilityOwnerType?: string;
+  /** Previous/next case status for AFTER_SALES_STATUS_CHANGED. */
+  fromStatus?: string;
+  toStatus?: string;
+  /** Whole days a case has been pending for AFTER_SALES_OVERDUE. */
+  ageDays?: string | number;
 }
 
 interface LocalizedText {
@@ -1524,6 +1536,86 @@ const INTERNAL_TEMPLATES = {
       body: '订单 {orderNo} 的风险冻结已解除。',
     },
   },
+  // ---- P28 after-sales lifecycle notifications -----------------------------
+  AFTER_SALES_REGISTERED: {
+    category: 'order',
+    mandatory: false,
+    link: data => orderLink('AFTER_SALES_REGISTERED', data, 'after-sales'),
+    en: {
+      title: 'After-sales case registered',
+      body: 'An after-sales case was registered for order {orderNo} by {reportedByLabel}: {summary}',
+    },
+    'zh-CN': {
+      title: '售后已登记',
+      body: '订单 {orderNo} 已由 {reportedByLabel} 登记售后：{summary}',
+    },
+  },
+  AFTER_SALES_LIABILITY_CONFIRMED: {
+    category: 'order',
+    mandatory: false,
+    link: data => orderLink('AFTER_SALES_LIABILITY_CONFIRMED', data, 'after-sales'),
+    en: {
+      title: 'After-sales liability recorded',
+      body: 'Liability for the after-sales case on order {orderNo} was recorded as {liabilityOwnerType}.',
+    },
+    'zh-CN': {
+      title: '售后责任已记录',
+      body: '订单 {orderNo} 的售后责任已记录为 {liabilityOwnerType}。',
+    },
+  },
+  AFTER_SALES_STATUS_CHANGED: {
+    category: 'order',
+    mandatory: false,
+    link: data => orderLink('AFTER_SALES_STATUS_CHANGED', data, 'after-sales'),
+    en: {
+      title: 'After-sales case updated',
+      body: 'The after-sales case for order {orderNo} moved from {fromStatus} to {toStatus}.',
+    },
+    'zh-CN': {
+      title: '售后状态已更新',
+      body: '订单 {orderNo} 的售后状态已由 {fromStatus} 变更为 {toStatus}。',
+    },
+  },
+  AFTER_SALES_COMPLETED: {
+    category: 'order',
+    mandatory: false,
+    link: data => orderLink('AFTER_SALES_COMPLETED', data, 'after-sales'),
+    en: {
+      title: 'After-sales case completed',
+      body: 'The after-sales case for order {orderNo} was completed: {summary}',
+    },
+    'zh-CN': {
+      title: '售后已完成',
+      body: '订单 {orderNo} 的售后已完成：{summary}',
+    },
+  },
+  AFTER_SALES_OVERDUE: {
+    category: 'order',
+    mandatory: false,
+    link: data => orderLink('AFTER_SALES_OVERDUE', data, 'after-sales'),
+    en: {
+      title: 'After-sales case overdue',
+      body: 'The after-sales case for order {orderNo} has been pending for {ageDays} day(s): {summary}',
+    },
+    'zh-CN': {
+      title: '售后超期未结',
+      body: '订单 {orderNo} 的售后已待处理 {ageDays} 天：{summary}',
+    },
+  },
+  // ---- P31 customer follow-up reminders -----------------------------------
+  CUSTOMER_FOLLOWUP_DUE: {
+    category: 'system',
+    mandatory: false,
+    link: () => buildInternalDeepLink('followups'),
+    en: {
+      title: 'Customer follow-up due',
+      body: 'The scheduled follow-up for customer {customerName} is due. Open Follow-ups to record the outcome.',
+    },
+    'zh-CN': {
+      title: '客户跟进到期',
+      body: '客户 {customerName} 的计划跟进已到期，请前往跟进列表记录结果。',
+    },
+  },
 } as const satisfies Record<string, InternalTemplateDefinition>;
 
 export type InternalNotificationEvent = keyof typeof INTERNAL_TEMPLATES;
@@ -1609,6 +1701,13 @@ const FIELD_LIMITS: Record<string, number> = {
   actorName: 120,
   customerName: 120,
   skuCode: 64,
+  // P28 after-sales fields. Long free-text summary is capped like `reason`.
+  summary: 600,
+  reportedByLabel: 120,
+  liabilityOwnerType: 80,
+  fromStatus: 80,
+  toStatus: 80,
+  ageDays: 20,
 };
 
 const FIELD_PATTERNS: Record<string, RegExp> = {

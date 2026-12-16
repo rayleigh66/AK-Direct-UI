@@ -458,6 +458,8 @@ describe('P15/P13 customer copy helpers', () => {
       'Price source: base price', 'Price source: tier discount', 'Price source: promotion',
       'Price source: tier and promotion', 'Price source: confirmed with sales',
       'Effective purchase is based on settled orders, approved offline purchases and actual refunds in the rolling window.',
+      'Tier discount and promotions are not available for this item.',
+      'Some items are not eligible for tier discounts or promotions.',
     ];
     for (const key of keys) {
       expect(hasCustomerMessage(key), `missing dictionary key: ${key}`).toBe(true);

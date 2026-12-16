@@ -33,7 +33,14 @@ import {
   assertCurrentSession,
   lockOrderForApproval,
   lockOrderForCurrentSalesWrite,
+  lockOrderForProxyOperator,
 } from './access.js';
+import {
+  consumeProxyStepUp,
+  proxyAuditDetails,
+  writeProxyAudit,
+  type ProxyOperation,
+} from './proxyService.js';
 import {
   queueBusinessAdminNotifications,
   queueInternalNotification,
@@ -328,7 +335,8 @@ export async function saveSalesPlan(
   pool: DbPool,
   auth: AuthContext,
   orderId: string,
-  input: SavePlanInput
+  input: SavePlanInput,
+  proxy?: ProxyOperation
 ): Promise<SavePlanResult> {
   const expectedRevision = revision(input.expectedRevision);
   const expectedPlanVersion = requirePlanVersion(input.expectedPlanVersion);
@@ -343,7 +351,16 @@ export async function saveSalesPlan(
   });
 
   return withTransaction(pool, async client => {
-    const { order, companyId } = await lockOrderForCurrentSalesWrite(client, auth, orderId);
+    const locked = proxy
+      ? await lockOrderForProxyOperator(client, auth, orderId)
+      : await lockOrderForCurrentSalesWrite(client, auth, orderId);
+    const { order, companyId } = locked;
+    const proxyOnBehalf = proxy
+      ? {
+          onBehalfOfUserId: (locked as { onBehalfOfUserId: string | null }).onBehalfOfUserId,
+          onBehalfOfLabel: (locked as { onBehalfOfLabel: string | null }).onBehalfOfLabel,
+        }
+      : null;
     const scope = {
       operation: 'SAVE_SALES_PLAN',
       actorType: 'internal' as const,
@@ -355,6 +372,11 @@ export async function saveSalesPlan(
     };
     const replayed = await replayIdempotentResult<SavePlanResult>(client, scope);
     if (replayed) return replayed;
+
+    // P11: consume the proxy step-up inside the business transaction (after
+    // replay, before state validation, so a failed save rolls it back).
+    let proxyChallengeId: string | null = null;
+    if (proxy) proxyChallengeId = await consumeProxyStepUp(client, auth, proxy, orderId);
 
     if (order.status !== 'PENDING_CONFIRMATION') {
       throw new HttpError(
@@ -751,6 +773,15 @@ export async function saveSalesPlan(
           belowFloor: pricingResult.belowFloor,
           belowFloorSkuIds: pricingResult.belowFloorSkuIds,
           approvalKind: requiresPriceApproval ? approval?.approval_kind ?? approvalKind : null,
+          ...(proxy && proxyChallengeId && proxyOnBehalf
+            ? proxyAuditDetails(
+                auth,
+                proxyOnBehalf.onBehalfOfUserId,
+                proxyOnBehalf.onBehalfOfLabel,
+                proxy,
+                proxyChallengeId
+              )
+            : {}),
         },
       ]
     );
@@ -797,28 +828,46 @@ export async function saveSalesPlan(
       });
     }
 
-    await writeAudit(client, {
-      actorType: auth.user.type,
-      actorId: auth.user.id,
-      actorLabel: auth.user.username,
-      action: 'SAVE_ORDER_PLAN',
-      targetType: 'order',
-      targetId: orderId,
-      details: {
-        orderNo: order.order_no,
-        planVersion,
-        planDigest: digestOfPlan,
-        totalCents,
-        requiresPriceApproval,
-        priceChangedFromPrevious,
-        priceEpoch: epoch,
-        pricingMode: pricingResult.pricingMode,
-        pricingSnapshotId: snapshotId,
-        belowFloor: pricingResult.belowFloor,
-        belowFloorSkuIds: pricingResult.belowFloorSkuIds,
-        approvalKind: requiresPriceApproval ? approval?.approval_kind ?? approvalKind : null,
-      },
-    });
+    const planAuditDetails = {
+      planVersion,
+      planDigest: digestOfPlan,
+      totalCents,
+      requiresPriceApproval,
+      priceChangedFromPrevious,
+      priceEpoch: epoch,
+      pricingMode: pricingResult.pricingMode,
+      pricingSnapshotId: snapshotId,
+      belowFloor: pricingResult.belowFloor,
+      belowFloorSkuIds: pricingResult.belowFloorSkuIds,
+      approvalKind: requiresPriceApproval ? approval?.approval_kind ?? approvalKind : null,
+    };
+    if (proxy && proxyChallengeId && proxyOnBehalf) {
+      await writeProxyAudit(client, auth, {
+        action: 'SAVE_ORDER_PLAN',
+        order,
+        onBehalfOfUserId: proxyOnBehalf.onBehalfOfUserId,
+        onBehalfOfLabel: proxyOnBehalf.onBehalfOfLabel,
+        proxy,
+        stepUpChallengeId: proxyChallengeId,
+        details: planAuditDetails,
+        afterData: {
+          planVersion,
+          totalCents,
+          requiresPriceApproval,
+          approvalKind: planAuditDetails.approvalKind,
+        },
+      });
+    } else {
+      await writeAudit(client, {
+        actorType: auth.user.type,
+        actorId: auth.user.id,
+        actorLabel: auth.user.username,
+        action: 'SAVE_ORDER_PLAN',
+        targetType: 'order',
+        targetId: orderId,
+        details: { orderNo: order.order_no, ...planAuditDetails },
+      });
+    }
 
     const updated = await buildInternalOrder(client, {
       ...order,
