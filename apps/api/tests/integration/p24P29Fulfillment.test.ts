@@ -547,9 +547,23 @@ describeDb('P24–P29 fulfilment, logistics, after-sales and inventory correctio
     const customerDocs = await customerAgent.get(`/api/customer/orders/${fx.orderId}/documents`);
     expect(customerDocs.body.documents).toHaveLength(1);
     expect(customerDocs.body.documents[0]).toMatchObject({ docType: 'PI', version: 1, documentNo: `${fx.orderNo}-PI-v1` });
+    // V1 documents are served as real PDF binaries by default; the HTML
+    // snapshot export of the same snapshot remains available via ?format=html.
     const customerDownload = await customerAgent.get(`/api/customer/documents/${documentId}/download`);
     expect(customerDownload.status).toBe(200);
-    expect(customerDownload.text).toContain('Proforma Invoice');
+    expect(String(customerDownload.headers['content-type'])).toContain('application/pdf');
+    const customerPdf = Buffer.isBuffer(customerDownload.body)
+      ? customerDownload.body
+      : Buffer.from(customerDownload.body ?? '');
+    expect(customerPdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+    const customerPdfRaw = customerPdf.toString('latin1');
+    expect(customerPdfRaw).toContain('Proforma Invoice');
+    expect(customerPdfRaw).toContain(fx.orderNo);
+    const customerHtml = await customerAgent.get(`/api/customer/documents/${documentId}/download?format=html`);
+    expect(customerHtml.status).toBe(200);
+    expect(String(customerHtml.headers['content-type'])).toContain('text/html');
+    expect(customerHtml.text).toContain('Proforma Invoice');
+    expect(customerHtml.text).toContain(fx.orderNo);
     const customerLogistics = await customerAgent.get(`/api/customer/orders/${fx.orderId}/logistics`);
     expect(customerLogistics.body.logistics).toMatchObject({ carrier: 'DHL', trackingNo: 'TRK-9001', status: 'DELIVERED' });
 

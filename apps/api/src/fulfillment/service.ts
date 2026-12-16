@@ -9,6 +9,14 @@ import { withTransaction } from '../db/transaction.js';
 import { HttpError } from '../http/errors.js';
 import { attachmentDisposition, readVoucherFile, storeVoucher, verifyVoucherInput } from '../finance/vouchers.js';
 import {
+  documentFileName,
+  renderCustomsPrintPdf,
+  renderDocumentHtml as renderDocumentHtmlExport,
+  renderDocumentPdf,
+  type DocumentRenderMeta,
+} from './documentRender.js';
+import { validateTemplateBody } from './templateVars.js';
+import {
   UUID_RE,
   auditFulfillment,
   canReadAllOrders,
@@ -1039,45 +1047,30 @@ export async function savePacking(
 // P26 — document templates, rules, defaults, order documents
 // ===========================================================================
 
-async function renderDocumentHtml(snapshot: Record<string, unknown>, bodyTemplate: string | null): Promise<string> {
-  const escape = (value: unknown): string =>
-    String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] ?? ch));
-  const lines = Array.isArray(snapshot.lines) ? (snapshot.lines as Array<Record<string, unknown>>) : [];
-  const rows = lines
-    .map(line => `<tr><td>${escape(line.lineNumber)}</td><td>${escape(line.skuCode)}</td><td>${escape(line.productTitle)}</td><td>${escape(line.quantity)}</td><td>${escape(line.unitPriceCents)}</td><td>${escape(line.lineTotalCents)}</td></tr>`)
-    .join('');
-  const body = bodyTemplate && bodyTemplate.includes('{{') ? null : bodyTemplate;
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${escape(snapshot.docType)} ${escape(snapshot.orderNo)}</title></head><body>
-<h1>${escape(snapshot.docType)} · ${escape(snapshot.orderNo)}</h1>
-${body ? `<pre>${escape(body)}</pre>` : ''}
-<p>Doc No: ${escape(snapshot.documentNo)} · Version: ${escape(snapshot.version)} · Currency: USD</p>
-<table border="1" cellspacing="0" cellpadding="4"><thead><tr><th>#</th><th>SKU</th><th>Product</th><th>Qty</th><th>Unit (cents)</th><th>Total (cents)</th></tr></thead><tbody>${rows}</tbody></table>
-<p>Total: ${escape(snapshot.totalCents)} cents</p>
-<pre>${escape(JSON.stringify(snapshot, null, 2))}</pre>
-</body></html>`;
-}
+type DocumentStorageFormat = 'pdf' | 'html';
+export type DocumentDownloadFormat = 'native' | 'pdf' | 'html';
 
-async function writeDocumentFile(
+const DOCUMENT_KEY_RE = /^private\/fulfillment\/documents\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(pdf|html)$/;
+
+async function writeStoredDocumentFile(
   mediaRoot: string,
   documentId: string,
-  html: string
+  format: DocumentStorageFormat,
+  content: Buffer
 ): Promise<{ storageKey: string; mimeType: string; byteSize: number; checksum: string }> {
-  const storageKey = `private/fulfillment/documents/${documentId}.html`;
-  const target = path.join(mediaRoot, 'private', 'fulfillment', 'documents', `${documentId}.html`);
+  const storageKey = `private/fulfillment/documents/${documentId}.${format}`;
+  const target = path.join(mediaRoot, 'private', 'fulfillment', 'documents', `${documentId}.${format}`);
   await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
-  const temp = `${target}.tmp`;
-  await writeFile(temp, html, { mode: 0o600 });
+  const temp = `${target}.${randomUUID().slice(0, 8)}.tmp`;
+  await writeFile(temp, content, { mode: 0o600 });
   await rename(temp, target);
-  const buffer = Buffer.from(html, 'utf8');
   return {
     storageKey,
-    mimeType: 'text/html',
-    byteSize: buffer.length,
-    checksum: createHash('sha256').update(buffer).digest('hex'),
+    mimeType: format === 'pdf' ? 'application/pdf' : 'text/html',
+    byteSize: content.length,
+    checksum: createHash('sha256').update(content).digest('hex'),
   };
 }
-
-const DOCUMENT_KEY_RE = /^private\/fulfillment\/documents\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.html$/;
 
 export interface DocumentDto {
   id: string;
@@ -1094,6 +1087,10 @@ export interface DocumentDto {
   supersedesDocumentId: string | null;
   createdAt: string;
   note: string | null;
+  /** Native stored format (PDF for V1 documents, HTML for legacy rows). */
+  mimeType: string | null;
+  byteSize: number | null;
+  fileName: string | null;
 }
 
 interface DocumentRow {
@@ -1112,9 +1109,20 @@ interface DocumentRow {
   supersedes_document_id: string | null;
   created_at: Date;
   template_version_id: string | null;
+  storage_key: string | null;
+  storage_mime_type: string | null;
+  storage_byte_size: number | null;
+}
+
+function documentFormatFromKey(storageKey: string | null | undefined): DocumentStorageFormat {
+  return storageKey && storageKey.endsWith('.html') ? 'html' : 'pdf';
 }
 
 function documentDto(row: DocumentRow): DocumentDto {
+  const format = row.storage_key || row.storage_mime_type ? documentFormatFromKey(row.storage_key) : null;
+  const mimeType =
+    row.storage_mime_type ??
+    (format === 'pdf' ? 'application/pdf' : format === 'html' ? 'text/html' : null);
   return {
     id: row.id,
     orderId: row.order_id,
@@ -1130,11 +1138,104 @@ function documentDto(row: DocumentRow): DocumentDto {
     supersedesDocumentId: row.supersedes_document_id,
     createdAt: iso(row.created_at) ?? '',
     note: typeof row.snapshot?.note === 'string' ? (row.snapshot.note as string) : null,
+    mimeType,
+    byteSize: row.storage_byte_size ?? null,
+    fileName: format ? `${row.document_no}.${format}` : null,
   };
 }
 
 const DOCUMENT_COLUMNS =
-  'id, order_id, doc_type, version, status, document_no, snapshot, snapshot_digest, issued_by_label, issued_at, published_to_customer, published_at, supersedes_document_id, created_at, template_version_id';
+  'id, order_id, doc_type, version, status, document_no, snapshot, snapshot_digest, issued_by_label, issued_at, published_to_customer, published_at, supersedes_document_id, created_at, template_version_id, storage_key, storage_mime_type, storage_byte_size';
+
+function renderMetaFromRow(row: DocumentRow): DocumentRenderMeta {
+  return {
+    documentNo: row.document_no,
+    version: row.version,
+    docType: row.doc_type,
+    status: row.status,
+    issuedByLabel: row.issued_by_label,
+    issuedAt: iso(row.issued_at),
+    publishedToCustomer: row.published_to_customer,
+    publishedAt: iso(row.published_at),
+    supersedesDocumentId: row.supersedes_document_id,
+    snapshotDigest: row.snapshot_digest,
+  };
+}
+
+/**
+ * Renders the native stored format for a document row and writes it to the
+ * private store. Legacy `*.html` rows stay HTML; V1 rows are PDF. The layout
+ * is derived from the immutable snapshot + row metadata, so issue/publish/
+ * supersede can refresh the status header without mutating the snapshot.
+ */
+async function renderAndWriteDocumentFile(
+  mediaRoot: string,
+  documentId: string,
+  snapshot: Record<string, unknown>,
+  row: DocumentRow,
+  preferredFormat?: DocumentStorageFormat
+): Promise<{ storageKey: string; mimeType: string; byteSize: number; checksum: string }> {
+  const format = preferredFormat ?? documentFormatFromKey(row.storage_key);
+  const meta = renderMetaFromRow(row);
+  if (format === 'html') {
+    return writeStoredDocumentFile(mediaRoot, documentId, 'html', Buffer.from(renderDocumentHtmlExport(snapshot, meta), 'utf8'));
+  }
+  return writeStoredDocumentFile(mediaRoot, documentId, 'pdf', renderDocumentPdf(snapshot, meta));
+}
+
+/**
+ * Resolves the download for a document in the requested format. Native format
+ * is served from the stored file (PDF for V1, HTML for legacy rows); the other
+ * format is rendered on demand from the same immutable snapshot. Nothing is
+ * ever served from a public/static URL, and draft/cancelled rows never reach
+ * this helper (callers enforce status/scope first).
+ */
+async function buildDocumentDownload(
+  mediaRoot: string,
+  row: DocumentRow,
+  format: DocumentDownloadFormat
+): Promise<{ buffer: Buffer; mimeType: string; fileName: string; format: DocumentStorageFormat }> {
+  const native = documentFormatFromKey(row.storage_key);
+  const wanted = format === 'native' ? native : format;
+  if (wanted === native && row.storage_key && DOCUMENT_KEY_RE.test(row.storage_key)) {
+    const target = path.join(mediaRoot, 'private', 'fulfillment', 'documents', `${row.storage_key.slice(row.storage_key.lastIndexOf('/') + 1)}`);
+    try {
+      const buffer = await readFile(target);
+      return {
+        buffer,
+        mimeType: native === 'pdf' ? 'application/pdf' : 'text/html',
+        fileName: documentFileName({ documentNo: row.document_no, docType: row.doc_type }, native),
+        format: native,
+      };
+    } catch {
+      // Missing stored file: fall through to an on-demand render from snapshot.
+    }
+  }
+  const meta = renderMetaFromRow(row);
+  if (wanted === 'html') {
+    return {
+      buffer: Buffer.from(renderDocumentHtmlExport(row.snapshot, meta), 'utf8'),
+      mimeType: 'text/html',
+      fileName: documentFileName({ documentNo: row.document_no, docType: row.doc_type }, 'html'),
+      format: 'html',
+    };
+  }
+  return {
+    buffer: renderDocumentPdf(row.snapshot, meta),
+    mimeType: 'application/pdf',
+    fileName: documentFileName({ documentNo: row.document_no, docType: row.doc_type }, 'pdf'),
+    format: 'pdf',
+  };
+}
+
+export function parseDocumentDownloadFormat(value: unknown): DocumentDownloadFormat {
+  if (value === undefined || value === null || value === '') return 'native';
+  const normalized = String(value).trim().toLowerCase();
+  if (normalized === 'native') return 'native';
+  if (normalized === 'pdf') return 'pdf';
+  if (normalized === 'html') return 'html';
+  throw new HttpError(400, 'invalid_format', 'format must be pdf or html.');
+}
 
 export async function listOrderDocuments(pool: DbPool, orderId: string): Promise<DocumentDto[]> {
   const result = await pool.query<DocumentRow>(
@@ -1285,6 +1386,13 @@ export async function createDocumentTemplateVersion(
   requireUuid(templateId, 'templateId');
   const bodyFormat = oneOf(input.bodyFormat ?? 'HTML', ['HTML', 'TEXT'] as const, 'bodyFormat');
   const bodyTemplate = requireText(input.bodyTemplate, 'bodyTemplate', 200000);
+  // Controlled variable syntax only: unknown variables, expressions, property
+  // paths, nested blocks and active HTML content are rejected before version
+  // creation (P26 template-injection / stored-XSS guard).
+  const bodyCheck = validateTemplateBody(bodyTemplate);
+  if (!bodyCheck.valid) {
+    throw new HttpError(400, 'invalid_template_body', bodyCheck.message);
+  }
   const changeNote = optionalText(input.changeNote, 'changeNote', 1000) ?? '';
   const meta = metaOf(req);
   return withTransaction(pool, async client => {
@@ -1503,43 +1611,79 @@ export async function putBusinessDefaults(
   return getBusinessDefaults(pool);
 }
 
+interface CustomsFactRow {
+  sku_id: string;
+  hs_code: string;
+  customs_name_en: string;
+  customs_name_zh: string;
+  customs_material: string;
+  customs_origin_country: string | null;
+  customs_unit: string;
+  customs_usage: string;
+  declaration_elements: Record<string, unknown>;
+}
+
 async function buildDocumentSnapshot(
   client: PoolClient,
   order: OrderScopeRow,
   docType: string,
   version: number,
   documentNo: string,
-  templateVersionId: string | null
+  templateVersionId: string | null,
+  template: { versionId: string; bodyFormat: string; bodyTemplate: string } | null = null
 ): Promise<Record<string, unknown>> {
+  const orderInfo = await client.query<{ destination_country_alpha3: string; shipping_method: string }>(
+    'SELECT destination_country_alpha3, shipping_method FROM orders WHERE id = $1',
+    [order.id]
+  );
+  const destinationCountry = orderInfo.rows[0]?.destination_country_alpha3 ?? '';
+  const shippingMethod = orderInfo.rows[0]?.shipping_method ?? order.shipping_method;
+
   const finalLines = await client.query<{
     line_number: number;
+    sku_id: string;
     sku_code: string;
     product_code: string;
     product_title: string;
     product_title_en: string;
     color_name: string;
+    color_name_en: string;
     quantity: number;
     unit_price_cents: number;
     line_total_cents: string;
   }>(
-    `SELECT line_number, sku_code, product_code, product_title, product_title_en, color_name,
-            quantity, unit_price_cents, line_total_cents::text
+    `SELECT line_number, sku_id, sku_code, product_code, product_title, product_title_en,
+            color_name, color_name_en, quantity, unit_price_cents, line_total_cents::text
        FROM order_final_lines WHERE order_id = $1 ORDER BY line_number`,
     [order.id]
   );
-  let lines = finalLines.rows.map(row => ({
+  interface RawSnapshotLine {
+    lineNumber: number;
+    skuId: string;
+    skuCode: string;
+    productCode: string;
+    productTitle: string;
+    colorName: string;
+    colorNameEn: string;
+    quantity: number;
+    unitPriceCents: number;
+    lineTotalCents: number;
+  }
+  let rawLines: RawSnapshotLine[] = finalLines.rows.map(row => ({
     lineNumber: row.line_number,
+    skuId: row.sku_id,
     skuCode: row.sku_code,
     productCode: row.product_code,
     productTitle: row.product_title_en || row.product_title,
     colorName: row.color_name,
+    colorNameEn: row.color_name_en || row.color_name,
     quantity: row.quantity,
     unitPriceCents: row.unit_price_cents,
     lineTotalCents: Number(row.line_total_cents),
   }));
   let totalCents: number;
-  if (lines.length > 0) {
-    totalCents = lines.reduce((sum, line) => sum + line.lineTotalCents, 0);
+  if (rawLines.length > 0) {
+    totalCents = rawLines.reduce((sum, line) => sum + line.lineTotalCents, 0);
     if (docType === 'CI') {
       const finalTotal = order.final_total_cents === null ? null : Number(order.final_total_cents);
       if (finalTotal === null || finalTotal !== totalCents) {
@@ -1551,31 +1695,94 @@ async function buildDocumentSnapshot(
   } else {
     const items = await client.query<{
       line_number: number;
+      sku_id: string;
       sku_code: string;
       product_code: string;
       product_title_en: string;
       color_name: string;
+      color_name_en: string;
       quantity: number;
       reference_unit_price_cents: number;
       line_reference_cents: string;
     }>(
-      `SELECT line_number, sku_code, product_code, product_title_en, color_name, quantity,
-              reference_unit_price_cents, line_reference_cents::text
+      `SELECT line_number, sku_id, sku_code, product_code, product_title_en, color_name,
+              color_name_en, quantity, reference_unit_price_cents, line_reference_cents::text
          FROM order_items WHERE order_id = $1 ORDER BY line_number`,
       [order.id]
     );
-    lines = items.rows.map(row => ({
+    rawLines = items.rows.map(row => ({
       lineNumber: row.line_number,
+      skuId: row.sku_id,
       skuCode: row.sku_code,
       productCode: row.product_code,
       productTitle: row.product_title_en,
       colorName: row.color_name,
+      colorNameEn: row.color_name_en || row.color_name,
       quantity: row.quantity,
       unitPriceCents: row.reference_unit_price_cents,
       lineTotalCents: Number(row.line_reference_cents),
     }));
-    totalCents = lines.reduce((sum, line) => sum + line.lineTotalCents, 0);
+    totalCents = rawLines.reduce((sum, line) => sum + line.lineTotalCents, 0);
   }
+
+  // Resolve customs facts per SKU: SKU override → product default → empty.
+  // Snapshotting the resolved values keeps issued documents reproducible even
+  // if packaging/customs defaults change later.
+  const skuIds = [...new Set(rawLines.map(line => line.skuId))];
+  const customsBySku = new Map<string, Record<string, unknown>>();
+  if (skuIds.length > 0) {
+    const customsRows = await client.query<CustomsFactRow>(
+      `SELECT s.id AS sku_id,
+              COALESCE(NULLIF(o.hs_code, ''), d.hs_code, '') AS hs_code,
+              COALESCE(NULLIF(o.customs_name_en, ''), d.customs_name_en, '') AS customs_name_en,
+              COALESCE(NULLIF(o.customs_name_zh, ''), d.customs_name_zh, '') AS customs_name_zh,
+              COALESCE(NULLIF(o.customs_material, ''), d.customs_material, '') AS customs_material,
+              COALESCE(NULLIF(o.customs_origin_country, ''), d.customs_origin_country, '') AS customs_origin_country,
+              COALESCE(NULLIF(o.customs_unit, ''), d.customs_unit, '') AS customs_unit,
+              COALESCE(NULLIF(o.customs_usage, ''), d.customs_usage, '') AS customs_usage,
+              COALESCE(o.declaration_elements, d.declaration_elements, '{}'::jsonb) AS declaration_elements
+         FROM product_skus s
+         JOIN products p ON p.id = s.product_id
+         LEFT JOIN product_packaging_defaults d ON d.product_id = p.id
+         LEFT JOIN sku_packaging_overrides o ON o.sku_id = s.id
+        WHERE s.id = ANY($1::uuid[])`,
+      [skuIds]
+    );
+    for (const row of customsRows.rows) {
+      customsBySku.set(row.sku_id, {
+        hsCode: row.hs_code,
+        nameEn: row.customs_name_en,
+        nameZh: row.customs_name_zh,
+        material: row.customs_material,
+        originCountry: row.customs_origin_country ?? '',
+        unit: row.customs_unit,
+        usage: row.customs_usage,
+        declarationElements: row.declaration_elements ?? {},
+      });
+    }
+  }
+  const lines = rawLines.map(line => ({
+    lineNumber: line.lineNumber,
+    skuId: line.skuId,
+    skuCode: line.skuCode,
+    productCode: line.productCode,
+    productTitle: line.productTitle,
+    colorName: line.colorName,
+    colorNameEn: line.colorNameEn,
+    quantity: line.quantity,
+    unitPriceCents: line.unitPriceCents,
+    lineTotalCents: line.lineTotalCents,
+    customs: customsBySku.get(line.skuId) ?? {
+      hsCode: '',
+      nameEn: '',
+      nameZh: '',
+      material: '',
+      originCountry: '',
+      unit: '',
+      usage: '',
+      declarationElements: {},
+    },
+  }));
   const packing = await packingState(client, order.id);
   const defaults = await getBusinessDefaults(client as unknown as DbPool);
   const logistics = await getLogistics(client as unknown as DbPool, order.id);
@@ -1586,14 +1793,27 @@ async function buildDocumentSnapshot(
     orderId: order.id,
     orderNo: order.order_no,
     orderStatus: order.status,
-    company: { id: order.company_id, code: order.company_code, name: order.company_name },
+    company: {
+      id: order.company_id,
+      code: order.company_code,
+      name: order.company_name,
+      country: destinationCountry,
+      customerUsername: order.submitted_by_username,
+    },
+    destinationCountry,
+    shippingMethod,
     currency: 'USD',
     lines,
     totalCents,
+    totalQuantity: lines.reduce((sum, line) => sum + line.quantity, 0),
     packing: { cartons: packing.packing.cartons },
     logistics: logistics.logistics,
     businessDefaults: defaults.values,
+    customs: { destinationCountry, shippingMethod, originCountry: '' },
     templateVersionId,
+    template: template
+      ? { versionId: template.versionId, bodyFormat: template.bodyFormat, bodyTemplate: template.bodyTemplate }
+      : null,
     generatedAt: new Date().toISOString(),
   };
 }
@@ -1617,10 +1837,10 @@ export async function generateDocument(
     if (order.soft_deleted_at || order.archived_at) {
       throw new HttpError(409, 'order_not_documentable', 'Deleted or archived orders cannot generate documents.');
     }
-    let bodyTemplate: string | null = null;
+    let template: { versionId: string; bodyFormat: string; bodyTemplate: string } | null = null;
     if (templateVersionId) {
-      const tv = await client.query<{ id: string; status: string; body_template: string; template_id: string }>(
-        `SELECT v.id, v.status, v.body_template, v.template_id
+      const tv = await client.query<{ id: string; status: string; body_format: string; body_template: string; template_id: string }>(
+        `SELECT v.id, v.status, v.body_format, v.body_template, v.template_id
            FROM document_template_versions v JOIN document_templates t ON t.id = v.template_id
           WHERE v.id = $1 AND t.doc_type = $2`,
         [templateVersionId, docType]
@@ -1628,7 +1848,15 @@ export async function generateDocument(
       if (!tv.rows[0] || tv.rows[0].status !== 'PUBLISHED') {
         throw new HttpError(400, 'invalid_template_version', 'A published template version of the matching docType is required.');
       }
-      bodyTemplate = tv.rows[0].body_template;
+      const templateCheck = validateTemplateBody(tv.rows[0].body_template);
+      if (!templateCheck.valid) {
+        throw new HttpError(400, 'invalid_template_body', templateCheck.message);
+      }
+      template = {
+        versionId: tv.rows[0].id,
+        bodyFormat: tv.rows[0].body_format,
+        bodyTemplate: tv.rows[0].body_template,
+      };
     }
     const max = await client.query<{ v: number }>(
       'SELECT COALESCE(MAX(version), 0)::int AS v FROM order_documents WHERE order_id = $1 AND doc_type = $2',
@@ -1639,13 +1867,26 @@ export async function generateDocument(
     const documentNo = `${order.order_no}-${docType}-v${version}`;
     let snapshot: Record<string, unknown>;
     try {
-      snapshot = await buildDocumentSnapshot(client, order, docType, version, documentNo, templateVersionId);
+      snapshot = await buildDocumentSnapshot(client, order, docType, version, documentNo, templateVersionId, template);
     } catch (error) {
       mapPgError(error);
     }
-    const html = await renderDocumentHtml(snapshot, bodyTemplate);
-    const file = await writeDocumentFile(mediaRoot, documentId, html);
     const digest = createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
+    // V1 documents are stored as a real PDF binary; the HTML export of the
+    // same snapshot remains available on demand (`?format=html`).
+    const pdf = renderDocumentPdf(snapshot, {
+      documentNo,
+      version,
+      docType,
+      status: 'DRAFT',
+      issuedByLabel: null,
+      issuedAt: null,
+      publishedToCustomer: false,
+      publishedAt: null,
+      supersedesDocumentId: null,
+      snapshotDigest: digest,
+    });
+    const file = await writeStoredDocumentFile(mediaRoot, documentId, 'pdf', pdf);
     await client.query(
       `INSERT INTO order_documents
         (id, order_id, company_id, doc_type, version, status, document_no, template_version_id,
@@ -1673,10 +1914,10 @@ export async function generateDocument(
       `INSERT INTO order_fulfillment_events
         (id, order_id, company_id, event_type, details, actor_type, actor_id, actor_label, created_at)
        VALUES ($1, $2, $3, 'DOCUMENT_GENERATED', $4::jsonb, 'internal', $5, $6, now())`,
-      [randomUUID(), orderId, order.company_id, JSON.stringify({ documentId, docType, version }), auth.user.id, auth.user.username]
+      [randomUUID(), orderId, order.company_id, JSON.stringify({ documentId, docType, version, format: 'pdf' }), auth.user.id, auth.user.username]
     );
     await auditFulfillment(client, auth, meta, 'DOCUMENT_GENERATED', 'order_document', documentId, {
-      details: { orderId, docType, version, documentNo },
+      details: { orderId, docType, version, documentNo, format: 'pdf', templateVersionId },
     });
     const row = await client.query<DocumentRow>(`SELECT ${DOCUMENT_COLUMNS} FROM order_documents WHERE id = $1`, [documentId]);
     const result = { document: documentDto(row.rows[0]) };
@@ -1685,53 +1926,128 @@ export async function generateDocument(
   }).catch(error => mapPgError(error));
 }
 
+const PATCHABLE_SNAPSHOT_KEYS = new Set(['note', 'terms', 'consignee', 'buyerReference']);
+
+function parseDraftConsignee(value: unknown, existing: unknown): Record<string, string> {
+  if (value === null) return {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new HttpError(400, 'invalid_request', 'consignee must be an object.');
+  }
+  const raw = value as Record<string, unknown>;
+  const allowed = new Set(['name', 'address', 'contact', 'phone', 'email']);
+  const merged: Record<string, string> = {};
+  const current = existing && typeof existing === 'object' && !Array.isArray(existing) ? (existing as Record<string, unknown>) : {};
+  for (const key of allowed) {
+    if (typeof current[key] === 'string') merged[key] = current[key] as string;
+  }
+  const limits: Record<string, number> = { name: 160, address: 500, contact: 120, phone: 60, email: 160 };
+  for (const [key, rawValue] of Object.entries(raw)) {
+    if (!allowed.has(key)) {
+      throw new HttpError(400, 'document_field_not_editable', `consignee.${key} cannot be edited on a document draft.`);
+    }
+    if (rawValue === null || rawValue === '') {
+      delete merged[key];
+      continue;
+    }
+    if (typeof rawValue !== 'string') {
+      throw new HttpError(400, 'invalid_request', `consignee.${key} must be text.`);
+    }
+    const text = rawValue.trim();
+    if (text.length > limits[key]) throw new HttpError(400, 'invalid_request', `consignee.${key} is too long.`);
+    if (text) merged[key] = text;
+    else delete merged[key];
+  }
+  return merged;
+}
+
+/**
+ * Draft metadata edit. Only business-presentation fields may change
+ * (`note`, `terms`, `consignee`, `buyerReference`); the approved order lines,
+ * prices, totals, customs snapshot and template body are immutable so CI
+ * amounts and template-injection guarantees cannot be bypassed via PATCH.
+ */
 export async function patchDocument(
   pool: DbPool,
   auth: AuthContext,
   documentId: string,
-  input: { snapshot?: unknown; note?: unknown; idempotencyKey?: unknown },
+  input: { snapshot?: unknown; note?: unknown; idempotencyKey?: unknown } & Record<string, unknown>,
   req: Request,
   mediaRoot: string
 ): Promise<{ document: DocumentDto }> {
   requireUuid(documentId);
   const meta = metaOf(req);
   return withTransaction(pool, async client => {
-    const found = await client.query<DocumentRow & { storage_key: string | null; snapshot_digest: string }>(
-      `SELECT ${DOCUMENT_COLUMNS}, storage_key FROM order_documents WHERE id = $1 FOR UPDATE`,
-      [documentId]
-    );
+    const found = await client.query<DocumentRow>(`SELECT ${DOCUMENT_COLUMNS} FROM order_documents WHERE id = $1 FOR UPDATE`, [documentId]);
     const doc = found.rows[0];
     if (!doc) throw new HttpError(404, 'document_not_found', 'Document not found.');
     await lockOrderForFulfillment(client, auth, doc.order_id, { write: true });
     if (doc.status !== 'DRAFT') {
       throw new HttpError(409, 'document_not_editable', 'Only draft documents can be edited; supersede an issued document instead.');
     }
-    const snapshot: Record<string, unknown> = { ...doc.snapshot };
+    const allowedTop = new Set(['snapshot', 'note', 'terms', 'consignee', 'buyerReference', 'idempotencyKey']);
+    for (const key of Object.keys(input ?? {})) {
+      if (!allowedTop.has(key)) {
+        throw new HttpError(400, 'document_field_not_editable', `Field "${key}" cannot be edited on a document draft.`);
+      }
+    }
+    const updates: Record<string, unknown> = {};
+    const applyField = (key: string, value: unknown): void => {
+      if (key === 'note') {
+        updates.note = value === null ? '' : optionalText(value, 'note', 1000) ?? '';
+      } else if (key === 'terms') {
+        if (value === null) updates.terms = '';
+        else updates.terms = optionalText(value, 'terms', 2000) ?? '';
+      } else if (key === 'buyerReference') {
+        if (value === null) updates.buyerReference = '';
+        else updates.buyerReference = optionalText(value, 'buyerReference', 120) ?? '';
+      } else if (key === 'consignee') {
+        updates.consignee = parseDraftConsignee(value, (doc.snapshot as Record<string, unknown>).consignee);
+      } else {
+        throw new HttpError(400, 'document_field_not_editable', `Field "${key}" cannot be edited on a document draft.`);
+      }
+    };
+    if (input.note !== undefined) applyField('note', input.note);
+    if (input.terms !== undefined) applyField('terms', input.terms);
+    if (input.buyerReference !== undefined) applyField('buyerReference', input.buyerReference);
+    if (input.consignee !== undefined) applyField('consignee', input.consignee);
     if (input.snapshot !== undefined) {
       if (!input.snapshot || typeof input.snapshot !== 'object' || Array.isArray(input.snapshot)) {
         throw new HttpError(400, 'invalid_request', 'snapshot must be an object.');
       }
-      Object.assign(snapshot, input.snapshot as Record<string, unknown>);
+      for (const [key, value] of Object.entries(input.snapshot as Record<string, unknown>)) {
+        if (!PATCHABLE_SNAPSHOT_KEYS.has(key)) {
+          throw new HttpError(
+            400,
+            'document_field_not_editable',
+            `snapshot.${key} is immutable; only note, terms, consignee and buyerReference can be edited.`
+          );
+        }
+        applyField(key, value);
+      }
     }
-    if (input.note !== undefined) {
-      snapshot.note = optionalText(input.note, 'note', 1000) ?? '';
+    if (Object.keys(updates).length === 0) {
+      throw new HttpError(400, 'invalid_request', 'Provide snapshot, note, terms, consignee or buyerReference to update the draft.');
     }
-    if (input.snapshot === undefined && input.note === undefined) {
-      throw new HttpError(400, 'invalid_request', 'Provide snapshot or note to update the draft.');
-    }
+    const snapshot: Record<string, unknown> = { ...doc.snapshot, ...updates };
     const digest = createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
-    const html = await renderDocumentHtml(snapshot, null);
-    const file = await writeDocumentFile(mediaRoot, documentId, html);
+    await client.query(
+      'UPDATE order_documents SET snapshot = $2::jsonb, snapshot_digest = $3, updated_at = now() WHERE id = $1',
+      [documentId, JSON.stringify(snapshot), digest]
+    );
+    const updated = await client.query<DocumentRow>(`SELECT ${DOCUMENT_COLUMNS} FROM order_documents WHERE id = $1`, [documentId]);
+    const row = { ...updated.rows[0], snapshot_digest: digest };
+    const file = await renderAndWriteDocumentFile(mediaRoot, documentId, snapshot, row);
     await client.query(
       `UPDATE order_documents
-          SET snapshot = $2::jsonb, snapshot_digest = $3, storage_key = $4,
-              storage_mime_type = $5, storage_byte_size = $6, checksum = $7, updated_at = now()
+          SET storage_key = $2, storage_mime_type = $3, storage_byte_size = $4, checksum = $5, updated_at = now()
         WHERE id = $1`,
-      [documentId, JSON.stringify(snapshot), digest, file.storageKey, file.mimeType, file.byteSize, file.checksum]
+      [documentId, file.storageKey, file.mimeType, file.byteSize, file.checksum]
     );
-    await auditFulfillment(client, auth, meta, 'DOCUMENT_UPDATED', 'order_document', documentId, { details: { orderId: doc.order_id } });
-    const row = await client.query<DocumentRow>(`SELECT ${DOCUMENT_COLUMNS} FROM order_documents WHERE id = $1`, [documentId]);
-    return { document: documentDto(row.rows[0]) };
+    await auditFulfillment(client, auth, meta, 'DOCUMENT_UPDATED', 'order_document', documentId, {
+      details: { orderId: doc.order_id, fields: Object.keys(updates).sort() },
+    });
+    const finalRow = await client.query<DocumentRow>(`SELECT ${DOCUMENT_COLUMNS} FROM order_documents WHERE id = $1`, [documentId]);
+    return { document: documentDto(finalRow.rows[0]) };
   });
 }
 
@@ -1740,9 +2056,9 @@ async function loadDocumentForInternal(
   auth: AuthContext,
   documentId: string,
   lock = false
-): Promise<DocumentRow & { storage_key: string | null; company_id: string }> {
-  const result = await client.query<DocumentRow & { storage_key: string | null; company_id: string }>(
-    `SELECT ${DOCUMENT_COLUMNS}, storage_key, company_id FROM order_documents WHERE id = $1${lock ? ' FOR UPDATE' : ''}`,
+): Promise<DocumentRow & { company_id: string }> {
+  const result = await client.query<DocumentRow & { company_id: string }>(
+    `SELECT ${DOCUMENT_COLUMNS}, company_id FROM order_documents WHERE id = $1${lock ? ' FOR UPDATE' : ''}`,
     [documentId]
   );
   const doc = result.rows[0];
@@ -1751,12 +2067,28 @@ async function loadDocumentForInternal(
   return doc;
 }
 
+async function refreshStoredDocument(
+  client: PoolClient,
+  mediaRoot: string,
+  documentId: string,
+  row: DocumentRow
+): Promise<void> {
+  const file = await renderAndWriteDocumentFile(mediaRoot, documentId, row.snapshot, row);
+  await client.query(
+    `UPDATE order_documents
+        SET storage_key = $2, storage_mime_type = $3, storage_byte_size = $4, checksum = $5, updated_at = now()
+      WHERE id = $1`,
+    [documentId, file.storageKey, file.mimeType, file.byteSize, file.checksum]
+  );
+}
+
 export async function issueDocument(
   pool: DbPool,
   auth: AuthContext,
   documentId: string,
   input: { idempotencyKey?: unknown },
-  req: Request
+  req: Request,
+  mediaRoot: string
 ): Promise<{ document: DocumentDto }> {
   requireUuid(documentId);
   const idemKey = requireIdempotencyKey(input.idempotencyKey);
@@ -1775,14 +2107,18 @@ export async function issueDocument(
         WHERE id = $1 AND status = 'DRAFT'`,
       [documentId, auth.user.id, auth.user.username, now]
     );
+    // Refresh the stored PDF/HTML so the printed artefact carries the ISSUED
+    // status, issuer and issue time while the snapshot stays immutable.
+    const updated = await client.query<DocumentRow>(`SELECT ${DOCUMENT_COLUMNS} FROM order_documents WHERE id = $1`, [documentId]);
+    await refreshStoredDocument(client, mediaRoot, documentId, updated.rows[0]);
     await client.query(
       `INSERT INTO order_fulfillment_events
         (id, order_id, company_id, event_type, details, actor_type, actor_id, actor_label, created_at)
        VALUES ($1, $2, $3, 'DOCUMENT_ISSUED', $4::jsonb, 'internal', $5, $6, now())`,
-      [randomUUID(), doc.order_id, doc.company_id, JSON.stringify({ documentId, docType: doc.doc_type, version: doc.version }), auth.user.id, auth.user.username]
+      [randomUUID(), doc.order_id, doc.company_id, JSON.stringify({ documentId, docType: doc.doc_type, version: doc.version, format: documentFormatFromKey(doc.storage_key) }), auth.user.id, auth.user.username]
     );
     await auditFulfillment(client, auth, meta, 'DOCUMENT_ISSUED', 'order_document', documentId, {
-      details: { orderId: doc.order_id, docType: doc.doc_type, version: doc.version, documentNo: doc.document_no },
+      details: { orderId: doc.order_id, docType: doc.doc_type, version: doc.version, documentNo: doc.document_no, format: documentFormatFromKey(doc.storage_key) },
     });
     const row = await client.query<DocumentRow>(`SELECT ${DOCUMENT_COLUMNS} FROM order_documents WHERE id = $1`, [documentId]);
     const result = { document: documentDto(row.rows[0]) };
@@ -1796,7 +2132,8 @@ export async function publishDocument(
   auth: AuthContext,
   documentId: string,
   input: { idempotencyKey?: unknown },
-  req: Request
+  req: Request,
+  mediaRoot: string
 ): Promise<{ document: DocumentDto }> {
   requireUuid(documentId);
   const idemKey = requireIdempotencyKey(input.idempotencyKey);
@@ -1819,6 +2156,8 @@ export async function publishDocument(
         WHERE id = $1`,
       [documentId, now, auth.user.id]
     );
+    const updated = await client.query<DocumentRow>(`SELECT ${DOCUMENT_COLUMNS} FROM order_documents WHERE id = $1`, [documentId]);
+    await refreshStoredDocument(client, mediaRoot, documentId, updated.rows[0]);
     await client.query(
       `INSERT INTO order_fulfillment_events
         (id, order_id, company_id, event_type, details, actor_type, actor_id, actor_label, created_at)
@@ -1856,6 +2195,13 @@ export async function supersedeDocument(
     }
     if (doc.status === 'ISSUED') {
       await client.query("UPDATE order_documents SET status = 'SUPERSEDED', updated_at = now() WHERE id = $1", [documentId]);
+      // Refresh the old version's stored artefact so downloading it shows the
+      // SUPERSEDED status; legacy HTML rows are left untouched (on-demand
+      // re-render still reflects the current status).
+      if (documentFormatFromKey(doc.storage_key) === 'pdf') {
+        const oldRow = await client.query<DocumentRow>(`SELECT ${DOCUMENT_COLUMNS} FROM order_documents WHERE id = $1`, [documentId]);
+        await refreshStoredDocument(client, mediaRoot, documentId, oldRow.rows[0]);
+      }
     }
     const max = await client.query<{ v: number }>(
       'SELECT COALESCE(MAX(version), 0)::int AS v FROM order_documents WHERE order_id = $1 AND doc_type = $2',
@@ -1864,10 +2210,30 @@ export async function supersedeDocument(
     const version = Number(max.rows[0]?.v ?? 0) + 1;
     const newId = randomUUID();
     const documentNo = `${(doc.snapshot.orderNo as string) ?? ''}-${doc.doc_type}-v${version}`;
-    const snapshot = { ...doc.snapshot, version, documentNo, supersedesDocumentId: documentId, generatedAt: new Date().toISOString(), ...(note ? { note } : {}) };
-    const html = await renderDocumentHtml(snapshot, null);
-    const file = await writeDocumentFile(mediaRoot, newId, html);
+    const snapshot = {
+      ...doc.snapshot,
+      version,
+      documentNo,
+      supersedesDocumentId: documentId,
+      generatedAt: new Date().toISOString(),
+      ...(note ? { note } : {}),
+    };
     const digest = createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
+    // A superseding version is always a V1 PDF document, even when the old
+    // version was a legacy HTML row.
+    const pdf = renderDocumentPdf(snapshot, {
+      documentNo,
+      version,
+      docType: doc.doc_type,
+      status: 'DRAFT',
+      issuedByLabel: null,
+      issuedAt: null,
+      publishedToCustomer: false,
+      publishedAt: null,
+      supersedesDocumentId: documentId,
+      snapshotDigest: digest,
+    });
+    const file = await writeStoredDocumentFile(mediaRoot, newId, 'pdf', pdf);
     const company = await client.query<{ company_id: string }>('SELECT company_id FROM orders WHERE id = $1', [doc.order_id]);
     await client.query(
       `INSERT INTO order_documents
@@ -1909,32 +2275,17 @@ export async function supersedeDocument(
   });
 }
 
-async function readDocumentBuffer(
-  mediaRoot: string,
-  storageKey: string | null
-): Promise<{ buffer: Buffer; mimeType: string; fileName: string }> {
-  if (!storageKey || !DOCUMENT_KEY_RE.test(storageKey)) {
-    throw new HttpError(404, 'document_file_not_found', 'The document file is not available.');
-  }
-  const target = path.join(mediaRoot, 'private', 'fulfillment', 'documents', `${storageKey.slice(storageKey.lastIndexOf('/') + 1)}`);
-  try {
-    const buffer = await readFile(target);
-    return { buffer, mimeType: 'text/html', fileName: `${storageKey.slice(storageKey.lastIndexOf('/') + 1)}` };
-  } catch {
-    throw new HttpError(404, 'document_file_not_found', 'The document file is not available.');
-  }
-}
-
 export async function downloadDocumentForInternal(
   pool: DbPool,
   auth: AuthContext,
   documentId: string,
   mediaRoot: string,
-  meta: ServiceMeta
+  meta: ServiceMeta,
+  format: DocumentDownloadFormat = 'native'
 ): Promise<{ buffer: Buffer; mimeType: string; fileName: string }> {
   requireUuid(documentId);
-  const result = await pool.query<{ storage_key: string | null; order_id: string; doc_type: string; version: number; status: string }>(
-    'SELECT storage_key, order_id, doc_type, version, status FROM order_documents WHERE id = $1',
+  const result = await pool.query<DocumentRow & { company_id: string }>(
+    `SELECT ${DOCUMENT_COLUMNS}, company_id FROM order_documents WHERE id = $1`,
     [documentId]
   );
   const doc = result.rows[0];
@@ -1943,11 +2294,11 @@ export async function downloadDocumentForInternal(
   if (doc.status === 'DRAFT' || doc.status === 'CANCELLED') {
     throw new HttpError(409, 'document_not_issued', 'Draft documents cannot be downloaded as issued files.');
   }
-  const file = await readDocumentBuffer(mediaRoot, doc.storage_key);
+  const file = await buildDocumentDownload(mediaRoot, doc, format);
   await auditFulfillment(pool, auth, meta, 'DOCUMENT_DOWNLOADED', 'order_document', documentId, {
-    details: { orderId: doc.order_id, docType: doc.doc_type, version: doc.version },
+    details: { orderId: doc.order_id, docType: doc.doc_type, version: doc.version, format: file.format },
   });
-  return file;
+  return { buffer: file.buffer, mimeType: file.mimeType, fileName: file.fileName };
 }
 
 export async function listCustomerDocuments(pool: DbPool, auth: AuthContext, orderId: string) {
@@ -1960,8 +2311,14 @@ export async function listCustomerDocuments(pool: DbPool, auth: AuthContext, ord
     document_no: string;
     issued_at: Date | null;
     published_at: Date | null;
+    snapshot_digest: string;
+    status: string;
+    storage_key: string | null;
+    storage_mime_type: string | null;
+    storage_byte_size: number | null;
   }>(
-    `SELECT id, doc_type, version, document_no, issued_at, published_at
+    `SELECT id, doc_type, version, document_no, issued_at, published_at, snapshot_digest, status,
+            storage_key, storage_mime_type, storage_byte_size
        FROM order_documents
       WHERE order_id = $1 AND company_id = $2 AND published_to_customer = true
         AND status IN ('ISSUED', 'SUPERSEDED')
@@ -1969,14 +2326,22 @@ export async function listCustomerDocuments(pool: DbPool, auth: AuthContext, ord
     [orderId, auth.user.companyId]
   );
   return {
-    documents: rows.rows.map(row => ({
-      id: row.id,
-      docType: row.doc_type,
-      version: row.version,
-      documentNo: row.document_no,
-      issuedAt: iso(row.issued_at),
-      publishedAt: iso(row.published_at),
-    })),
+    documents: rows.rows.map(row => {
+      const format = documentFormatFromKey(row.storage_key);
+      return {
+        id: row.id,
+        docType: row.doc_type,
+        version: row.version,
+        documentNo: row.document_no,
+        status: row.status,
+        issuedAt: iso(row.issued_at),
+        publishedAt: iso(row.published_at),
+        snapshotDigest: row.snapshot_digest,
+        mimeType: row.storage_mime_type ?? (format === 'pdf' ? 'application/pdf' : 'text/html'),
+        byteSize: row.storage_byte_size,
+        fileName: `${row.document_no}.${format}`,
+      };
+    }),
   };
 }
 
@@ -1985,22 +2350,17 @@ export async function downloadCustomerDocument(
   auth: AuthContext,
   documentId: string,
   mediaRoot: string,
-  meta: ServiceMeta
+  meta: ServiceMeta,
+  format: DocumentDownloadFormat = 'native'
 ): Promise<{ buffer: Buffer; mimeType: string; fileName: string }> {
   requireUuid(documentId);
   if (auth.user.type !== 'customer' || !auth.user.companyId) {
     throw new HttpError(403, 'forbidden', 'A customer session is required.');
   }
-  const result = await pool.query<{
-    id: string;
-    storage_key: string | null;
-    doc_type: string;
-    version: number;
-    status: string;
-    published_to_customer: boolean;
-    company_id: string;
-    order_id: string;
-  }>('SELECT id, storage_key, doc_type, version, status, published_to_customer, company_id, order_id FROM order_documents WHERE id = $1', [documentId]);
+  const result = await pool.query<DocumentRow & { company_id: string }>(
+    `SELECT ${DOCUMENT_COLUMNS}, company_id FROM order_documents WHERE id = $1`,
+    [documentId]
+  );
   const doc = result.rows[0];
   if (
     !doc ||
@@ -2008,13 +2368,41 @@ export async function downloadCustomerDocument(
     !doc.published_to_customer ||
     !['ISSUED', 'SUPERSEDED'].includes(doc.status)
   ) {
+    // Never reveal whether a draft/unpublished document exists for another company.
     throw new HttpError(404, 'document_not_found', 'Document not found.');
   }
-  const file = await readDocumentBuffer(mediaRoot, doc.storage_key);
+  const file = await buildDocumentDownload(mediaRoot, doc, format);
   await auditFulfillment(pool, auth, meta, 'CUSTOMER_DOCUMENT_DOWNLOADED', 'order_document', documentId, {
-    details: { orderId: doc.order_id, docType: doc.doc_type, version: doc.version },
+    details: { orderId: doc.order_id, docType: doc.doc_type, version: doc.version, format: file.format },
   });
-  return file;
+  return { buffer: file.buffer, mimeType: file.mimeType, fileName: file.fileName };
+}
+
+/**
+ * Print-only customs declaration sheet for an order (P26): regenerated from
+ * the current order/final lines, resolved customs facts and packing facts — no
+ * `order_documents` version is created or mutated. Audited download.
+ */
+export async function downloadCustomsPrint(
+  pool: DbPool,
+  auth: AuthContext,
+  orderId: string,
+  meta: ServiceMeta
+): Promise<{ buffer: Buffer; mimeType: string; fileName: string }> {
+  requireUuid(orderId, 'orderId');
+  const snapshot = await withTransaction(pool, async client => {
+    const order = await lockOrderForFulfillment(client, auth, orderId);
+    if (order.soft_deleted_at || order.archived_at) {
+      throw new HttpError(404, 'order_not_found', 'Order not found.');
+    }
+    return buildDocumentSnapshot(client, order, 'CUSTOMS', 1, `${order.order_no}-CUSTOMS`, null, null);
+  });
+  const digest = createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
+  const buffer = renderCustomsPrintPdf(snapshot, { snapshotDigest: digest, renderDate: new Date() });
+  await auditFulfillment(pool, auth, meta, 'CUSTOMS_PRINT_DOWNLOADED', 'order', orderId, {
+    details: { orderNo: snapshot.orderNo as string, snapshotDigest: digest },
+  });
+  return { buffer, mimeType: 'application/pdf', fileName: `${String(snapshot.orderNo ?? orderId)}-CUSTOMS.pdf` };
 }
 
 // ===========================================================================

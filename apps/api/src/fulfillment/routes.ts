@@ -37,6 +37,7 @@ import {
   createDocumentTemplateVersion,
   decideCorrection,
   downloadCorrectionEvidence,
+  downloadCustomsPrint,
   downloadCustomerDocument,
   downloadDocumentForInternal,
   executeCorrection,
@@ -58,6 +59,7 @@ import {
   listDocumentTemplates,
   listDocumentsIndex,
   listOrderDocuments,
+  parseDocumentDownloadFormat,
   patchDocument,
   patchLogistics,
   postDispatch,
@@ -330,11 +332,20 @@ export function createAdminFulfillmentRouter(
       res.status(201).json(await generateDocument(pool, req.auth!, req.params.orderId, input, req, mediaRoot));
     })
   );
+  // Print-only customs declaration sheet from the current order/packing facts
+  // (does not create an order_documents version); audited private download.
+  router.get(
+    '/orders/:orderId/customs-print',
+    docRead,
+    asyncHandler(async (req, res) => {
+      sendPrivateFile(res, await downloadCustomsPrint(pool, req.auth!, req.params.orderId, metaOf(req)));
+    })
+  );
   router.patch(
     '/documents/:id',
     docWrite,
     asyncHandler(async (req, res) => {
-      const input = body(req) as { snapshot?: unknown; note?: unknown; idempotencyKey?: unknown };
+      const input = body(req) as { snapshot?: unknown; note?: unknown; idempotencyKey?: unknown } & Record<string, unknown>;
       res.status(200).json(await patchDocument(pool, req.auth!, req.params.id, input, req, mediaRoot));
     })
   );
@@ -342,14 +353,14 @@ export function createAdminFulfillmentRouter(
     '/documents/:id/issue',
     docWrite,
     asyncHandler(async (req, res) => {
-      res.status(200).json(await issueDocument(pool, req.auth!, req.params.id, body(req), req));
+      res.status(200).json(await issueDocument(pool, req.auth!, req.params.id, body(req), req, mediaRoot));
     })
   );
   router.post(
     '/documents/:id/publish',
     docWrite,
     asyncHandler(async (req, res) => {
-      res.status(200).json(await publishDocument(pool, req.auth!, req.params.id, body(req), req));
+      res.status(200).json(await publishDocument(pool, req.auth!, req.params.id, body(req), req, mediaRoot));
     })
   );
   router.post(
@@ -364,7 +375,8 @@ export function createAdminFulfillmentRouter(
     '/documents/:id/download',
     docRead,
     asyncHandler(async (req, res) => {
-      sendPrivateFile(res, await downloadDocumentForInternal(pool, req.auth!, req.params.id, mediaRoot, metaOf(req)));
+      const format = parseDocumentDownloadFormat(req.query.format);
+      sendPrivateFile(res, await downloadDocumentForInternal(pool, req.auth!, req.params.id, mediaRoot, metaOf(req), format));
     })
   );
 
@@ -724,7 +736,8 @@ export function createCustomerFulfillmentRouter(
   router.get(
     '/documents/:id/download',
     asyncHandler(async (req, res) => {
-      sendPrivateFile(res, await downloadCustomerDocument(pool, req.auth!, req.params.id, mediaRoot, metaOf(req)));
+      const format = parseDocumentDownloadFormat(req.query.format);
+      sendPrivateFile(res, await downloadCustomerDocument(pool, req.auth!, req.params.id, mediaRoot, metaOf(req), format));
     })
   );
   return router;
