@@ -1110,7 +1110,7 @@ export async function installKit(target, guards, args, report = createReporter(a
     report.step('Phase 1 · Target verification (schema 001–014, ownership, guards)');
     const schema = await verifySchema(db, target);
     if (!schema.ok) throw new Error(`Target schema is not compatible: ${schema.issues.join('; ')}`);
-    report.ok(`database ${schema.database} · owner ${schema.role} · PostgreSQL ${schema.serverVersion} · ${schema.migrationCount} migrations (001–014) · schema_version=${schema.schemaVersion}`);
+    report.ok(`database ${schema.database} · owner ${schema.role} · PostgreSQL ${schema.serverVersion} · ${schema.migrationCount} migrations (001–${String(schema.migrationCount).padStart(3, '0')}) · schema_version=${schema.schemaVersion}`);
     const markers = await listKitMarkers(db);
     const lastInstall = [...markers].reverse().find(m => m.action === 'TESTKIT_V2_INSTALL');
     const lastUninstall = [...markers].reverse().find(m => m.action === 'TESTKIT_V2_UNINSTALL');

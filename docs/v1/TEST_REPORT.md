@@ -236,3 +236,12 @@ UAT 工具初验基于 562397d 加 scripts/v1，构建指纹 b5e6e1937b1dc40f57e
 - **E2E（f7c8b5f，QA 栈；无并发）**：`real-v1-analytics-ops-ui` **3/3 passed**（3 移动视口 skip）——P30 KPI/N-A/period/orders 表+`export-orders-run`/notice、P31 targets/ranking、followups、P35 audit-ops 六 tab、security overview、P32 quick-order sales 只读；`real-v1-ops-finance` **6/6 passed**（含 UI 已挂载断言、维护模式、P23 CSV/XLSX、团队 step-up）。首轮 46 项定向中 23 passed/17 skipped/6 failed：3 项 analytics 为 spec 断言（`.or()` strict、overview 无导出、readonly-note 需选客户）已修；3 项 ops 失败确认为 QA 并发跑 RC 探针清空 `test-results` 的 `ENOENT`，非产品/断言失败。f7c8b5f 全量未重跑（时间盒）；既有回归全量证据为 `2dff901` **56 passed/25 skipped/0 failed（81 项，23.3m）**。
 - **AT 改判**：G-07 修复后 AT26/28/29/30/31 由 FAIL → **PASS**（PG runtime + QA runtime API 部分 + Architect 闭环）；AT36/AT37 → **PASS**（UI 挂载+浏览器通过）；AT38 加 G-24 修复证据；AT 汇总 **44 PASS / 2 FAIL（AT48 目标容量、AT49 真实设备+最终 CI）/ 4 NOT_RUN（AT39/40/47/50）**。未做/未闭环项均保留 FAIL/NOT_RUN，不伪装通过。详见 `RC_TEST_REPORT.md`。
 - **可提交 QA 文件**：`tests/e2e-real/real-v1-analytics-ops-ui.spec.ts`（新增）、`tests/e2e-real/real-v1-ops-finance.spec.ts`（UI 挂载/快速订货/导出断言更新）、`docs/v1/RC_TEST_REPORT.md`、`docs/v1/TEST_REPORT.md`、`docs/v1/TEST_ENV.md`；`scripts/v1/*` 已随 f7c8b5f 提交。临时 `__probe-*.spec.ts` 已删除（RC 工作树探针亦在临时 worktree）。
+
+
+## 最终候选 bf53b7a · F6 多仓分次出库修复（QA 2026-12-16）
+
+- **F6 缺陷**：`apps/api/src/fulfillment/service.ts` 出库后 `bool_and(effective >= rl.quantity)` 忽略 LEFT JOIN 的 NULL（未出库预留行）→ 单仓出库误判 all_done → 订单提前 `SHIPPED`/`EXHAUSTED`，第二仓 409 `order_not_dispatchable`。**`2dff901`/`f7c8b5f` 存在；`bf53b7a` 修复**（`bool_and(COALESCE(effective, 0) >= rl.quantity)`）。
+- **QA 验证（`bf53b7a`，16 迁移）**：QA 栈重建至 `bf53b7a`（镜像 `bf53b7a`，18090/55490，16 迁移校验一致、healthy）；定向 PG `p24P29Fulfillment`（2）+ `p24P26DocumentsPdf`（2）+ `p29AnomaliesConcurrency`（2）→ **3 文件 / 6 tests 全过（12.2s）**；Lead 复跑同组 2/2+2/2+2/2。
+- **真实 runtime 两仓分次出库探针：NOT_RUN（fixture 限制）**：QA 栈无“已核销 + 两仓 ACTIVE 预留”订单（历史 E2E 订单为 CANCELLED/PENDING_CONFIRMATION；order-confirmation 释放后预占 RELEASED）；从零经真实 API 构造需下单→方案→买方接受→两仓确认→收款→核销→两次出库，超出时间盒。F6 判定由 PG 出库/多仓用例 + 代码 diff 覆盖；AT26 记“已修复 + PG 通过；runtime 两仓探针 NOT_RUN”，不宣称 runtime 全链通过。
+- **报告更新**：`RC_TEST_REPORT.md` 头部/§1 更新为 QA `bf53b7a`、RC `c63dcc7`（16 迁移），新增 §5.7 F6，清理 §5.2/§6（16 迁移恢复重跑待办、UI 已挂载/G-07 关闭）/§8 旧结论；AT 汇总保持 **44 PASS / 2 FAIL（AT48/AT49）/ 4 NOT_RUN（AT39/40/47/50）**，AT26 增 F6 证据与探针 NOT_RUN 说明。
+- **可提交**：`docs/v1/RC_TEST_REPORT.md`、`docs/v1/TEST_REPORT.md`、`docs/v1/TEST_ENV.md`（`bf53b7a` 已含 QA specs/脚本）；`bf53b7a` 后无 QA spec/脚本改动。

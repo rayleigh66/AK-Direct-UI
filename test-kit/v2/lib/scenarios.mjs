@@ -132,7 +132,7 @@ function customerAccount(ctx, custKey, accKey) {
 }
 
 // ---------------------------------------------------------------------------
-// Baseline 02d118a runtime-grant compatibility (least privilege, kit-only stack)
+// Runtime-grant compatibility net (legacy 02d118a gaps; fixed in f7c8b5f — probes should all pass, no grant applied)
 // ---------------------------------------------------------------------------
 async function ensureRuntimeCompatGrants(ctx) {
   const runtime = ctx.target.runtime;
@@ -178,7 +178,7 @@ async function ensureRuntimeCompatGrants(ctx) {
       await ctx.db.query(item.grant);
       const finding = `compat grant applied on ${ctx.target.project}: ${item.key} (${item.note})`;
       ctx.state.scenarios.findings.push(finding);
-      ctx.report.warn(`runtime compatibility grant applied (baseline 02d118a gap): ${item.key} — ${item.note}`);
+      ctx.report.warn(`runtime compatibility grant applied (legacy pre-f7c8b5f gap; should not happen on f7c8b5f+): ${item.key} — ${item.note}`);
       await persist(ctx);
     } catch (error) {
       ctx.report.warn(`runtime compatibility probe/grant ${item.key} failed: ${error.message}`);
@@ -224,8 +224,8 @@ async function ensureDocumentSetup(ctx) {
     await admin.session.put('/api/admin/fulfillment/document-rules', { rules });
     ctx.report.info('document rules matrix saved through the admin API (Air/PI required)');
   } catch (error) {
-    // Baseline 02d118a finding: putDocumentRules runs DELETE FROM document_required_rules, but the runtime role
-    // has no DELETE grant on that table (provision-runtime-role.ts) → HTTP 500. The kit falls back to writing the
+    // Legacy 02d118a finding (fixed in f7c8b5f): putDocumentRules runs DELETE FROM document_required_rules, but the
+    // runtime role had no DELETE grant on that table → HTTP 500. Kept as a safety net; on f7c8b5f+ the API path is used. The kit falls back to writing the
     // same rule rows through the owner connection so dispatch still enforces the required-document gate, and
     // records the finding instead of hiding it.
     if (!(error instanceof ApiError) || error.status !== 500) throw error;
@@ -262,10 +262,10 @@ async function ensureDocumentSetup(ctx) {
   if (!versionId) {
     const created = await admin.session.post(`/api/admin/fulfillment/document-templates/${template.id}/versions`, {
       bodyFormat: 'HTML',
+      // P26 (015/016) template validation: only plain camelCase variables from TEMPLATE_SCALAR_VARS are allowed.
       bodyTemplate:
-        '<h2>Proforma Invoice — AOKING TestKit (synthetic)</h2><p>TEST DATA ONLY · batch ' +
-        ctx.state.batchId +
-        '</p><p>Order {{order_no}} · Customer {{customer_name}} · Total {{order_total}}</p>',
+        '<h2>Proforma Invoice — AOKING TestKit (synthetic)</h2><p>TEST DATA ONLY — synthetic Test Kit batch</p>' +
+        '<p>Order {{orderNo}} · Customer {{companyName}} · Total {{totalUsd}}</p>',
       changeNote: 'TestKit v2 synthetic template',
     });
     versionId = created.body.version.id;
@@ -583,7 +583,7 @@ async function scenarioOrderO1(ctx) {
     report.info(`${key}: already fulfilled (${existing.orderNo}); skipping`);
     return existing;
   }
-  report.info(`${key}: Customer A (Silver) · 10× Urban backpack + 10× Weekender duffel (MOQ 10) · East dispatch → COMPLETED`);
+  report.info(`${key}: Customer A (Silver) · 10× Urban backpack + 10× Weekender duffel (MOQ 10) · multi-warehouse dispatch (East+West) → COMPLETED`);
   const dom = ctx.state.catalog.products.urban01.skuIds.obsidian;
   const duf = ctx.state.catalog.products.duffel06.skuIds.olive;
   const order = await createOrder(ctx, {
@@ -595,27 +595,32 @@ async function scenarioOrderO1(ctx) {
       { skuId: dom, quantity: 10 },
       { skuId: duf, quantity: 10 },
     ],
+    // P15 unified pricing (f7c8b5f): Customer A Silver 8% → Urban 4,900×0.92 = 4,508;
+    // Duffel 15% promo (non-stackable) → 7,800×0.85 = 6,630; reference total 111,380.
     planLines: [
-      { skuId: dom, quantity: 10, unitPriceCents: 4900 },
-      { skuId: duf, quantity: 10, unitPriceCents: 7800 },
+      { skuId: dom, quantity: 10, unitPriceCents: 4508 },
+      { skuId: duf, quantity: 10, unitPriceCents: 6630 },
     ],
     approvePrice: false,
-    referenceTotalCents: 127000,
+    referenceTotalCents: 111380,
+    // F6: cross-warehouse split dispatch works once `all_done` uses COALESCE(effective,0) (Lead fix in bf53b7a).
+    // East dispatch (Urban 6 + Duffel 10) -> PARTIALLY_DISPATCHED; West dispatch (Urban 4) -> SHIPPED.
     allocations: [
-      { skuId: dom, warehouseId: warehouseId(ctx, 'east'), quantity: 10 },
+      { skuId: dom, warehouseId: warehouseId(ctx, 'east'), quantity: 6 },
+      { skuId: dom, warehouseId: warehouseId(ctx, 'west'), quantity: 4 },
       { skuId: duf, warehouseId: warehouseId(ctx, 'east'), quantity: 10 },
     ],
   });
   if (order.dispatches?.length) return order;
 
   // Finance: two receipts → fully covered → settlement (goods cash 880.00).
-  const receipt1 = await recordReceipt(ctx, { orderId: order.orderId, amountCents: 70000, suffix: 'o1-1' });
-  const receipt2 = await recordReceipt(ctx, { orderId: order.orderId, amountCents: 57000, suffix: 'o1-2' });
+  const receipt1 = await recordReceipt(ctx, { orderId: order.orderId, amountCents: 60000, suffix: 'o1-1' });
+  const receipt2 = await recordReceipt(ctx, { orderId: order.orderId, amountCents: 51380, suffix: 'o1-2' });
   const settled = await settleOrder(ctx, order.orderId, 'o1');
   order.finance = {
     receipts: [
-      { id: receipt1.receipt.id, amountCents: 70000, allocation: receipt1.receipt.allocation },
-      { id: receipt2.receipt.id, amountCents: 57000, allocation: receipt2.receipt.allocation },
+      { id: receipt1.receipt.id, amountCents: 60000, allocation: receipt1.receipt.allocation },
+      { id: receipt2.receipt.id, amountCents: 51380, allocation: receipt2.receipt.allocation },
     ],
     settlement: {
       id: settled.settlement?.id,
@@ -636,7 +641,7 @@ async function scenarioOrderO1(ctx) {
     { cartonNo: 'C2', items: [{ skuId: dom, quantity: 4 }], shippingMarks: 'AOKING-TESTKIT/O1-2' },
     { cartonNo: 'C3', items: [{ skuId: duf, quantity: 10 }], shippingMarks: 'AOKING-TESTKIT/O1-3' },
   ]);
-  order.dispatches = await dispatchOrder(ctx, order.orderId, { suffix: key, note: 'TestKit O1 dispatch (East)' });
+  order.dispatches = await dispatchOrder(ctx, order.orderId, { suffix: key, note: 'TestKit O1 multi-warehouse dispatch (East+West)' });
   order.delivery = await completeDelivery(ctx, order.orderId, { suffix: key, trackingNo: `TK2-TRK-${ctx.state.batchId}-O1` });
   const row = await ctx.db.one('SELECT status, financial_state, fulfillment_state, inventory_state, shipped_at, delivered_at, completed_at FROM orders WHERE id = $1', [order.orderId]);
   order.finalState = {
@@ -651,7 +656,7 @@ async function scenarioOrderO1(ctx) {
   order.status = row.status;
   ctx.state.scenarios.orders[key] = order;
   await persist(ctx);
-  report.ok(`${key}: ${order.orderNo} · settled $1,270.00 (2 receipts $700+$570) · PI issued/published · 3 cartons · East dispatch · logistics · SIGNED_POD → ${row.status}`);
+  report.ok(`${key}: ${order.orderNo} · settled $1,113.80 (2 receipts $600+$513.80; tier 8% + promo 15%) · PI issued/published · 3 cartons · 2 warehouse dispatches (East 16 + West 4) · logistics · SIGNED_POD → ${row.status}`);
   return order;
 }
 
@@ -662,7 +667,7 @@ async function scenarioOrderO2(ctx) {
     report.info(`${key}: already exists; skipping`);
     return ctx.state.scenarios.orders[key];
   }
-  report.info(`${key}: Customer A · 10× Executive briefcase · overpayment $10.00 → refund (admin approve + finance execute)`);
+  report.info(`${key}: Customer A · 10× Executive briefcase (tier 8% → $634.80) · overpayment $10.00 → refund (admin approve + finance execute)`);
   const skuId = ctx.state.catalog.products.meet05.skuIds.espresso;
   const order = await createOrder(ctx, {
     key,
@@ -670,12 +675,13 @@ async function scenarioOrderO2(ctx) {
     buyerKey: 'a1',
     salesKey: 'sales_b',
     items: [{ skuId, quantity: 10 }],
-    planLines: [{ skuId, quantity: 10, unitPriceCents: 6900 }],
-    referenceTotalCents: 69000,
+    // P15: Customer A Silver 8% → Briefcase 6,900×0.92 = 6,348; reference 63,480.
+    planLines: [{ skuId, quantity: 10, unitPriceCents: 6348 }],
+    referenceTotalCents: 63480,
     allocations: [{ skuId, warehouseId: warehouseId(ctx, 'east'), quantity: 10 }],
   });
-  // Receipt 700.00 auto-allocates 690.00 goods + 10.00 overpayment.
-  const receipt = await recordReceipt(ctx, { orderId: order.orderId, amountCents: 70000, suffix: 'o2-1' });
+  // Receipt 644.80 auto-allocates 634.80 goods + 10.00 overpayment.
+  const receipt = await recordReceipt(ctx, { orderId: order.orderId, amountCents: 64480, suffix: 'o2-1' });
   const settled = await settleOrder(ctx, order.orderId, 'o2');
   const finance = actor(ctx, 'finance');
   const refundReq = await finance.session.post('/api/admin/finance/refunds', {
@@ -729,7 +735,7 @@ async function scenarioOrderO2(ctx) {
   );
   const finalRow = await ctx.db.one('SELECT status, financial_state FROM orders WHERE id = $1', [order.orderId]);
   order.finance = {
-    receipt: { id: receipt.receipt.id, amountCents: 70000, allocation: receipt.receipt.allocation, financialState: receipt.financialState },
+    receipt: { id: receipt.receipt.id, amountCents: 64480, allocation: receipt.receipt.allocation, financialState: receipt.financialState },
     settlement: { id: settled.settlement?.id, goodsCashCents: settled.settlement?.goodsCashCents, overpaymentPendingCents: settled.settlement?.overpaymentPendingCents, status: settled.settlement?.status },
     overpaymentRefund: { refundId, requestedBy: 'finance', approvedBy: 'admin (REFUND_APPROVE step-up)', executedBy: 'finance (REFUND_EXECUTE step-up)', amountCents: 1000, approvedStatus: approved.body?.refund?.status },
     finalFinancialState: finalRow.financial_state,
@@ -738,7 +744,7 @@ async function scenarioOrderO2(ctx) {
   order.status = finalRow.status;
   ctx.state.scenarios.orders[key] = order;
   await persist(ctx);
-  report.ok(`${key}: ${order.orderNo} · overpayment $10.00 refunded (4-eyes: admin approve + finance execute, real TOTP step-ups) → financialState=${finalRow.financial_state}; left ready for dispatch`);
+  report.ok(`${key}: ${order.orderNo} · overpayment $10.00 refunded on $634.80 goods receipt (4-eyes: admin approve + finance execute, real TOTP step-ups) → financialState=${finalRow.financial_state}; left ready for dispatch`);
   return order;
 }
 
@@ -875,7 +881,7 @@ async function scenarioOrderO3(ctx) {
       return existingO3;
     }
   }
-  report.info(`${key}: Customer B (Gold) · 10× Carry-On (MOQ 10) · price-change approval · fee $6.00 · dispatch + after-sales + correction`);
+  report.info(`${key}: Customer B (Gold) · 10× Carry-On (MOQ 10; tier 15% ref $109.65 → plan $115.00) · price-change approval · fee $6.00 · multi-warehouse dispatch + after-sales + correction`);
   const skuId = ctx.state.catalog.products.voyage03.skuIds.silver;
   const order = await createOrder(ctx, {
     key,
@@ -883,11 +889,16 @@ async function scenarioOrderO3(ctx) {
     buyerKey: 'b1',
     salesKey: 'sales_b',
     items: [{ skuId, quantity: 10 }],
-    planLines: [{ skuId, quantity: 10, unitPriceCents: 12200 }],
+    // P15: Customer B Gold 15% → Carry-On 12,900×0.85 = 10,965; reference 109,650.
+    // Sales proposes $115.00/unit (above reference) → PRICE_CHANGE approval; approved total 115,000.
+    planLines: [{ skuId, quantity: 10, unitPriceCents: 11500 }],
     approvePrice: true,
     approverKey: 'bizadmin',
-    referenceTotalCents: 129000,
-    allocations: [{ skuId, warehouseId: warehouseId(ctx, 'east'), quantity: 10 }],
+    referenceTotalCents: 109650,
+    allocations: [
+      { skuId, warehouseId: warehouseId(ctx, 'east'), quantity: 6 },
+      { skuId, warehouseId: warehouseId(ctx, 'west'), quantity: 4 },
+    ],
   });
   if (order.dispatches?.length) {
     await runO3AfterSales(ctx, order);
@@ -896,9 +907,9 @@ async function scenarioOrderO3(ctx) {
     return order;
   }
 
-  // Finance: 700.00 + 514.00 receipts + approved 6.00 fee settle the 1,220.00 negotiated total.
+  // Finance: 700.00 + 444.00 receipts + approved 6.00 fee settle the 1,150.00 negotiated total.
   const receipt1 = await recordReceipt(ctx, { orderId: order.orderId, amountCents: 70000, suffix: 'o3-1' });
-  const receipt2 = await recordReceipt(ctx, { orderId: order.orderId, amountCents: 51400, suffix: 'o3-2' });
+  const receipt2 = await recordReceipt(ctx, { orderId: order.orderId, amountCents: 44400, suffix: 'o3-2' });
   const finance = actor(ctx, 'finance');
   const bizadmin = actor(ctx, 'bizadmin');
   const feeReq = await finance.session.post('/api/admin/finance/fee-approvals', {
@@ -917,7 +928,7 @@ async function scenarioOrderO3(ctx) {
   order.finance = {
     receipts: [
       { id: receipt1.receipt.id, amountCents: 70000 },
-      { id: receipt2.receipt.id, amountCents: 51400 },
+      { id: receipt2.receipt.id, amountCents: 44400 },
     ],
     fee: { id: feeId, amountCents: 600, status: feeDecision.body.feeApproval?.status, requestedBy: 'finance', approvedBy: 'bizadmin (finance.fee.approve default)' },
     settlement: {
@@ -939,7 +950,7 @@ async function scenarioOrderO3(ctx) {
     { cartonNo: 'C1', items: [{ skuId, quantity: 6 }], shippingMarks: 'AOKING-TESTKIT/O3-1', lengthCm: 52, widthCm: 36, heightCm: 26, grossWeightKg: 8.4, netWeightKg: 6.8 },
     { cartonNo: 'C2', items: [{ skuId, quantity: 4 }], shippingMarks: 'AOKING-TESTKIT/O3-2', lengthCm: 52, widthCm: 36, heightCm: 26, grossWeightKg: 6.2, netWeightKg: 5.1 },
   ]);
-  order.dispatches = await dispatchOrder(ctx, order.orderId, { suffix: key, note: 'TestKit O3 dispatch (East)' });
+  order.dispatches = await dispatchOrder(ctx, order.orderId, { suffix: key, note: 'TestKit O3 multi-warehouse dispatch (East+West)' });
   order.delivery = await completeDelivery(ctx, order.orderId, { suffix: key, trackingNo: `TK2-TRK-${ctx.state.batchId}-O3` });
   let row = await ctx.db.one('SELECT status, financial_state, fulfillment_state FROM orders WHERE id = $1', [order.orderId]);
   order.finalState = { status: row.status, financialState: row.financial_state, fulfillmentState: row.fulfillment_state };
@@ -950,7 +961,7 @@ async function scenarioOrderO3(ctx) {
   await runO3AfterSales(ctx, order);
   ctx.state.scenarios.orders[key] = order;
   await persist(ctx);
-  report.ok(`${key}: ${order.orderNo} · PRICE_CHANGE approved by bizadmin ($122.00 × 10 = $1,220.00 vs $1,290.00 reference) · fee $6.00 approved · settled $1,220.00 · PI issued · 2 cartons · East dispatch · COMPLETED · after-sales case COMPLETED + AFTER_SALES_RETURN correction +2 on-hand (dispatcher request → corrections approve/execute)`);
+  report.ok(`${key}: ${order.orderNo} · PRICE_CHANGE approved by bizadmin ($115.00 × 10 = $1,150.00 vs $1,096.50 tier reference) · fee $6.00 approved · settled $1,150.00 · PI issued · 2 cartons · 2 warehouse dispatches (East 6 + West 4) · COMPLETED · after-sales case COMPLETED + AFTER_SALES_RETURN correction +2 on-hand (dispatcher request → corrections approve/execute)`);
   return order;
 }
 

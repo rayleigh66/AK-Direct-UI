@@ -43,11 +43,10 @@ export const INTERNAL_ACCOUNTS = [
     emailLocal: 'customer-approver',
     role: 'auditor',
     roles: ['auditor'],
-    // NOTE: `followups.write` is only needed to pass the router-level guard of
-    // createFollowupCompleteRouter mounted at /api/admin before createAdminRouter
-    // on baseline 02d118a (reported as a routing-order finding; no follow-up
-    // write is ever performed by this account).
-    directPermissions: ['customers.approve', 'customers.read_all', 'followups.write', 'notifications.read'],
+    // F1 (followup router mounted at /api/admin before createAdminRouter) was fixed in be65b07
+    // (routes now mounted at /api/admin/followups + /api/sales/followups), so this approver no
+    // longer needs the `followups.write` workaround used on 02d118a.
+    directPermissions: ['customers.approve', 'customers.read_all', 'notifications.read'],
     purpose: 'Least-privilege customer-onboarding approver: approves/rejects account-opening requests with CUSTOMER_APPROVE step-up; no other business powers.',
   },
   {
@@ -237,12 +236,14 @@ export const TIERS = [
  * Floor prices (set by business_admin with FLOOR_PRICE_CHANGE step-up).
  * The Sling signal SKU floor (2900) is deliberately above the fixed promo
  * price (2600) so the promotion exercises the BELOW_FLOOR path.
+ * NOTE (015/016 + P15 order engine): the Carry-On floor is not set here because
+ * a Gold (15%) tier price 12,900×0.85 = 10,965 would fall below 11,500 and block
+ * the O3 order; the P3 floor remains documented for the 02d118a run.
  */
 export const FLOOR_PRICES = [
   { productKey: 'sling07', colorKey: 'signal', cents: 2900, reason: 'TestKit: sling floor above fixed promo price (BELOW_FLOOR drill)' },
   { productKey: 'duffel06', colorKey: 'olive', cents: 6200, reason: 'TestKit: duffel floor below 15% promo price' },
   { productKey: 'meet05', colorKey: 'espresso', cents: 5900, reason: 'TestKit: briefcase margin floor' },
-  { productKey: 'voyage03', colorKey: 'silver', cents: 11500, reason: 'TestKit: carry-on margin floor' },
 ];
 
 export const PROMOTIONS = [

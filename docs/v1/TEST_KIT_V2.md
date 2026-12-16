@@ -4,7 +4,10 @@
 基线：`feat/aoking-direct-v1-complete` @ `02d118a`（clean worktree 构建；schema 001–014，`schema_version=v1.0`）
 配套：[实测报告](TEST_KIT_V2_TEST_REPORT.md) · [测试环境](TEST_ENV.md) · [RC Runbook](RC_RUNBOOK.md) · [迁移](MIGRATIONS.md) · [验收矩阵](ACCEPTANCE_MATRIX.md)
 
-> **状态与边界**：Test Kit v2 已在**独立隔离栈** `akdv1-testkit-v2`（Web `127.0.0.1:18092`、PostgreSQL `127.0.0.1:55493`、独立卷/env，clean `02d118a` 镜像）完成全链路实测：生产禁用 → `--preview` → `--base-only` 安装 → 无交易物理 `--uninstall`（幂等）→ 完整 `--install`（13 内部账户真实 TOTP/step-up、5 客户/8 账户、10 产品/71 图/21 SKU、定价/例外/试算、6 订单/财务/履约/售后/更正/冻结/通知/审计）→ `--verify` **48/48** → 重复 `--install` 幂等 → 有关联交易 `--uninstall` 拒绝（exit 4）→ `--retire` 安全停用/归档 → retired 后登录/再安装拒绝；全部为**合成测试数据**，未触碰 8087/8088/18889/55489/55490/55491，未触碰 QA 使用的 18090/55490 业务数据，未真实外发、未 commit/push。**未在 015 栈实测**（014 实测；015 待复测）。脱敏日志见 `test-kit/v2/evidence/`；逐项结果、失败/未运行与基线发现见 [实测报告](TEST_KIT_V2_TEST_REPORT.md) 与 §10。
+> **状态与边界**：Test Kit v2 已在**独立隔离栈** `akdv1-testkit-v2`（Web `127.0.0.1:18092`、PostgreSQL `127.0.0.1:55493`、独立卷/env）完成两轮全链路实测：
+> - **014 轮（clean `02d118a`，迁移 001–014）**：生产禁用 → `--preview` → `--base-only` 安装 → 无交易物理 `--uninstall`（幂等）→ 完整 `--install`（13 内部账户真实 TOTP/step-up、5 客户/8 账户、10 产品/71 图/21 SKU、定价/例外/试算、6 订单/财务/履约/售后/更正/冻结/通知/审计）→ `--verify` **48/48** → 重复 `--install` 幂等 → 有关联交易 `--uninstall` 拒绝（exit 4）→ `--retire` → retired 后登录/再安装拒绝。
+> - **015/016 轮（clean `f7c8b5f`，迁移 001–016；`f7c8b5f` 基线 + 1 行 F6 补丁的验证环境，非 `c63dcc7`/`bf53b7a` 全量复跑）**：`--install` PASS（16 迁移/6 订单/2 出库/1 售后+更正/163 通知/437 审计）、重复安装幂等、有交易 `--uninstall` 拒绝 exit 4、`--retire`、retired 后 install 拒绝、`--base-only`+物理卸载、守卫/生产禁用均 PASS；**已移除 workaround**：不再给 `customer_approver` 加 `followups.write`（F1 已修）、不再补 runtime 兼容授权/不走 owner 写规则回退（G-07 已修，5 项 probe 全 true、零兼容 GRANT）；P26 模板校验生效（模板改用 `{{orderNo}}/{{companyName}}/{{totalUsd}}`）；P15 价格对齐（O1 $1,113.80 / O2 $634.80+$10 / O3 $115 vs $109.65）。**`--verify` 45/49**：4 项失败均为已知非产品原因（O1/O3 单仓适配 vs 两仓断言、notifications 计数窗口、f7c8b5f 缺 G-24 死信 ×3），**不写 015/016 verify 通过**。**F6 在 `f7c8b5f` 仍存在**（`service.ts:803` 无 `COALESCE`；首仓出库后提前 `SHIPPED`、第二仓 409），015/016 轮仍用单仓出库适配；**F6 已由 Lead 在 `bf53b7a` 修复，Architect 独立 runtime 两仓复验 PASS；TestKit 多仓/`bf53b7a` 全量 verify 待下轮**。**G-24 在 `f7c8b5f` 仍有 3 条 `PRICE_FLOOR_CHANGED` 死信**（缺 `actorName`），由 Architect/QA 在 `c63dcc7`/`bf53b7a` 验 delivered。详见 [实测报告](TEST_KIT_V2_TEST_REPORT.md) §8。
+> 全部为**合成测试数据**，未触碰 8087/8088/18889/55489/55490/55491，未触碰 QA 使用的 18090/55490 业务数据，未真实外发、未 commit/push。脱敏日志见 `test-kit/v2/evidence/`；逐项结果、失败/未运行与基线发现见 [实测报告](TEST_KIT_V2_TEST_REPORT.md) 与 §10。
 
 ---
 
@@ -129,6 +132,8 @@
   - 客户 B / C + Sling signal：`blocked`，`blockers: [below_floor_price]`（**BELOW_FLOOR 被阻断**）；
   - 客户 A + Duffel olive：`ok`，$66.30，`priceSource=promotion`；+ Urban obsidian：`ok`，$45.08（8% 等级），`priceSource=tier`。
 
+> **015/016（`f7c8b5f`）说明**：P15 统一价格引擎已接入订单链路——订单参考价按等级/促销计算（Customer A Silver 8%：Urban 4,900→4,508、Briefcase 6,900→6,348、Duffel 15% promo 7,800→6,630；Customer B Gold 15%：Carry-On 12,900→10,965）。Test Kit 方案随之对齐：O1 计划价 = 等级/促销参考价（合计 $1,113.80，无需改价审批）；O2 参考 $634.80、到账 $644.80（超付 $10）；O3 计划价 $115.00/件（高于 Gold 参考 $109.65）触发真实 `PRICE_CHANGE` 审批，合计 $1,150.00、手续费 $6；因 Gold 15% 会低于 Carry-On $115 底价，015/016 轮不再设置 P3 底价（BELOW_FLOOR 仍由 P7 $26 促销 vs $29 底价 + 范围例外、P6/P5 底价验证）。**02d118a 轮**（P15 未接线）使用 base_reference + 参考价计划（$1,270 / $976），见 §3 与报告 §6.0。
+
 > **与 02d118a 基线的关系**：本任务基线 `02d118a` 的订单仍为 `pricing_mode=base_reference`（P15 订单引擎接线是后续 task-24 范围的已知缺口，见 `IMPLEMENTATION_STATUS.md`/`PR_READINESS.md`）。因此 Test Kit 在**报价引擎/例外/促销/等级**层真实验证 BELOW_FLOOR（allowed vs blocked），订单层真实验证 `base_reference` + `PRICE_CHANGE` 审批；不伪造 02d118a 不存在的订单级 BELOW_FLOOR 审批。若在含 P15 接线的后续 HEAD 上安装，同一套数据（促销/底价/例外/等级）可直接用于订单级有效价验证；安装器与 `--verify` 不依赖 P15 专有接口。
 
 ### 5.2 业务场景（全部真实 API；批次/来源/依赖可追溯）
@@ -217,6 +222,8 @@ scripts/v1/testkit-stack.sh kit --uninstall          # 无交易时物理清理�
 
 ### 10.0 隔离栈实测发现的 02d118a 基线缺陷与 Test Kit 的适配（非本任务写域，未改业务源码/provision）
 
+> **015/016（`f7c8b5f`）复测状态**：F1（followup 路由）已在 `be65b07` 修复；F2–F5+F5b（runtime 授权/G-07）已在 `f7c8b5f` 修复；**F8/G-24（`PRICE_FLOOR_CHANGED` 通知 payload/注册）在 `f7c8b5f` 仍未修**（实测 3 条死信，缺 `actorName`；已由 Lead 在 `c63dcc7`/`bf53b7a` 修复，Architect/QA 验 delivered）；P15 订单引擎已接线；`GET /api/admin/analytics/orders` 已可用。**Test Kit 在 015/016 轮已删除对应 workaround**（`customer_approver` 不再含 `followups.write`；5 项 runtime 兼容授权 probe 全部为真、未执行任何 GRANT；单据规则走真实 admin API）。**F6（`all_done` 缺 `COALESCE(effective,0)`）在 `f7c8b5f` 仍存在**（`service.ts:803`；实测首仓出库后订单提前 `SHIPPED`，第二仓出库 409），故 O1/O3 仍用单仓出库适配，多仓预留保留在 O6；**F6 已由 Lead 在 `bf53b7a` 修复，Architect 独立 runtime 两仓复验 PASS；TestKit 多仓代码已恢复但全量 verify 待下轮**。下列 F1–F8 为 02d118a 基线历史事实与当时适配；复测结果见 [实测报告](TEST_KIT_V2_TEST_REPORT.md) §8。
+
 1. **最小权限账户访问 `/api/admin/*` 被 followups router 拦截（403）**：`app.ts` 把 `createFollowupCompleteRouter` 挂 `/api/admin`（~line 144）早于 `createAdminRouter`（line 151）；其 router 级 `requirePermission('followups.write')` 拦截后续 `/api/admin/*`（如 `customer-requests/:id/decision`、`audit-logs`）。`admin`/`business_admin` 默认有该权限；最小权限 `customer_approver`（auditor + direct）与 `auditor` 受影响。Kit 仅为 `customer_approver` 附加 `followups.write` 以完成真实审批（未改角色默认/源码），`auditor` 未加；建议改为具体路径挂载或调序。
 2. **runtime 角色授权缺口（真实栈 500/409，集成测试用 owner 连接未暴露）**：
    - `v1_action_idempotency` 缺 `UPDATE` → `finishIdempotency()` 失败（单据/出库/装箱/签收/售后/更正等幂等动作 409 permission）；
@@ -224,14 +231,14 @@ scripts/v1/testkit-stack.sh kit --uninstall          # 无交易时物理清理�
    - `packing_cartons` 缺 `DELETE` → 重新保存装箱 409 permission；
    - `order_reservation_lines` 缺任何 `UPDATE` 列 → `postDispatch` 的 `SELECT ... FOR UPDATE` 报 permission denied。
    Kit 在**自有隔离栈**上检测并按最小权限补齐兼容授权（`UPDATE(resource_type, resource_id, result) ON v1_action_idempotency`、`DELETE ON document_required_rules`、`DELETE ON packing_cartons`、`UPDATE(quantity) ON order_reservation_lines`），写入 `state.scenarios.findings` 与报告；不修改 `provision-runtime-role.ts`/迁移。建议 backend-ops/Lead 在 provision 中补授权（或改 upsert/避免 DELETE/FOR UPDATE），并在 runtime 角色下补集成测试。
-3. **跨仓分次出库被错误标记为全部出库（02d118a 缺陷）**：`postDispatch` 的 `all_done` 查询 `bool_and(effective >= rl.quantity)` 使用 `LEFT JOIN` 且未 `COALESCE(effective,0)`；未出库仓库行的 `effective` 为 NULL，`bool_and` 忽略 NULL → 首次出库即 `all_done=true`，订单被置 `SHIPPED/EXHAUSTED`，第二次出库被拒 `order_not_dispatchable`。Kit 适配：O1/O3 采用**单仓出库**（华东）完成全链路；**多仓预留**保留在 O6（东 8 + 西 2，未出库）；多仓库存/多仓商品数据仍完整覆盖。建议后端修复 `COALESCE(effective,0)` 后，Kit 可把 O1/O3 恢复为两仓分次出库（改动仅在 `scenarios.mjs` 的 allocations/dispatch）。
+3. **跨仓分次出库被错误标记为全部出库（02d118a 缺陷；`f7c8b5f` 仍存在）**：`postDispatch` 的 `all_done` 查询 `bool_and(effective >= rl.quantity)` 使用 `LEFT JOIN` 且未 `COALESCE(effective,0)`；未出库仓库行的 `effective` 为 NULL，`bool_and` 忽略 NULL → 首次出库即 `all_done=true`，订单被置 `SHIPPED/EXHAUSTED`，第二次出库被拒 `order_not_dispatchable`。**015/016 复测确认 `f7c8b5f` 第 803 行仍未改**（`git show f7c8b5f:apps/api/src/fulfillment/service.ts`；be65b07/3ec8c35 同样未改），实测 O1 多仓预留首仓出库后订单提前 SHIPPED、西仓 4 件未出库。Kit 适配：O1/O3 仍采用**单仓出库**（华东）完成全链路；**多仓预留**保留在 O6（东 8 + 西 2，未出库）；多仓库存/多仓商品数据仍完整覆盖。修复 `COALESCE(effective,0)` 后，Kit 只需改 `scenarios.mjs` 的 O1/O3 allocations/dispatch 即可恢复两仓分次出库。**当前主仓 Test Kit 已把 O1/O3 恢复为两仓分次出库（面向 `bf53b7a`，verify 断言 `dispatches===2`），但未在修复 SHA 上重跑全量 install/verify（待下一轮）**；`f7c8b5f` 轮（单仓适配）证据保留在报告 §8。
 4. **`PRICING_FLOOR_CHANGED` 通知死信**：4 次底价变更的 mandatory outbox 事件被 worker 置 `dead_letter`：`config_error: Unregistered notification event type; add it to the message registry.`（02d118a 通知消息注册表未注册该事件类型）。其余事件（到账/结算/发货/签收/账户审批/权限变更等）正常投递站内通知。建议在 `notifications/messages.ts` 注册该事件（mandatory 管理员通知）；Kit 如实记录死信并在报告列明。
 5. **analytics 部分实现**：`GET /api/admin/analytics/overview`、`/performance` 与 `/api/sales/analytics/overview` 可用；`GET /api/admin/analytics/orders` 在 02d118a 返回 404（P30 订单分析端点未实现）。Kit 对 analytics 采用软校验（记录实际 HTTP，不阻断安装）。
 6. **MOQ=10**（非缺陷）：购物车/订单每 SKU 最小数量 10（API：`quantity must be a whole number from 10 to 1000000`）；场景均按 ≥10 设计；P2 砂岩米（库存 8）、P4/P10（0）不可下单，作为低库存/无库存负向样例。
 
 
 1. **P15 订单引擎接线**不在 `02d118a` 基线：订单按 `base_reference` + `PRICE_CHANGE` 审批；BELOW_FLOOR 在报价引擎/范围例外层验证（allowed vs blocked），未伪造订单级 BELOW_FLOOR 审批。后续含 P15 的 HEAD 可直接复用同一套定价数据；`--verify` 不依赖 P15 专有接口（若后续订单支持 `v1_engine`，可按需扩展断言）。
-2. **015 兼容**：schema 校验读取仓库 `apps/api/migrations/*.sql` 与 `schema_migrations` 全量对齐（001–014 必需；后续 015+ 若已在仓库且目标库已应用/checksum 一致自动接受，`schema_version` 接受 `v1.x`）；若目标库落后于仓库迁移，会明确报告 `missing migrations` 并要求先迁移，不自动迁移。
+2. **015/016 兼容（已复测）**：schema 校验读取仓库 `apps/api/migrations/*.sql` 与 `schema_migrations` 全量对齐（001–014 必需；015/016 在仓库且目标库已应用、checksum 一致即自动接受，`schema_version` 接受 `v1.x`）；若目标库落后于仓库迁移，会明确报告 `missing migrations` 并要求先迁移，不自动迁移。**已在 clean `f7c8b5f`（001–016）完成安装/退役/幂等/守卫实测（verify 45/49，4 项非产品原因，见报告 §8）**；`bf53b7a` 全量复验待下轮；014 轮结果保留（§1/§3）。
 3. **外部 QA/RC 栈**：`create-admin` 引导与媒体清点依赖 `TESTKIT_COMPOSE_FILES`/Docker；只在自有 `akdv1-testkit-v2` 栈实测，未在 QA/RC 栈安装（避免影响 QA 业务数据）。若需在 RC 使用，建议独立栈或 `--base-only` + `--allow-project`。
 4. **经营分析端点**：`02d118a` 的 analytics 为部分实现；安装器/验证对 analytics 采用「软校验」——记录各端点实际 HTTP/错误，不阻断安装；实测结果见报告。通知/审计为硬校验。
 5. **图片风格**：为 Pillow 程序化棚拍风合成渲染（非真实摄影），已明确测试标识/水印/织标、角度/材质/功能细节与颜色绑定；未使用旧 handover 包素材（旧包仅 009 基线、许可与批次标识需独立）。`TK2-SLING-07` 等个别款式为简化造型，未达影棚摄影级别。

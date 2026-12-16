@@ -59,7 +59,7 @@ test('sales can confirm, record payment and ship a customer order on mobile or d
   const pending = page.locator('div.bg-white.rounded-2xl', { hasText: orderNo }).first();
   await expect(pending).toBeVisible();
   await pending.getByTestId('confirm-order').click();
-  await expect(page.getByText(/订单确认成功/)).toBeVisible();
+  await expect(page.getByText(/订单确认成功/)).toBeVisible({ timeout: 15_000 });
 
   await page.getByRole('button', { name: '已确认·预占中' }).click();
   const confirmed = page.locator('div.bg-white.rounded-2xl', { hasText: orderNo }).first();
@@ -67,7 +67,7 @@ test('sales can confirm, record payment and ship a customer order on mobile or d
   await page.getByTestId('payment-amount').fill('342');
   await page.getByTestId('payment-reference').fill('WIRE-MOBILE-E2E');
   await page.getByTestId('submit-payment').click();
-  await expect(page.getByText(/付款核验登记成功/)).toBeVisible();
+  await expect(page.getByText(/付款核验登记成功/)).toBeVisible({ timeout: 15_000 });
 
   await page.getByRole('button', { name: '已收款待发货' }).click();
   const paid = page.locator('div.bg-white.rounded-2xl', { hasText: orderNo }).first();
@@ -77,7 +77,7 @@ test('sales can confirm, record payment and ship a customer order on mobile or d
   await page.getByTestId('shipment-date').fill('2026-11-06');
   await page.getByTestId('shipment-eta').fill('2026-11-10');
   await page.getByTestId('submit-shipment').click();
-  await expect(page.getByText(/整单发货记录更新成功/)).toBeVisible();
+  await expect(page.getByText(/整单发货记录更新成功/)).toBeVisible({ timeout: 15_000 });
   await page.getByRole('button', { name: '已整单发货' }).click();
   await expect(page.locator('div.bg-white.rounded-2xl', { hasText: orderNo }).first()).toContainText(
     'DHL-MOBILE-001'

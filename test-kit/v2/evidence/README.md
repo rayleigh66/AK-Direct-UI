@@ -21,3 +21,17 @@
 | `02d118a-final-inventory.log` | 交付物清单/大小/关键文件 SHA-256/图片统计/主仓 `.state` 与凭据零残留检查 |
 
 > 说明：`02d118a-install-full-fresh.log` 中的中间失败（如 F5b 更正申请 INSERT status、F6 之前的跨仓出库适配）是实测过程记录；对应修复/适配与最终通过结果见 `TEST_KIT_V2_TEST_REPORT.md` §3/§6。完整安装最终以 `02d118a-install-finalize-drain.log` 与 `02d118a-verify-48of48.log` 为准。
+
+## 015/016 轮（clean `f7c8b5f`，迁移 001–016）— 见报告 §8
+
+> 基线：`f7c8b5f` + 1 行 F6 补丁的验证环境（非 `c63dcc7`/`bf53b7a` 全量复跑）。`--verify` 为 **45/49**（4 项已知非产品原因：O1/O3 单仓适配 vs 两仓断言、notifications 计数窗口、f7c8b5f 缺 G-24 死信×3）；F6 由 Architect 在 `bf53b7a` 独立 runtime 两仓 PASS；G-24 由 Architect/QA 在 `c63dcc7`/`bf53b7a` 验 delivered；TestKit 多仓/`bf53b7a` 全量 verify 待下轮。
+
+| 文件 | 对应实测 |
+|---|---|
+| `f7c8b5f-install-full.log` | 015/016 完整 `--install`（单仓适配；16 迁移/6 订单/2 出库/5 箱/2 单据/2 签收/1 售后+更正/冻结/盘亏/通知 163/审计 437；G-07 零 workaround；P26/P15 适配） |
+| `f7c8b5f-verify-45of49.log` | `--verify` 45/49 及 4 项失败明细（见报告 §8.4） |
+| `f7c8b5f-reinstall-idempotent.log` / `f7c8b5f-uninstall-refused.log` / `f7c8b5f-retire.log` / `f7c8b5f-retired-install-refused.log` | 幂等重装 / 有交易卸载拒绝 exit 4 / retire / retired 后再装拒绝 |
+| `f7c8b5f-base-install.log` / `f7c8b5f-base-uninstall.log` | `--install --base-only` 与无交易物理 `--uninstall`（f7c8b5f） |
+| `f7c8b5f-guards.log` | 守卫/生产禁用（5 类目标全 exit 3；env 0644 exit 2；`--allow-project` 预览；只读 preview） |
+| `f7c8b5f-status-retired.json` | 退役后 `--status --json`（retired；13 账户/10 产品/0 发布/71 图/6 订单/13 MFA） |
+| `f7c8b5f-final-run.log` | 015/016 链总日志（含首次多仓 F6 失败 `order_not_dispatchable` 与回退说明） |

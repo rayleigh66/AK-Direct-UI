@@ -1,7 +1,7 @@
 # AOKING Direct V1.0 · RC1 QA 验收报告（AT01–AT50 + 新页面 E2E + RC 隔离栈）
 
 版本：2026-12-16 · QA（`qa` / task-30）· 结论状态：**C 自动测试部分通过；Owner/环境门禁未完成，不得宣称上线就绪**
-基线：**`c63dcc7`**（最终候选；QA 栈运行 `f7c8b5f`、RC 栈运行 `c63dcc7`；历史回归覆盖 `39d6785`→`02d118a`→`3ec8c35`→`be65b07`→`2dff901`→`f7c8b5f`）· 分支 `feat/aoking-direct-v1-complete`（未合并 main、未部署生产）
+基线：**`bf53b7a`**（最终候选，含 F6 修复；QA 栈运行 `bf53b7a`、RC 栈运行 `c63dcc7`（16 迁移；F6 修复后 RC 未重建，F6 由 QA 栈 bf53b7a + PG 验证）；历史回归覆盖 `39d6785`→`02d118a`→`3ec8c35`→`be65b07`→`2dff901`→`f7c8b5f`→`c63dcc7`）· 分支 `feat/aoking-direct-v1-complete`（未合并 main、未部署生产）
 
 > 阅读约定：本报告只记录**实际执行**过的命令与结果。`PASS` 表示自动化证据通过并给出处，不等于 Owner UAT/生产验收；`FAIL` 为已复现缺陷或门禁未满足；`NOT_RUN` 为未执行/等待 Owner 环境；`NOT_IMPLEMENTED` 为该能力尚未挂载/未实现（历史 `2dff901` 时点 P30/P31/P32/P35 前端 UI 曾属此类；`f7c8b5f` 起已挂载并复验）。未运行/跳过项不计入通过。
 
@@ -9,8 +9,8 @@
 
 | 资源 | 实际值 | 说明 |
 |---|---|---|
-| QA 栈 | project `akdv1-p022-qa`；Web `http://127.0.0.1:18090`；PG `127.0.0.1:55490`；DB `akdv1_p022_qa`；镜像 tag `2dff901` | clean worktree `.qa-32bea53-run`（`2dff901`）；保留 P02.2 以来的卷并原地升级；`migrate` 5→…→15 均 0 fail；当前 **15 迁移**校验一致 |
-| RC 栈 | project `akdv1-v1-rc`；Web `http://127.0.0.1:8090`；PG `127.0.0.1:55492`；DB `akdv1_v1_rc`；owner `akdv1_rc_owner` / runtime `akdv1_rc_runtime`；镜像 tag `2dff901` | clean worktree `.qa-rc-0fc04f4`（`2dff901`）；独立卷 `akdv1-v1-rc_{postgres,media}_data`、独立 `.env.v1-rc`（0600）。**8089 已被 `akd-integrated-a-uat-web-1` 占用，RC 改用 8090**（未触碰该栈）；8087、8088、18889、55489/55490/55491 业务数据未动 |
+| QA 栈 | project `akdv1-p022-qa`；Web `http://127.0.0.1:18090`；PG `127.0.0.1:55490`；DB `akdv1_p022_qa`；镜像 tag **`bf53b7a`** | clean worktree `.qa-32bea53-run`（`bf53b7a`）；保留 P02.2 以来的卷并原地升级；`migrate` 5→…→16 均 0 fail；当前 **16 迁移**校验一致 |
+| RC 栈 | project `akdv1-v1-rc`；Web `http://127.0.0.1:8090`；PG `127.0.0.1:55492`；DB `akdv1_v1_rc`；owner `akdv1_rc_owner` / runtime `akdv1_rc_runtime`；镜像 tag `c63dcc7` | clean worktree `.qa-rc-0fc04f4`（`c63dcc7`，16 迁移）；独立卷 `akdv1-v1-rc_{postgres,media}_data`、独立 `.env.v1-rc`（0600）。**8089 已被 `akd-integrated-a-uat-web-1` 占用，RC 改用 8090**（未触碰该栈）；8087、8088、18889、55489/55490/55491 业务数据未动；**`bf53b7a`（F6）未在 RC 重建**（QA 栈 bf53b7a + PG 覆盖） |
 | 测试库 | project `akdv1-p022-qa-testpg`；PG `127.0.0.1:55491`；DB `aoking_direct_test` | 独立卷；不触碰 Real 库/55433/55489 |
 | 本机 HTTP 模式 | QA/RC 的 api 由 `qa.compose.yml`/`rc.compose.yml` 覆盖 `NODE_ENV=development`；`COOKIE_SECURE=false` | P37 生产守卫拒绝 production+非 Secure Cookie；基础/生产 overlay 保持 production+Secure（`verify-compose.sh`/smoke/CI 验证）。UAT 旧栈与 `uat.compose.yml` 不在本轮改动范围 |
 | 认证 | 内部账户全部真实 TOTP（`scripts/v1/mfa-e2e-lib.sh`、`internalAuth.ts`、`mfaState.ts`）；step-up 使用真实密码+TOTP | 无固定码/后门/绕过；种子密码策略已加固（`2dff901` 拒绝 4 连序列/重复/身份词） |
@@ -94,7 +94,7 @@
 | AT23 | 核销/台账/等级/业绩/锁定/outbox 同事务；必达通知 | **PASS**（自动） | PG `finance` AT23（故障注入回滚）、`notifications`（outbox/必达/死信） | 真实外部通道 Owner gate（AT39） |
 | AT24 | 冲销只追加/退款重复执行拒绝/出库不回滚 | **PASS**（自动） | PG `finance` AT24（receipt/settlement reversal、execution） | — |
 | AT25 | 未抽查可发/异常冻结/冻结并发/已出库事实 | **PASS**（自动） | PG `finance` AT25；`p29AnomaliesConcurrency`（并发/冻结/异常解决） | 浏览器抽查/冻结 UI 未跑 |
-| AT26 | 多仓 A200/B100 出库/整单未发/重试不重复/B 冻结 | **PASS（G-07 已修；PG/runtime + Architect 闭环；QA runtime API 部分）** | c63dcc7/f7c8b5f：runtime 已获 `order_reservation_lines` UPDATE、`v1_action_idempotency` UPDATE；PG `p24P29Fulfillment`（原子出库/多仓/幂等）+ `p29AnomaliesConcurrency` + `p23RuntimeExport` runtime 角色；QA runtime API 实测 `document-rules` PUT、correction create/approve/replay/execute 200（`v1_action_idempotency` UPDATE 生效）；Architect 42/42 P24–P29 闭环 | **QA 未逐端复跑 dispatch/重装箱**（PG runtime + Architect 复验）；浏览器出库链路未跑 |
+| AT26 | 多仓 A200/B100 出库/整单未发/重试不重复/B 冻结 | **PASS（G-07/F6 已修；PG/runtime + Architect 闭环；QA runtime API 部分）** | c63dcc7/f7c8b5f：runtime 已获 `order_reservation_lines` UPDATE、`v1_action_idempotency` UPDATE；**F6 多仓 all_done 判定在 `bf53b7a` 修复**（`COALESCE(effective,0)`；QA 定向 PG `p24P29`+`p24P26`+`p29` **3 文件/6 tests 全过**）；PG `p24P29Fulfillment` + `p29AnomaliesConcurrency` + `p23RuntimeExport` runtime；QA runtime API 实测 `document-rules` PUT、correction create/approve/replay/execute 200；Architect 42/42 P24–P29 闭环 | **QA 未逐端复跑 dispatch/重装箱**；**Architect 真实 runtime 两仓探针 PASS；QA 端两仓 runtime 探针 NOT_RUN（fixture 限制，见 §5.7）**；浏览器出库链路未跑 |
 | AT27 | 超原预留继续锁定/超期提醒不释放/未结清不能出库 | **PASS**（自动） | PG `p24P29Fulfillment`、`p28AfterSalesNotify`（promised overdue scan）；`fulfillmentWorkbench` 单测（未结清禁发） | 定时 worker 实跑未做 |
 | AT28 | 包装默认→SKU 覆盖→实际装箱/尾箱混装/重量 CBM/不反写 | **PASS（G-07 已修；PG/runtime + Architect 闭环；QA runtime API 部分）** | runtime 已获 `packing_cartons` 表级 DELETE 与 `v1_action_idempotency` UPDATE；PG `p24P29Fulfillment`（packing）+ `catalogV1` + `fulfillmentWorkbench` 单测；Architect 42/42 闭环 | **QA 未逐端复跑重装箱**（PG runtime + Architect）；浏览器装箱未跑 |
 | AT29 | 运输方式必需单据/版本冻结/新版本/客户仅本企业已公开/禁改金额 | **PASS（G-07 已修；PG/runtime + Architect 闭环；QA runtime API 部分）** | runtime 已获 `document_required_rules` 表级 DELETE 与 `v1_action_idempotency` UPDATE；QA runtime API 实测 `GET/PUT /api/admin/fulfillment/document-rules` **200**；PG `p24P26DocumentsPdf`、`p24P29Fulfillment` + `p23RuntimeExport` runtime；Architect 42/42（含真实 PDF/模板/发布/下载） | **QA 未逐端复跑 generate/issue/publish**（PG runtime + Architect）；浏览器下载未跑；真实模板 Owner |
@@ -117,7 +117,7 @@
 | AT46 | 异地加密备份可校验/小时级恢复/隔离恢复一致/升级回滚 | **PASS（本地合成 15 迁移）/ NOT_RUN（异地+小时级）** | `backup-encrypted.sh --verify`（AES-256-CBC/PBKDF2、解密回读 sha256）；**QA 在 2dff901 15 迁移上重跑 `restore-drill.sh`**（QA dump 1.8M + 127 媒体文件 sha256 manifest）：**PASS**，`schema migrations: 15 (015)`、146 表、45 订单、5096 审计、媒体 verified、**RTO 2.00s**、best-effort RPO 22s；QA/RC 卷保留原地升级 15 迁移成功 | 异地目标/PITR/小时级 RPO 需 Owner 提供；真实生产备份恢复演练 Owner gate |
 | AT47 | 365 日普通日志归档/关键证据保留/可检索/隐私删除审计 | **NOT_RUN**（部分实现） | 后端 `ops/audit-archives`、`audit/archive` 路由与 P35 审计导出存在；PG `p30P35`（审计过滤/脱敏/导出）；无 365 日归档任务实跑/恢复检索 | 归档任务实跑、证据保留/隐私删除流程需 Owner 环境与批准；**不得记 PASS** |
 | AT48 | 真实规模压测/低内存/批量图片 Excel/并发交易/资源记录 | **FAIL（目标容量未验）** | RC 栈 `load-test.mjs` `/api/catalog/products` 8 并发×20s：10,450 请求/0 错误，p50 3.98ms、p95 78.84ms、p99 83.66ms（本机 loopback）；备份/恢复 RTO 1.82s；npm/PG/E2E 并发运行稳定 | **目标服务器 2vCPU/4GB 压测、低内存、批量图片/Excel、并发交易、长稳/磁盘** NOT_RUN → 目标容量未获证据，不能记 PASS；见 §7 评估建议 |
-| AT49 | CI 全量（TS/单测/API/PG/Docker smoke/Real E2E）+ 真实设备 Safari/Chrome | **FAIL（部分）** | `0fc04f4` 远端 CI 8/8；`06f4ffd` 1 个 E2E 断言 bug（已修）；`be65b07` real-e2e 密码 flake（`2dff901` 修）；`2dff901` CI 重跑中；本地 `test-smoke-isolation.sh` 在 `02d118a` PASS；`2dff901` 重试因本机 Docker 地址池耗尽（32 个网络/多栈并行，`all predefined address pools have been fully subnetted`）失败，属环境资源问题（未删他人网络）；clean `2dff901` lint/单测/API/PG 全过（PG 首轮 1 个夹具 flake，重跑 226/226） | **真实设备 Safari/Chrome** NOT_RUN；`2dff901`/最终 SHA 远端 CI 与全部必需测试最终绿灯待确认 → 暂不能记 PASS |
+| AT49 | CI 全量（TS/单测/API/PG/Docker smoke/Real E2E）+ 真实设备 Safari/Chrome | **FAIL（部分）** | `0fc04f4` 远端 CI 8/8；`06f4ffd` 1 个 E2E 断言 bug（已修）；`be65b07` real-e2e 密码 flake（`2dff901` 修）；`2dff901` CI 重跑中；本地 `test-smoke-isolation.sh` 在 `02d118a` PASS；`2dff901` 重试因本机 Docker 地址池耗尽（32 个网络/多栈并行，`all predefined address pools have been fully subnetted`）失败，属环境资源问题（未删他人网络）；clean `2dff901` lint/单测/API/PG 全过（PG 首轮 1 个夹具 flake，重跑 226/226） | **真实设备 Safari/Chrome** NOT_RUN；`f7c8b5f` 远端 CI **8/8 全绿**（PR+push 两 run）；`c63dcc7` 3/4 job 通过（real-catalog-e2e 运行中）；`bf53b7a` 运行中；真实设备 Safari/Chrome 未验 → 暂不能记 PASS |
 | AT50 | Owner 真实样本/阶段验收/RC 试运行/对账/生产批准/预案 | **NOT_RUN**（Owner gate） | 本报告提供自动化/隔离 RC 证据；生产预检/备份脚本/RC Runbook 已备 | **Owner 真实样本 UAT、试运行、对账、生产批准、合并 main/正式 tag** 均未执行，禁止宣称上线 |
 
 ### 专项验收
@@ -137,7 +137,7 @@
 - **修复**（owner/Lead，`be65b07`）：完成时不再 UPDATE `params`，fileName 由 `report_type/format/id` 确定性推导（旧行 `params.fileName` 兼容）。
 - **QA 复测**（`be65b07`/`2dff901` 栈）：财务导出 UI 创建 CSV 并下载（`.csv`）；API 创建 XLSX → `completed` → 下载真实 `PK` ZIP 字节；其他内部用户读取/下载该导出 → 404；`report_exports` 行 `completed`、`file_storage_key` 非空。缺陷关闭；**过期（expiry）浏览器时点未测**（PG `p30P35` 覆盖所有权/过期）。QA 复测明细：`be65b07` 上 CSV/XLSX 均 `completed`；`2dff901` 上 UI 创建 CSV 并触发下载（`.csv`）、API 创建 XLSX 得 201→`completed`→下载真实 `PK` 字节、销售读取/下载均 403（无 `finance.export`）；`real-v1-ops-finance` **6/6 通过**。
 
-### 5.2 P15/P13 客户等级面板导致目录返回滚动丢失（已报，`2dff901` 修复待复验）
+### 5.2 P15/P13 客户等级面板导致目录返回滚动丢失（`2dff901` 修复，`2dff901`/`f7c8b5f` 已复验通过）
 - **发现**（QA，`3ec8c35` 栈，后 `be65b07` 确认未含改动）：`real-catalog` mobile 390 从画廊返回目录：`scrollBefore=64` → `scrollY=0`；商品卡 viewport top `554.1` → `625.5`；桌面通过。
 - **根因**：`CustomerCatalogView` 将新 `<CustomerTierProgressPanel/>` 放在 `selected ? <ProductGallery/> : <>…` 的列表分支内；进入画廊即卸载，返回时重新挂载处于 loading（高度塌陷），`useLayoutEffect` 中 `window.scrollTo(0, 64)` 被浏览器夹到 0；随后异步高度恢复但 scroll 留在顶部。
 - **修复**（ui-ux，`2dff901`）：目录缓存 `tierSnapshot` + 面板 `initialTier` 同步 ready/空态 + 加载态最小高度；返回首帧即完整高度。QA 稳定化（等待 tier settle 后取 `scrollBefore`、保留严格滚动断言）已随 `2dff901` 提交。
@@ -170,6 +170,13 @@
 - **修复（`c63dcc7`）**：floor outbox payload 补 `actorName`/`oldPriceUsd`/`newPriceUsd` + `pricingV1` worker 投递断言。
 - **QA 复验（`c63dcc7` RC 栈 + 真实 worker `--once`）**：改底价（step-up `FLOOR_PRICE_CHANGE`）**200** → worker：`PRICE_FLOOR_CHANGED` **delivered 1/1、无 dead_letter**、`notifications` 生成 **12 行**；`ROLE_PERM` grant/revoke **200/200**（`ACCESS_CHANGE` target `role:sales`, params `{changeType,targetId}`；`analytics.export` 恢复为 0 行）。**残留**：RC 库另 2 行旧事件类型 `PRICING_FLOOR_CHANGED` 仍为 `dead_letter/config_error`（历史合成数据，非 G-24 代码路径；建议清理/迁移或确认无生产影响）。缺陷关闭（G-24 路径）；AT12/AT38 已更新。
 
+### 5.7 F6 多仓分次出库未真正完成（`2dff901`/`f7c8b5f` 存在；`bf53b7a` 修复）
+
+- **发现（TestKit/Lead）**：`apps/api/src/fulfillment/service.ts` 出库后重算 `all_done` 使用 `bool_and(effective >= rl.quantity)`，未出库预留行经 LEFT JOIN 得 NULL，`bool_and()` 忽略 NULL → 单仓出库误判 all_done → 订单提前 `SHIPPED`/`EXHAUSTED`，第二仓出库 409 `order_not_dispatchable`。**`2dff901`/`f7c8b5f` 未修**（不得写成 be65b07 或其它已修）。
+- **修复（`bf53b7a`）**：`bool_and(COALESCE(effective, 0) >= rl.quantity)`，每条预留行均参与判定；其余出库/锁定逻辑未改。
+- **QA 证据（`bf53b7a`，main clean）**：定向 PG `p24P29Fulfillment`（2）+ `p24P26DocumentsPdf`（2）+ `p29AnomaliesConcurrency`（2）→ **3 文件 / 6 tests 全过（12.2s）**；Lead 复跑同组 2/2+2/2+2/2；`security` 65 项覆盖 runtime 角色；QC 代码 diff 确认仅该谓词加 COALESCE。
+- **真实 runtime 多仓分次出库探针（Architect 独立，`bf53b7a`）：PASS**——`/tmp/arch_f6_results.json`：两仓各 10 件；先出 A 仓 → 201，订单仍 `CONFIRMED`/`PARTIALLY_DISPATCHED`、未 shipped、ledger=1、A 90/0、B 100/10；再出 B 仓 → 201，订单 `SHIPPED`/`EXHAUSTED`/`DISPATCHED`、ledger=2、两仓 90/0；`f6_pass: true`（`ARCHITECT_RC_REVIEW.md` §2.4）。**QA 端 runtime 多仓探针：NOT_RUN（fixture 限制）**——QA 栈当前无“已核销 + 两仓 ACTIVE 预留”的订单（历史 E2E 订单为 CANCELLED/PENDING_CONFIRMATION；`real-order-confirmation` 批准释放后预占已 RELEASED）；从零经真实 API 构造需“下单→销售方案→买方接受→两仓确认→收款→核销→两次出库”，超出本轮时间盒。F6 判定逻辑由 PG 出库/多仓用例 + 代码 diff 覆盖；**建议下一轮用两仓已核销订单补真实 runtime 探针**（先 A 仓：订单仍 CONFIRMED/`PARTIALLY_DISPATCHED`；再 B 仓：`SHIPPED`/`EXHAUSTED`）。AT26 按“已修复 + PG 回归通过；真实 runtime 两仓探针 NOT_RUN”记录。
+
 ### 5.4 其它本轮修复/记录
 - `round2-admin.spec.ts`：URL 深链在刷新后恢复 `?tab=tiers`，旧断言期待 Products；已改为先断言 tiers 恢复再点击 Products（`39d6785` 后）。
 - `real-p022-gaps.spec.ts`：旧 `reference total`/`1 lignes` 缺口已由 ui-ux 修复（`06f4ffd` 及后续）；断言由 `10 PCS` 修正为 helper 实际 `12 PCS`（Lead，`3ec8c35` 后通过）；移动端西语筛选竞态补等待。
@@ -181,11 +188,11 @@
 
 1. **外部通道**（AT39/AT40）：真实企业微信租户/群/WebSocket、真实 SMTP、外部探活真实断连；当前仅 stub/禁用与脚本级证据。
 2. **生产/发布**（AT45/AT50）：生产部署、HTTPS/证书/Secure Cookie 实网、合并 main、正式 tag/Release、Owner 书面批准、真实客户试运行与对账。
-3. **恢复与留存**（AT46/AT47）：异地加密备份目标、WAL/PITR 小时级恢复、15 迁移后 restore-drill 重跑、365 日归档与隐私删除实跑。
+3. **恢复与留存**（AT46/AT47）：异地加密备份目标、WAL/PITR 小时级恢复、**16 迁移后 restore-drill 重跑**（当前演练为 15 迁移：15/146 表/RTO 2.00s；016 后未重跑）、365 日归档与隐私删除实跑。
 4. **容量**（AT48）：目标服务器 2vCPU/4GB 压测、低内存/长稳、批量图片/Excel、并发交易；当前仅本机 RC 探针。
 5. **真实设备/无障碍**（AT08/AT49/AT-I18N-03）：Safari/Chrome 真机、触屏/读屏器/减动画、正式单据/邮件语言。
 6. **前端 UI（f7c8b5f 已挂载并验证）**：P30/P31/P32/P35 视图与导航（analytics/performance/followups/quick-order/audit-ops + security overview + customer quick-order）及 frontend-finance 长尾 UI 已随 `f7c8b5f` 提交；QA `real-v1-analytics-ops-ui` 3/3、`real-v1-ops-finance` 6/6 通过；**未逐项浏览器验证**：客户快速订货四语言（仅 `quickOrderI18n` 单测）、真实 PDF/HTML 下载、出库异常/损失 UI、逾期扫描 UI、售后超期 UI、P23 过期/403 UI 路径（PG/组件 + Architect 覆盖）。
-7. **浏览器/API 未深跑的已实现长尾**：客户快速订货四语言、真实 PDF/HTML/报关单下载、出库异常/损失、逾期扫描、售后超期、P23 导出过期/403 UI、以及 QA 端 dispatch/重装箱/单据生成发布/物流签收/售后/异常/更正 runtime API 全链与 BELOW_FLOOR 审批——由 PG（24/226，含 runtime 角色）与 Architect 42/42 闭环覆盖，QA 真实浏览器/API 未逐项执行，报告中已逐项标注为 NOT_RUN/部分。
+7. **浏览器/API 未深跑的已实现长尾**：客户快速订货四语言、真实 PDF/HTML/报关单下载、出库异常/损失、逾期扫描、售后超期、P23 导出过期/403 UI、**F6 两仓分次出库真实 runtime 探针**、以及 QA 端 dispatch/重装箱/单据生成发布/物流签收/售后/异常/更正 runtime API 全链与 BELOW_FLOOR 审批——由 PG（24/226，含 runtime 角色；`bf53b7a` 定向 6/6）与 Architect 42/42 闭环覆盖，QA 真实浏览器/API 未逐项执行，报告中标注 NOT_RUN/部分。
 8. **Test Kit v2**：已随 `f7c8b5f` 提交（CLI/docs/合成资产/证据）；**QA 本轮未运行其安装/卸载/冲突/回滚验收**（其自测/verify 48/48 证据由 TestKit/Lead 提供）；`akdv1-testkit-v2` 18092/55493 未触碰。
 9. **UAT 旧栈 8088/新 UAT**：本机 HTTP Cookie 模式、`test_uat.py --docker` 未执行；旧 8088 env/数据未动。
 
@@ -196,9 +203,9 @@
 
 ## 8. 结论与后续
 
-- **可确认**：`f7c8b5f`/`c63dcc7` 的隔离 QA/RC 栈在 **16 迁移**下健康；真实 TOTP/2FA、P11 代操作 UI 冒烟、P15/P13 定价链、P23 导出（CSV/XLSX）、维护模式 503/豁免/恢复、审计导出、P32 quick-order API，以及既有 P02.2/P08/P09/P03–P08 回归均取得真实执行证据；发现的 P23 导出与目录滚动回归均已定位并修复（后者待 `2dff901` 复验）。
-- **未关闭/不能宣称**：AT48 目标容量（2vCPU/4GB 目标机压测）未验；AT49 真实设备 Safari/Chrome/读屏器未验、`c63dcc7` 远端 CI 其余 job 待确认；AT39/AT40 真实外部通道、AT47 365 日归档/隐私删除实跑、AT50 Owner 真实样本/试运行/生产批准未执行；QA 未逐端浏览器/API 跑出库/装箱/PDF/物流/签收/异常/更正全链与 BELOW_FLOOR 审批（PG runtime + Architect 42/42 闭环覆盖）；财务/履约/售后浏览器深链与 BELOW_FLOOR 审批未全链执行；旧 `PRICING_FLOOR_CHANGED` 2 行历史死信待清理。前端 UI 与长尾 UI 已随 `f7c8b5f` 提交并复验（`real-v1-analytics-ops-ui` 3/3、`real-v1-ops-finance` 6/6、PG 24/226、security 12/65、G-07 runtime API 部分、G-24 delivered、RBAC grant/revoke 200）；未逐项浏览器验证的长尾交互见 §6 第 7 条，不以未运行冒充通过。
-- **建议下一步**：① frontend-ops 提交 P30/P31/P32/P35 UI + Test Kit v2 后，QA 补 Dashboard/目标/快速订货/维护模式 UI/审计导出浏览器用例；② 最终 SHA 上重跑全量 E2E、PG、CI，并在 RC 栈执行升级/恢复演练与目标机容量测试；③ 完成 Owner UAT/真实通道/试运行批准后再谈 v1.0.0 发布。
+- **可确认**：`bf53b7a`（QA 栈）/`c63dcc7`（RC 栈）在 **16 迁移**下健康；**F6 多仓分次出库在 `bf53b7a` 修复**（代码 diff + QA 定向 PG 3 文件/6 tests；真实 runtime 两仓探针因 fixture 限制 NOT_RUN）；真实 TOTP/2FA、P11 代操作 UI 冒烟、P15/P13 定价链、P23 导出（CSV/XLSX）、维护模式 503/豁免/恢复、审计导出、P32 quick-order API，以及既有 P02.2/P08/P09/P03–P08 回归均取得真实执行证据；发现的 P23 导出与目录滚动回归均已定位并修复（后者待 `2dff901` 复验）。
+- **未关闭/不能宣称**：AT48 目标容量（2vCPU/4GB 目标机压测）未验；AT49 真实设备 Safari/Chrome/读屏器未验、`c63dcc7` 远端 CI 其余 job 待确认；AT39/AT40 真实外部通道、AT47 365 日归档/隐私删除实跑、AT50 Owner 真实样本/试运行/生产批准未执行；QA 未逐端浏览器/API 跑出库/装箱/PDF/物流/签收/异常/更正全链与 BELOW_FLOOR 审批（PG runtime + Architect 42/42 闭环覆盖）；**F6 真实 runtime 两仓分次出库探针 NOT_RUN（fixture 限制）**；财务/履约/售后浏览器深链与 BELOW_FLOOR 审批未全链执行；**16 迁移后 restore-drill 未重跑**（15 迁移演练 RTO 2.00s）；旧 `PRICING_FLOOR_CHANGED` 2 行历史死信待清理。前端 UI 与长尾 UI 已随 `f7c8b5f` 提交并复验（`real-v1-analytics-ops-ui` 3/3、`real-v1-ops-finance` 6/6、PG 24/226、security 12/65、G-07 runtime API 部分、G-24 delivered、RBAC grant/revoke 200）；未逐项浏览器验证的长尾交互见 §6 第 7 条，不以未运行冒充通过。
+- **建议下一步**：① 用两仓已核销订单补 **F6 真实 runtime 分次出库探针**（先 A 仓仍 CONFIRMED/PARTIALLY_DISPATCHED，再 B 仓 SHIPPED/EXHAUSTED）；② `bf53b7a` 上重跑全量 E2E + PG 24/226 + 16 迁移 restore-drill + RC 重建，并在目标机做 2vCPU/4GB 容量测试；③ 完成 Owner UAT/真实通道/试运行批准后再谈 v1.0.0 发布。
 
 ---
 附：本轮日志/证据路径（本机，非提交物）：`/tmp/akdv1-qa-*.log`、`/tmp/akdv1-rc-*.log`、`/tmp/akdv1-qa-probes/`、`.qa-32bea53-run`（QA clean worktree）、`.qa-rc-0fc04f4`（RC clean worktree）；测试报告主文件 `docs/v1/TEST_REPORT.md`、环境 `docs/v1/TEST_ENV.md`。

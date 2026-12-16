@@ -11,7 +11,7 @@
 - 代码/迁移/前端/后端/Test Kit/RC 手册/安全与独立复核材料已落盘并推送；不得宣称“全部完成/可上线”。
 - `f7c8b5f` 已修 RC 阻断项：G-07 runtime 授权、`release_note` 列错误、RBAC 角色权限、tier PATCH、F1 风险冻结释放守卫（016）、F2 过期扫描跳过履约锁、G-24 地板价通知事件名、`mapPgError` 权限错误、P30/P31/P32/P35 UI 挂载与 frontend-finance 长尾 UI、Test Kit v2、CI security 步骤。
 - Lead 本地 `f7c8b5f`：lint/build 通过；frontend **73 files/958 tests**；API unit **432**；PG **24 files/226**（含 016）；security **12 files/65**。
-- **最终条件**：QA 在 16 迁移最终 SHA 以真实 runtime/浏览器复验（G-07 各链路、F1/F2、G-24、P30–P35 UI）；Architect 独立 runtime 复核更新结论；Test Kit 015/016 复测回填；CI 8/8 全绿；PM 矩阵更新最终统计。未回填前不宣称这些项通过。
+- **最终条件**：QA 已完成（UI 3/3、ops-finance 6/6、AT 44/2/4、G-07 runtime API 部分 + PG runtime、G-24 delivered）；Architect 已完成（`bf53b7a` Go 附残留/条件，含 F6 两仓 runtime PASS、103/103、授权扫描归零、016 恢复 RTO 3.24s）；PM 矩阵已对齐 `bf53b7a`；**剩余**：Test Kit 015/016 回填、`bf53b7a` CI 8/8 全绿（`f7c8b5f` 已 8/8；`c63dcc7` 3/4）。
 
 ## 2. 门禁清单
 

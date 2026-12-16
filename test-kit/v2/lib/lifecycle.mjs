@@ -382,7 +382,7 @@ export async function verifyKit(target, guards, args, report = createReporter(ar
   let creds;
   try {
     const schema = await verifySchema(db, target);
-    check('schema', '001–014 applied, checksums match, schema_version=v1.0', schema.ok, `${schema.migrationCount} migrations · ${schema.schemaVersion}`);
+    check('schema', `migrations applied (001–${String(schema.migrationCount).padStart(3, '0')}), checksums match, schema_version=${schema.schemaVersion}`, schema.ok, `${schema.migrationCount} migrations · ${schema.schemaVersion}`);
     scope = await collectScope(db, target);
     state = scope.state;
     creds = scope.credentials;
@@ -586,9 +586,9 @@ export async function verifyKit(target, guards, args, report = createReporter(ar
     const rowOf = (rec) => orderStates.find(r => r.order_no === rec?.orderNo || r.order_no === rec?.orderId);
     const o1Row = rowOf(o1);
     const o3Row = rowOf(o3);
-    check('scenario.o1', 'order 1: receipts $700+$570 → settled $1,270 → PI/packing/East dispatch/POD → COMPLETED', o1Row?.status === 'COMPLETED' && o1Row?.financial_state === 'SETTLED' && (o1?.dispatches?.length >= 1), o1Row ? `${o1Row.order_no} ${o1Row.status}/${o1Row.financial_state}/${o1Row.fulfillment_state}` : 'missing');
-    check('scenario.o2', 'order 2: overpayment $700 on $690 → OVERPAID_PENDING_REFUND → refund approved+executed → SETTLED', o2?.finance?.overpaymentRefund?.amountCents === 1000 && o2?.finance?.finalFinancialState === 'SETTLED' && rowOf(o2)?.financial_state === 'SETTLED', `refund=${o2?.finance?.overpaymentRefund?.refundId ? 'executed' : 'missing'} final=${o2?.finance?.finalFinancialState}`);
-    check('scenario.o3', 'order 3: PRICE_CHANGE approval ($122×10 vs $129×10) → fee $6 → settled $1,220 → dispatch/POD → COMPLETED', o3?.priceApproval?.status === 'APPROVED' && o3Row?.status === 'COMPLETED' && o3Row?.financial_state === 'SETTLED', o3Row ? `${o3Row.order_no} ${o3Row.status}/${o3Row.financial_state} approval=${o3?.priceApproval?.status}` : 'missing');
+    check('scenario.o1', 'order 1: receipts $600+$513.80 → settled $1,113.80 (tier 8% + promo 15%) → PI/packing/2-warehouse dispatch (East+West)/POD → COMPLETED', o1Row?.status === 'COMPLETED' && o1Row?.financial_state === 'SETTLED' && (o1?.dispatches?.length === 2), o1Row ? `${o1Row.order_no} ${o1Row.status}/${o1Row.financial_state}/${o1Row.fulfillment_state}` : 'missing');
+    check('scenario.o2', 'order 2: overpayment $644.80 on $634.80 goods (tier 8%) → OVERPAID_PENDING_REFUND → refund approved+executed → SETTLED', o2?.finance?.overpaymentRefund?.amountCents === 1000 && o2?.finance?.finalFinancialState === 'SETTLED' && rowOf(o2)?.financial_state === 'SETTLED', `refund=${o2?.finance?.overpaymentRefund?.refundId ? 'executed' : 'missing'} final=${o2?.finance?.finalFinancialState}`);
+    check('scenario.o3', 'order 3: PRICE_CHANGE approval ($115×10 vs $109.65 tier reference) → fee $6 → settled $1,150 → 2-warehouse dispatch (East+West)/POD → COMPLETED', o3?.priceApproval?.status === 'APPROVED' && o3Row?.status === 'COMPLETED' && o3Row?.financial_state === 'SETTLED' && o3?.dispatches?.length === 2, o3Row ? `${o3Row.order_no} ${o3Row.status}/${o3Row.financial_state} approval=${o3?.priceApproval?.status}` : 'missing');
     const asCase = state.scenarios.afterSales || {};
     check('scenario.after_sales', 'after-sales case COMPLETED + AFTER_SALES_RETURN correction approved & executed (+2 on-hand)', asCase.completed?.status === 'COMPLETED' && Boolean(asCase.correctionExecuted?.executedAt), `case=${asCase.completed?.status} correction=${asCase.correctionExecuted?.executedAt ? 'executed' : 'missing'}`);
     check('scenario.o4', 'order 4: receipt reversed (original retained) → UNPAID; stock count 3 vs reserved 10 → ACTIVE freeze + OPEN discrepancy; West graphite 6→5 → OPEN discrepancy without freeze', o4?.finance?.finalFinancialState === 'UNPAID' && o4?.finance?.receipt?.status === 'REVERSED' && o4?.discrepancy?.freezeRequired === true && Boolean(o4?.discrepancyNoFreeze?.id) && o4?.discrepancyNoFreeze?.freezeRequired === false, `financial=${o4?.finance?.finalFinancialState} receipt=${o4?.finance?.receipt?.status} freeze=${o4?.discrepancy?.freezeId ? 'active' : 'missing'} noFreezeDisc=${o4?.discrepancyNoFreeze?.id ? 'open' : 'missing'}`);
@@ -604,9 +604,13 @@ export async function verifyKit(target, guards, args, report = createReporter(ar
 
     // 6) Notifications + audit.
     const notif = state.scenarios.notifications || {};
-    const totalNotif = Number((await db.one("SELECT count(*)::int AS n FROM notifications WHERE created_at >= (SELECT created_at FROM audit_logs WHERE action = 'TESTKIT_V2_INSTALL' AND target_id = $1 LIMIT 1)", [state.installId])).n);
-    const deliveredOutbox = Number((await db.one("SELECT count(*)::int AS n FROM domain_outbox WHERE created_at >= (SELECT created_at FROM audit_logs WHERE action = 'TESTKIT_V2_INSTALL' AND target_id = $1 LIMIT 1) AND status = 'delivered'", [state.installId])).n);
+    // Use the batch createdAt as the window (the worker may deliver notifications before the final INSTALL marker is written).
+    const notifSince = state.createdAt || new Date(Date.now() - 7200_000).toISOString();
+    const totalNotif = Number((await db.one('SELECT count(*)::int AS n FROM notifications WHERE created_at >= $1::timestamptz', [notifSince])).n);
+    const deliveredOutbox = Number((await db.one("SELECT count(*)::int AS n FROM domain_outbox WHERE created_at >= $1::timestamptz AND status = 'delivered'", [notifSince])).n);
     check('notifications', 'outbox worker ran (in-app only, no external send) and notifications were delivered', notif.workerRan === true && totalNotif > 0 && deliveredOutbox > 0, `notifications=${totalNotif} deliveredOutbox=${deliveredOutbox} endpoints=${j(notif.endpoints || {})}`);
+    const deadLetters = await db.many("SELECT event_type, count(*)::int AS n FROM domain_outbox WHERE status = 'dead_letter' GROUP BY event_type ORDER BY event_type");
+    check('notifications.dead_letters', 'no outbox dead letters (PRICE_FLOOR_CHANGED registered; G-24 fixed in f7c8b5f)', deadLetters.length === 0, deadLetters.length ? deadLetters.map(d => `${d.event_type}×${d.n}`).join(', ') : '0 dead letters');
     const auditRows = Number((await db.one('SELECT count(*)::int AS n FROM audit_logs')).n);
     const markers = await listKitMarkers(db);
     const markerActions = markers.map(m => m.action);

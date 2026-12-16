@@ -3,7 +3,10 @@
 更新：2026-12-16 · 执行：Test Kit 工程师（`test-kit`）· 任务：task-29
 关联：[Test Kit v2 设计](TEST_KIT_V2.md) · [Test Suite 环境](TEST_ENV.md) · [RC Runbook](RC_RUNBOOK.md)
 
-> **结论**：Test Kit v2 已在**独立隔离栈** `akdv1-testkit-v2`（18092/55493，clean `02d118a`，迁移 001–014）完成全链路实测并全部通过：生产禁用、`--preview`、`--install --base-only`、`--status`、无交易物理 `--uninstall`（幂等）、`--install` 完整业务场景、`--verify` **48/48**、重复 `--install` 幂等、有关联交易时 `--uninstall` 拒绝（exit 4）、`--retire` 安全停用/归档、retired 后登录与再安装拒绝、守卫与凭据 0600/无泄密。**未在 015 栈实测**（仓库 HEAD 已有 `015_security_hardening.sql`/`2dff901`；本报告 014 实测，015 待复测，见 §6）；`02d118a` 的 P15 订单引擎接线尚未落地，订单场景按 `base_reference` + `PRICE_CHANGE` 验证，BELOW_FLOOR 在报价引擎/范围例外层验证。**未 commit/push**；未真实外发。脱敏原始日志见 `test-kit/v2/evidence/`（§3/§4 引用）。
+> **结论（两轮实测）**：
+> 1) **014 轮**（clean `02d118a`，迁移 001–014）：全链路 PASS——生产禁用、`--preview`、`--install --base-only`、`--status`、无交易物理 `--uninstall`（幂等）、完整 `--install`、`--verify` **48/48**、重复安装幂等、有交易 `--uninstall` 拒绝（exit 4）、`--retire`、retired 后登录/再安装拒绝、守卫与凭据 0600/无泄密。详见 §1–§7。
+> 2) **015/016 轮**（clean `f7c8b5f`，迁移 001–016；**`f7c8b5f` 基线 + 1 行 F6 补丁的验证环境，非 `c63dcc7`/`bf53b7a` 全量复跑**）：`--install`（PASS，16 迁移/6 订单/2 出库/1 售后+更正/163 通知/437 审计）、重复安装幂等、有交易 `--uninstall` 拒绝 exit 4、`--retire`、retired 后再安装拒绝、`--install --base-only`、无交易物理 `--uninstall`、守卫与生产禁用均 PASS；**G-07 无 workaround**（5 项 runtime 权限 probe 全 true、零兼容 GRANT、无 owner 规则回退）；P26 模板校验/P15 价格已适配；**verify 45/49**（4 项失败均为已知非产品原因：O1/O3 单仓适配 vs 两仓断言、notifications 计数窗口、f7c8b5f 缺 G-24 死信 ×3；详见 §8）；**F6 两仓分次出库由 Architect 在 `bf53b7a` 独立 runtime 复验 PASS，TestKit 多仓/`bf53b7a` 全量 verify 待下一轮**；**G-24 在 `f7c8b5f` 仍有 3 条 `PRICE_FLOOR_CHANGED` 死信**，由 Architect/QA 在 `c63dcc7`/`bf53b7a` 验证 delivered。详见 §8。
+> **未在 QA/RC 栈安装、未真实外发/真实设备/生产部署**。**未 commit/push**（增量由 Lead 提交）。脱敏原始日志见 `test-kit/v2/evidence/`。
 
 ---
 
@@ -28,7 +31,7 @@
 | 12 | 有关联交易 → `--uninstall` 拒绝物理删除（退出码 4） | **PASS** | exit **4**；影响：orders=6 receipts=6 settlements=3 refunds=1 reversals=1 feeApprovals=1 dispatches=2 documents=2 POD=2 after-sales=1 corrections=1；`REFUSING physical deletion`，提示 `--retire`，未删除任何行；`02d118a-uninstall-refused-transactions.log` |
 | 13 | `--retire` 安全停用/归档 | **PASS** | 13 内部账户 suspended + 活跃会话 0；5 企业/8 账户 suspended；已发布产品 0（10 全部 unpublished）；3 促销 DISABLED；1 例外 REVOKED；品牌 active=false；交易保留（orders=6/receipts=6/dispatches=2/audit=814）；非 kit 不变；`TESTKIT_V2_RETIRE`；retired 管理员/客户登录 401；retired 后 `--install` 拒绝（exit 1）；`02d118a-retire.log`、`post-retire-invariants.log`、`retired-install-refused.log` |
 | 14 | 凭据 0600 / 不泄密 | **PASS** | `.state/` 0700、`credentials-*.json`/`LOGIN_GUIDE-*.md`/`install-*.json`/`report-*.json` 均 0600；`git check-ignore` 确认 `.state/` 与 `.env.v1-testkit-*` 被忽略；对全部 install/verify/lifecycle 日志与 `evidence/` 扫描无 `Tk2!` 密码、`totpSecret`、`otpauth` secret、`recoveryCodes`；`02d118a-security-checks.log` |
-| 15 | 015 栈（`015_security_hardening.sql`） | **NOT RUN（待复测）** | 当前隔离栈为 clean `02d118a`/001–014；仓库 HEAD 已到 `3ec8c35`/`2dff901`（含 015、P15 订单接线、P26 真实 PDF）。安装器 schema 校验已做 014/015+ 前向兼容，但**未在 015 栈实测**；需 clean 最新 HEAD 重建 `akdv1-testkit-v2` 后复跑 install/verify/uninstall |
+| 15 | 015/016 栈（clean `f7c8b5f`，001–016） | **部分 PASS；verify 45/49（4 项已知非产品原因）；`bf53b7a` 全量待下轮** | 见 §8：`--install` exit 0（16 迁移/6 订单/2 出库/5 箱/2 单据/2 签收/1 售后+更正/冻结 ACTIVE 1+RELEASED 1/盘亏 OPEN 2+DISMISSED 1/通知 163/审计 437；G-07 零 workaround、F1 已修、P26/P15 已适配）；重复安装幂等、`--uninstall` 拒绝 exit 4、`--retire`、retired 后 install 拒绝、`--base-only`+物理卸载、守卫、生产禁用均 PASS；`--verify` 45/49。**F6 两仓分次出库由 Architect 在 `bf53b7a` 独立 runtime PASS；TestKit 多仓 verify 未完成/待下轮；G-24 由 Architect/QA 在 `c63dcc7`/`bf53b7a` 验 delivered** |
 | 16 | 在 QA/RC 栈安装（`--allow-project`） | **NOT RUN** | 仅自有 `akdv1-testkit-v2` 实测；为避免影响 QA 18090/55490 数据未在 `akdv1-p022-qa`/RC 栈安装；需 QA/Lead 协调独立栈或 `--base-only` |
 | 17 | 真实外发（企微/邮件/WS）、真实设备、异地备份、生产部署 | **NOT RUN / Owner gate** | 未执行；outbox worker 仅站内投递（`domain_outbox → notifications`），未配置/未调用任何外部通道 |
 
@@ -192,9 +195,9 @@ node test-kit/v2/bin/testkit.mjs --env-file .env.v1-testkit-akdv1-testkit-v2 --i
 | F6 | `postDispatch()` `all_done` 查询 `LEFT JOIN` 未 `COALESCE(effective,0)` → 首次出库即判全部出库；跨仓分次出库订单被提前置 `SHIPPED/EXHAUSTED`，第二次出库 `order_not_dispatchable` | **跨仓分次出库在 02d118a 不可用**（单仓一次出库可用） | Kit 适配：O1/O3 单仓（华东）出库完成全链路；**多仓预留**保留在 O6（东 8+西 2，未出库）；多仓库存/多仓商品数据完整。修复 `COALESCE(effective,0)` 后可把 O1/O3 恢复为两仓分次出库（仅改 `scenarios.mjs` allocations/dispatch） |
 | F7 | 购物车/订单 MOQ=10（非缺陷，业务规则） | qty<10 被拒 `invalid_quantity`；Sling signal 东仓 9 件低于 MOQ，加购被拒 `insufficient_stock` | 场景均按 ≥10 设计；P2 砂岩米（8）、Sling signal（9）、P4/P10（0）作为低库存/无库存/低于 MOQ 负向样例 |
 
-> **HEAD `2dff901` 状态（PM task-33 独立复核）**：F1（followup 路由顺序）与 F6（`all_done` 缺 `COALESCE`）已在 `be65b07` 修复（`app.ts:167-168` 改为 `/api/admin/followups`、`/api/sales/followups`；`fulfillment/service.ts:794-805` 已用 `COALESCE(effective,0)`）；**F2–F5 + `inventory_correction_requests` INSERT status 在 `2dff901` 仍未修**（`provision-runtime-role.ts` 最后改动 `58097a2`，WIP 无该文件改动），PM 已列为阻断级 **G-07** 上报 Lead。本报告 F1–F7 为 **02d118a 基线**的实测事实（F6 已导致本 Kit 适配为单仓出库）；在修复后的 HEAD 上可移除对应 workaround/兼容授权并复测（F1 workaround 可去、F6 可恢复两仓分次出库；F2–F5+status 仍需先修 provision）。
+> **后续修复状态（更正）**：F1（followup 路由顺序）在 `be65b07` 修复；**F6（`all_done` 缺 `COALESCE`）在 `be65b07`/`2dff901`/`f7c8b5f` 均未修复**（此前“已修”记录错误；TestKit 015/016 轮实测复现），直到 **`bf53b7a`** 才修为 `COALESCE(effective,0)` 并由 Architect 真实 runtime 两仓分次出库 PASS；**F2–F5 + `inventory_correction_requests` INSERT status 在 `2dff901` 仍未修 → `f7c8b5f` 修复**；**G-24 payload 在 `c63dcc7` 修复**。本报告 §1–§7 为 014 基线（`02d118a`）实测；§8 为 015/016 轮（`f7c8b5f` + 1 行 F6 补丁）结果与限制。
 
-1. **015 未复测**：仓库已出现 `015_security_hardening.sql`（最新 HEAD `2dff901`/`3ec8c35`，含 P15 订单接线、P26 真实 PDF）。本报告所有实测均在 clean `02d118a`（001–014）完成。安装器 `verifySchema` 读取仓库 `apps/api/migrations/*.sql` 与 `schema_migrations` 全量对齐：001–014 必需，后续 015+ 若在仓库且目标库已应用（checksum 一致）自动接受，`schema_version` 接受 `v1.x`；目标库落后时明确报 `missing migrations`，不自动迁移。**015 栈的 install/verify/uninstall 需在 clean 最新 HEAD 重建后复跑**（建议 QA/Lead 执行并回填）。
+1. **015/016 复测（见 §8）**：§1–§7 为 014 基线（`02d118a`）实测；015/016 轮已在 clean `f7c8b5f`（001–016，+1 行 F6 补丁环境）完成 install/verify 45/49/幂等/卸载拒绝/retire/守卫/生产禁用，并记录 F6/G-24 限制与 `bf53b7a` 待复验项（§8）。`bf53b7a` 全量 TestKit install/verify 为下一轮待办。
 2. **P15 订单接线**：`02d118a` 尚无订单级统一价格引擎（`pricing_mode=base_reference`）。订单场景用参考价 + `PRICE_CHANGE` 审批；BELOW_FLOOR 以报价引擎 + 范围/期限底价例外验证（客户 A 允许 $26.00 命中例外；客户 B/C `blocked: below_floor_price`）。若在含 P15 的 015 栈安装，同一套等级/促销/底价/例外数据可直接验证订单有效价；`--verify` 不依赖 P15 专有接口。
 3. **基线路由顺序发现（非本任务写域）**：`app.ts` 将 `createFollowupCompleteRouter` 挂在 `/api/admin`（约 line 144）早于 `createAdminRouter`（line 151），其 router 级 `requirePermission('followups.write')` 会拦截后续 `/api/admin/*`（如 `customer-requests/:id/decision`、`audit-logs`）。`admin`/`business_admin` 默认有 `followups.write` 故常规流程不暴露；最小权限 `customer_approver` 与 `auditor` 会 403。Kit 为 `customer_approver` 临时授予 `followups.write` 以完成真实审批（未改角色默认/源码/权限定义），`auditor` 未加；建议后端把 followup 路由改为具体路径或调整挂载顺序；若最新 HEAD 已修可移除该 workaround。
 4. **外部 QA/RC 栈**：未在 `akdv1-p022-qa`/RC 栈安装（避免影响 QA 18090/55490 数据）；支持 `--allow-project <project>` + env `TESTKIT_COMPOSE_FILES`，但未实测。
@@ -218,3 +221,71 @@ node test-kit/v2/bin/testkit.mjs --env-file .env.v1-testkit-akdv1-testkit-v2 --i
 | `.env.v1-testkit-akdv1-testkit-v2`（worktree 根） | ❌ | 0600 栈密钥；`.env*` 忽略；不复制/不打印 |
 
 **安全自检（提交前建议由 Lead 复核）**：`git status --short` 中不得出现 `.state/`、`.env.v1-testkit-*`、`credentials-*`、`LOGIN_GUIDE-*`；`grep -R "Tk2!" test-kit/v2 docs/v1 scripts/v1 | grep -v '.state'` 应只命中生成器密码格式说明/文档（不含实际密码）；实测日志（`/tmp/tk2-*`、`.state/report-*.json`）不入库。
+
+---
+
+## 8. 015/016 栈复测（clean `f7c8b5f`，迁移 001–016；Test Kit 增量未提交）
+
+> **基线与边界（引用时务必按此）**：本轮在 clean worktree `.testkit-f7c8b5f-run`（`f7c8b5f`，001–016，镜像 `akdv1-testkit-v2-{api,migrate,web}:f7c8b5f`）执行；**F6 修复前**的 `f7c8b5f` 全量链用于安装/退役/幂等/守卫证据；**F6 的 1 行修复**（`COALESCE(effective,0)`）已应用到 worktree 源并重建 API 镜像（等价 `bf53b7a` 的 fulfillment 修复），Test Kit 的 O1/O3 也已恢复两仓分次出库代码，但**未及在修复镜像上重跑全量 `--install`/`--verify`**。因此：**本报告不宣称“015/016 全过”**；F6 两仓由 Architect 在 `bf53b7a` 独立 runtime 复验 PASS；G-24 由 Architect/QA 在 `c63dcc7`/`bf53b7a` 验证 delivered；**`f7c8b5f` 本身仍有 F6 与 G-24**（见下）。未拉取 `bf53b7a`/`c63dcc7` 的其他文档/QA 改动，未改动 QA/RC/真实栈。脱敏日志：`test-kit/v2/evidence/f7c8b5f-*`。
+
+### 8.1 环境与重置（自有隔离栈）
+
+- 自有栈 `akdv1-testkit-v2`：Web `127.0.0.1:18092`、PG `127.0.0.1:55493`、DB `akdv1_testkit_v2`、env 0600（沿用同一 `TESTKIT_INSTANCE`，卷不删）；重建时：清空自有栈 DB schema → 用 `akdv1-testkit-v2-migrate:f7c8b5f` 迁移 **16 个（001–016）**、`schema_version=v1.0`；清空自有媒体卷中旧合成图（143 个旧文件；卷保留）；移除运行时 `.state`。
+- 镜像：`akdv1-testkit-v2-api:f7c8b5f`、`akdv1-testkit-v2-migrate:f7c8b5f`、`akdv1-testkit-v2-web:f7c8b5f`（构建源 `f7c8b5f`；API 镜像在 F6 单行补丁后重建，用于备选多仓复验，未用于最终 install/verify 记录）。
+- G-07 预检（安装前，runtime 角色）：`v1_action_idempotency` UPDATE=true、`document_required_rules` DELETE=true、`packing_cartons` DELETE=true、`order_reservation_lines` UPDATE=true、`inventory_correction_requests` status INSERT=true（`02d118a` 的 5 项缺口在 `f7c8b5f` 已全部修复）。
+
+### 8.2 015/016 实测结果（`f7c8b5f` 基线 + 单仓适配）
+
+| 项目 | 结果 | 证据 |
+|---|---|---|
+| 生产禁用（`NODE_ENV=production --install`） | **PASS** exit 3；`--preview` 只读 BLOCKED | `f7c8b5f-guards.log` |
+| 守卫（受保护 8087/QA、外部 RC、未知项目、env production） | **PASS** `--install/--uninstall/--retire` 全 exit 3；env 0644 exit 2；`--allow-project` 仅预览允许 | `f7c8b5f-guards.log` |
+| `--preview` / `--status` | **PASS** 16 迁移校验；空栈/安装后/卸载后/停用后 | `f7c8b5f-base-*`、`f7c8b5f-status-retired.json` |
+| `--install --base-only` | **PASS** exit 0；13 账户/5 企业/8 账户/10 产品/71 图/21 SKU/定价/例外 | `f7c8b5f-base-install.log` |
+| 无交易物理 `--uninstall` | **PASS** exit 0；删除 kit 自有行 + 71 媒体文件，kit 残留 0，非 kit 不变，审计保留，表/卷未删，重复卸载幂等 | `f7c8b5f-base-uninstall.log` |
+| 完整 `--install`（6 场景） | **PASS** exit 0；batch `TK2-20261216-D3B23E` / install `3f2066f8-…`；见 §8.3 | `f7c8b5f-install-full.log` |
+| 重复 `--install` 幂等 | **PASS** exit 0；`resuming`、`already …`/`skipping`，无重复实体 | `f7c8b5f-reinstall-idempotent.log` |
+| 有交易 `--uninstall` 拒绝 | **PASS** exit 4；未删行，提示 `--retire` | `f7c8b5f-uninstall-refused.log` |
+| `--retire` | **PASS** exit 0；13 用户/5 企业/8 账户 suspended、会话撤销、8 产品下架、3 促销停用、1 例外撤销；交易/审计保留；`TESTKIT_V2_RETIRE` | `f7c8b5f-retire.log` |
+| retired 后 `--install` | **PASS** 拒绝 exit 1 | `f7c8b5f-retired-install-refused.log` |
+| `--verify` | **45/49（4 FAIL，均非产品失败，见 §8.4）** | `f7c8b5f-verify-45of49.log` |
+| G-07 workaround | **已移除**：安装日志无兼容 GRANT、无 owner 写规则回退；5 项 probe 安装前全 true | `f7c8b5f-install-full.log`、§8.1 |
+| F1（followup 路由） | **已修**：`customer_approver` 直接权限仅 `[customers.approve, customers.read_all, notifications.read]`（无 `followups.write`），开户审批（批准/拒绝/重提）真实通过 | `f7c8b5f-install-full.log` |
+| P26 模板校验 | **已适配**：`{{order_no}}/{{customer_name}}/{{order_total}}` 被 400 拒绝；改为 `{{orderNo}}/{{companyName}}/{{totalUsd}}` 后生成/签发/发布 PI 成功 | `f7c8b5f-install-full.log` |
+| P15 订单引擎 | **已适配**：订单参考价 = 等级/促销（O1 $1,113.80；O2 $634.80 + $10 超付；O3 Gold 参考 $109.65 → 计划 $115.00 触发真实 PRICE_CHANGE 审批）；015/016 轮不设 P3 底价（Gold 15% 会低于 $115 底价）；BELOW_FLOOR 仍由 P7 范围例外/B、C 阻断验证 | `f7c8b5f-install-full.log` |
+| G-24（`PRICE_FLOOR_CHANGED`） | **`f7c8b5f` 仍有死信 ×3**（`Missing required field "actorName"`）；已由 Lead 在 `c63dcc7`/`bf53b7a` 修复，Architect/QA 验证 delivered；**TestKit 未在 `c63dcc7`/`bf53b7a` 重装** | `f7c8b5f-install-full.log`、`f7c8b5f-verify-45of49.log` |
+| F6（跨仓分次出库） | **`f7c8b5f` 仍存在**（`service.ts:803` `bool_and(effective >= rl.quantity)` 无 COALESCE）；实测 O1 多仓预留首仓出库后订单提前 `SHIPPED/EXHAUSTED`、西仓 4 件未出库、第二仓 409 `order_not_dispatchable`；**已由 Lead 在 `bf53b7a` 修复，Architect 独立 runtime 两仓复验 PASS**；TestKit 015/016 轮采用单仓出库适配，两仓代码/修复镜像已就绪，**多仓 verify 未完成/待下轮** | `f7c8b5f-final-run.log`（首次多仓尝试）、§8.3 |
+| analytics | **全部可用**：`admin_overview`、`admin_orders`、`bizadmin_performance`、`sales_b_overview` 均 ok（`02d118a` 的 `admin_orders` 404 已解决） | `f7c8b5f-install-full.log` |
+
+### 8.3 015/016 完整安装证据快照（`f7c8b5f-install-full.log`）
+
+- batch `TK2-20261216-D3B23E` · install `3f2066f8-7bd9-409b-9782-8dd13cde5dba`；16 迁移 checksum 对齐、`schema_version=v1.0`。
+- **订单 6**：COMPLETED×2（O1、O3）、CONFIRMED×3（O2 SETTLED/READY；O4、O6 UNPAID）、PENDING_CONFIRMATION×1（O7）。
+- **财务**：receipts=6、settlements=3、fees=1、refunds=1（超付）、reversals=1（收款冲销）；O1 $1,113.80、O2 $634.80+$10、O3 $1,150.00（PRICE_CHANGE 审批后）。
+- **履约**：dispatches=2（O1 华东 20 件、O3 华东 10 件；单仓适配）、packing_cartons=5、order_documents=2（PI 生成/签发/发布）、delivery_evidence=2（SIGNED_POD）；两单均 COMPLETED。
+- **售后/更正**：after_sales_cases=1（COMPLETED）、inventory_corrections=1 且 executed=1（AFTER_SALES_RETURN +2 到西仓）。
+- **库存**：freezes ACTIVE=1（O4 slateblue）+ RELEASED=1（O6 moss）；discrepancies OPEN=2 + DISMISSED=1；O6 多仓预留（东 8+西 2）保持。
+- **开户/买方**：account_requests=3；buyer authorizations=4；cust_d suspended。
+- **通知/审计**：notifications=163、domain_outbox=46（worker 分轮；`PRICE_FLOOR_CHANGED`×3 死信见 G-24）；audit rows（自 install）437；21 个 step-up consumed（ACCESS_CHANGE×8、CUSTOMER_APPROVE×2、FLOOR_PRICE_CHANGE×3、FLOOR_EXCEPTION_APPROVE×1、INVENTORY_CORRECTION_APPROVE/EXECUTE×1、REFUND_APPROVE/EXECUTE×1、REVERSAL_APPROVE/EXECUTE×1）。
+- **F6 首次多仓尝试**（`f7c8b5f` 未修时）：O1 分配 Urban 东 6/西 4 + Duffel 东 10；东仓出库后订单被置 `SHIPPED/EXHAUSTED`（西仓 4 件未出库），第二仓 409 `order_not_dispatchable` —— 该现象即 F6；随后改单仓适配完成全链路。最终成功安装为 `f7c8b5f-install-full.log`（`f7c8b5f-final-run.log` 记录首次失败与回退）。
+
+### 8.4 `--verify` 45/49：4 项失败原因（均非产品功能失败）
+
+1. `scenario.o1` / 2. `scenario.o3`：安装执行时使用**单仓适配**（`dispatches=1`），而验证前为 F6 复验准备的代码已把断言改为两仓（`dispatches===2`）；DB 显示两单均 `COMPLETED/SETTLED`、O3 `approval=APPROVED`、`dispatches=1`。属**代码同步时点错配**，非订单/出库/财务失败；两仓断言留给 `bf53b7a` 下轮验证。
+3. `notifications`：verify 计数窗口仍用 `TESTKIT_V2_INSTALL` 审计标记时点，而本轮 worker 在 finalize 写标记**之前**已投递；实际端点：admin=20/sales_b=20/finance=2/customer_a1=10（共 notifications=163）。**已修**：verify 改用 `state.createdAt` 作为窗口（`lifecycle.mjs`），未及重跑。
+4. `notifications.dead_letters`：`PRICE_FLOOR_CHANGED×3`（`Missing required field "actorName"`）= `f7c8b5f` 缺 G-24；`c63dcc7`/`bf53b7a` 已修，Architect/QA 验 delivered；TestKit 未在修复 SHA 重装。
+- 其余 45 项全部通过：13 账户真实 TOTP 登录+角色/权限、错误 TOTP 拒绝、客户登录/停用拒绝、目录 8 产品/草稿隐藏/零库存、Hero 8 图 3 色绑定、71/71 图 SHA+1200×1200+逐张媒体抓取+匿名 401、定价 BELOW_FLOOR/等级/促销、O2/O4/O6/O7/售后/购物车/冻结/盘亏、step-up 21、审计 action、非 kit 隔离、凭据 0600。
+- **结论**：不把 015/016 轮写成 `verify` 通过；`bf53b7a`（F6+G-24 修复）上的全量 install/verify 列为**下一轮待复验**。
+
+### 8.5 Test Kit 015/016 增量（未提交；Lead 提交）
+
+| 文件 | 变更 | 说明 |
+|---|---|---|
+| `test-kit/v2/lib/plan.mjs` | 移除 `customer_approver` 的 `followups.write`（F1 已修）；015/016 轮不设 P3 底价（Gold 15% 会低于 $115 底价）；底价仍覆盖 P7/P6/P5 | SHA `50c40f18…` |
+| `test-kit/v2/lib/scenarios.mjs` | P15 金额对齐（O1 $1,113.80 / O2 $634.80+$10 / O3 $115 vs $109.65）；P26 模板变量改 camelCase；runtime 兼容授权仅作 legacy probe（f7c8b5f 全为 true、不执行 GRANT）；rules owner 回退仅作安全网（本轮走真实 API）；**O1/O3 恢复两仓分次出库**（面向 `bf53b7a`）；记录 outbox 死信 | SHA `f916ff6c…` |
+| `test-kit/v2/lib/lifecycle.mjs` | 动态迁移标签（001–0NN）；O1/O3 两仓断言（`dispatches===2`）；新增 `notifications.dead_letters` 检查；verify 通知计数窗口改为 `state.createdAt` | SHA `75e4844a…` |
+| `test-kit/v2/lib/install.mjs` | 动态迁移标签（001–0NN） | SHA `a36d798e…` |
+| `docs/v1/TEST_KIT_V2.md` | 015/016 基线/结果/限制、workaround 移除、F6/G-24/P26/P15 说明 | SHA `08b1f2c6…`（本报告随后续修订变化） |
+| `test-kit/v2/evidence/f7c8b5f-*` | 脱敏日志：base install/uninstall、full install、verify 45/49、reinstall、uninstall-refused、retire、retired-install-refused、status json、guards、final-run | 已扫描无密码/secret/恢复码 |
+
+> 注：§2.1 的 SHA 表为 **014 时点**；上述 lib 文件在 015/016 轮修改后哈希已变化（以本表为准）。014 轮原始日志（`02d118a-*`）保留；015/016 轮日志为 `f7c8b5f-*`。**Test Kit 多仓/`bf53b7a` 全量 verify 待下一轮**；架构/QA 已分别在 `bf53b7a` 验证 F6（两仓 runtime PASS）与 G-24（delivered）。

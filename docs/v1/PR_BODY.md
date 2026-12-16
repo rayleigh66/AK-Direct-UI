@@ -2,8 +2,8 @@
 
 > **状态：Draft / RC1 候选，未合并 main、未生产部署、未正式发布。**
 > 本 PR 是开发分支 `feat/aoking-direct-v1-complete` → `main` 的唯一 Draft PR。**不得合并、不得部署生产、不得创建正式 tag/release**，除非 Owner 明确批准。
-> 候选 HEAD：`c63dcc7`（2026-12-16；`f7c8b5f` + roles 列授权 + G-24 payload 修复 + 文档；迁移 001–016，`schema_version=v1.0`）。最终以 PR 页面 head SHA 与 `RC_TEST_REPORT.md`/`ARCHITECT_RC_REVIEW.md` 为准。
-> 结论：**RC1 内部工程收尾 → CONDITIONAL GO 提交 Owner 验收（Architect 独立复核 `c63dcc7` 为 Go 附残留/条件）；生产/合并/正式发布 = NO-GO（Owner 门禁未完成）**。详见 [GO_NO_GO.md](docs/v1/GO_NO_GO.md)。
+> 候选 HEAD：`bf53b7a`（2026-12-16；`f7c8b5f` + roles 列授权 + G-24 payload 修复 + 文档；迁移 001–016，`schema_version=v1.0`）。最终以 PR 页面 head SHA 与 `RC_TEST_REPORT.md`/`ARCHITECT_RC_REVIEW.md` 为准。
+> 结论：**RC1 内部工程收尾 → CONDITIONAL GO 提交 Owner 验收（Architect 独立复核 `bf53b7a` 为 Go 附残留/条件）；生产/合并/正式发布 = NO-GO（Owner 门禁未完成）**。详见 [GO_NO_GO.md](docs/v1/GO_NO_GO.md)。
 
 ## 1. 基线与范围
 
@@ -52,7 +52,7 @@
 | CI 历史 | `0fc04f4` 8/8 全绿；`06f4ffd`/`be65b07` 暴露的测试/密码 flake 已修；CI 新增 security regression 步骤，CI 中 `real-v1-*.spec.ts` 由 QA 栈执行；`f7c8b5f` 结果见 PR checks |
 | QA 历史证据（`2dff901`，15 迁移） | 全量 81 项 **56 pass/25 skip/0 fail**；RC 栈（**8090**/55492）定向 21/21；恢复演练 15 迁移 RTO 2.00s/RPO 22s；P23 导出/滚动回归/维护模式/审计导出/quick-order/P11 proxy 通过 |
 | QA/Architect 对 `f7c8b5f`（16 迁移）复验 | **进行中/回填至 `RC_TEST_REPORT.md`、`ARCHITECT_RC_REVIEW.md`**：真实 runtime G-07 各链路、F1/F2、G-24、P30/P31/P32/P35 UI E2E、全量回归；未回填前不宣称通过 |
-| 安全复核 | `SECURITY_REVIEW.md`：**Conditional Go**；阻断 0/开放高危 0；已修闭环 6；中残留 2 已接受；低 7；真实环境/Owner 门禁 5 组 |
+| 安全复核 | `SECURITY_REVIEW.md`：**Conditional Go**；阻断 0/开放高危 0；已修闭环 6；中残留 2 已接受；低 7；真实环境/Owner 门禁 5 组；G-07 为功能欠授权（非越权）已修 |
 | 架构/财务独立复核 | `ARCHITECT_RC_REVIEW.md`（初版 No-Go；`f7c8b5f` 后复验/更新）、`FINANCE_RC_VERIFICATION.md`（P23 runtime Go；F1/F2 已修待复验；F3 残留） |
 | Test Kit v2 | 隔离栈 `akdv1-testkit-v2`（18092/55493）014 实测：安装/48 项 verify/幂等/uninstall/retire/生产禁用通过；**015/016 栈复测待回填** |
 

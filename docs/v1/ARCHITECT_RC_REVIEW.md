@@ -1,12 +1,13 @@
 # AOKING Direct V1.0-RC1 · 架构师独立复核报告
 
 更新：2026-12-16 · 复核人：Architect（独立于实现/QA） · 任务：task-35
-复核基线：**最终候选 `c63dcc7`**（含 `f7c8b5f` 全部；`c63dcc7` 仅后端 2 处修复 + 文档：provision `GRANT UPDATE (id, name) ON roles`、G-24 底价通知 payload 补 `actorName/oldPriceUsd/newPriceUsd` 及 worker 投递断言；UI 同 `f7c8b5f`）。初始复核于 `2dff901`/`be65b07` 与 `f7c8b5f` 进行，修复后在同一隔离环境重新验证（见 §2、§3）。
+复核基线：**最终候选 `bf53b7a`**（含 `c63dcc7` 全部 + F6 多仓分次出库 `all_done` 修复 + QA 浏览器 E2E/PM 验收矩阵/架构与 RC 文档同步）。`c63dcc7` 为 provision `GRANT UPDATE (id, name) ON roles` + G-24 payload/worker 修复；`bf53b7a` 为 F6 修复。初始复核于 `2dff901`/`be65b07` 与 `f7c8b5f` 进行，修复后在同一隔离环境重新验证（见 §2、§3）；F6 在 `bf53b7a` 上另行复验（§2.4）。
 关联：[V1_ARCHITECTURE.md](V1_ARCHITECTURE.md)、[RC_DEPLOYMENT_GUIDE.md](RC_DEPLOYMENT_GUIDE.md)、[RC_BACKUP_ROLLBACK.md](RC_BACKUP_ROLLBACK.md)、[RC_RUNBOOK.md](RC_RUNBOOK.md)、[GO_NO_GO.md](GO_NO_GO.md)、[RC_TEST_REPORT.md](RC_TEST_REPORT.md)、[TEST_KIT_V2.md](TEST_KIT_V2.md)。
 
 > **最终结论：Go（附残留/条件）——RC1 内部工程收尾可提交 Owner RC 验收。**
 > 初版复核在 `be65b07` 发现真实 runtime 角色下 P24–P29 多条写链路失败（RC-01…RC-09）、P13 等级编辑 500、RBAC 角色权限 500、`release_note` 静默吞错等阻断；`f7c8b5f` 修复后再复核又发现 1 个新的 P1：**G-24 `PRICE_FLOOR_CHANGED` 因 payload 缺 `actorName` 被 worker 死信**（`f7c8b5f` 上实测 `dead_letter`/`config_error`，actual delivered=0）；`c63dcc7` 修复后已复验 **delivered + 站内通知 + delivery 均成功**，RBAC 角色权限 grant/revoke 在真实 provision 下 **200**。
-> 当前已独立复验：授权扫描归零、103 条断言全过、P24–P29 最小闭环、tier PATCH、RBAC 角色权限、告警更新、F1/F2/G-24、迁移 001–016（fresh/repeat/006→016）、016 备份加密与隔离恢复（RTO 3.24s）、生产配置/镜像/TestKit 守卫。**残留均为 P2/P3 文档/治理/覆盖项 + Owner/QA 门禁**（§4）；生产部署、真实域名/TLS、真实通道、异地加密备份/PITR、Owner 真实客户试运行仍为 Owner 书面批准门禁，**不等于生产上线就绪**。
+> `bf53b7a` 另修复 TestKit 复测发现的 **F6**：多仓分次出库 `bool_and(effective >= qty)` 忽略 LEFT JOIN NULL，单仓出库即误判 `all_done` 提前 SHIPPED 致第二仓 409；修为 `COALESCE(effective,0) >= rl.quantity`，架构师以两仓预留订单在真实 runtime 复验通过（§2.4）。
+> 当前已独立复验：授权扫描归零、103 条断言全过、P24–P29 最小闭环（含 F6 多仓分次出库）、tier PATCH、RBAC 角色权限、告警更新、F1/F2/G-24、迁移 001–016（fresh/repeat/006→016）、016 备份加密与隔离恢复（RTO 3.24s）、生产配置/镜像/TestKit 守卫。**残留均为 P2/P3 文档/治理/覆盖项 + Owner/QA 门禁**（§4）；生产部署、真实域名/TLS、真实通道、异地加密备份/PITR、Owner 真实客户试运行仍为 Owner 书面批准门禁，**不等于生产上线就绪**。
 
 ---
 
@@ -70,9 +71,20 @@
 - 原 `F1-RELEASE-AFTER-UNFREEZE` 失败（409 `reservation_release_conflict`）确认为 fixture 带履约锁（`fulfillment_locked_at`+settlement），被既有 `reservation_fulfillment_locked` 规则拒绝（PG 日志 `aoking_release_inventory` raise），**非 F1 风险冻结缺陷**；p29 loss 流程在更正执行后正确解冻并释放 anomaly/order/SKU freeze（见 §3.2）。
 - F2：新 fixture 即时扫描 `scanned=1, expired=1, reminded=1, skipped=0`；`fulfillment_locked_at` 的过期预留保持 **ACTIVE**（无 `RESERVATION_EXPIRED` 事件），未锁定过期预留变 **EXPIRED**（事件 1）；后台 60s 定时扫描行为一致。→ **PASS**。
 
+### 2.4 `bf53b7a` 修复并复验：F6 多仓分次出库 `all_done`
+
+- **发现（TestKit 复测，`f7c8b5f`）**：多仓预留订单先出 A 仓时，`postDispatch` 的 `all_done` 为 `bool_and(effective >= rl.quantity)`；B 仓预留行因 LEFT JOIN 无出库流水得到 NULL，`bool_and` 忽略 NULL → 单仓出库被误判为全部完成 → 订单提前 `SHIPPED/EXHAUSTED`，第二仓出库 409 `order_not_dispatchable`。
+- **修复（`bf53b7a`）**：`apps/api/src/fulfillment/service.ts` 改为 `bool_and(COALESCE(effective, 0) >= rl.quantity)`，每条预留行均参与比较；Lead/QA 报告 PG `p24P29/p24P26/p29` 6/6 通过。
+- **架构师 runtime 复验（`bf53b7a`，真实 runtime 角色 + 全新 001–016 DB + 两仓 fixture）**：
+  - 初始：订单 `CONFIRMED/FULFILLMENT_LOCKED/READY`，SKU 在 A/B 仓各 `on_hand=100, reserved=10`，预留 2 行各 10 件；
+  - 先出 A 仓 10 件（`P24 dispatch`）→ **201**；订单仍 **`CONFIRMED`**、`inventory_state=PARTIALLY_DISPATCHED`、`fulfillment_state=PARTIALLY_DISPATCHED`、`shipped_at IS NULL`、ledger=1、dispatches=1；库存 A `90/0`、B `100/10`（未被误扣/误释放）；
+  - 再出 B 仓 10 件 → **201**；订单 **`SHIPPED`**、`inventory_state=EXHAUSTED`、`fulfillment_state=DISPATCHED`、`shipped_at` 非空、ledger=2、dispatches=2；库存 A `90/0`、B `90/0`；
+  - 结果：**F6 PASS**（`/tmp/arch_f6_results.json`、`/tmp/arch_f6_probe.mjs`）。
+- **同类审计**：`apps/api/src` 中 `bool_and(` 仅此 1 处（已修）；未见其他同类 NULL 聚合误判点（静态核对）。
+
 ---
 
-## 3. 最终复验结果（`c63dcc7` 为准）
+## 3. 最终复验结果（`bf53b7a` 为准；除 F6 为 `bf53b7a` 复验外，其余后端代码与 `c63dcc7` 相同）
 
 ### 3.1 授权扫描与 103 条独立断言 — **PASS**
 
@@ -89,6 +101,7 @@
 | P26 单据 | sales 生成 PI 201 → admin issue 200 → publish 200 → 下载 200（`application/pdf`、`%PDF-`）；客户下载 200；文档索引/队列/下载正常 |
 | P25 装箱 | sales 保存 2 箱（FULL+TAIL、尺寸/毛净重/CBM）200；**出库后再改 409 `packing_locked`**（owner 套件断言；本轮 runtime 验证保存成功） |
 | P24 出库 | admin POST 出库 201（POSTED、20 件）；同 key replay 201 同 dispatch；库存 `on_hand 100→80, reserved 20→0`（owner 套件另断言 ledger=1、order SHIPPED/EXHAUSTED/DISPATCHED） |
+| **F6 多仓分次出库**（`bf53b7a`） | 两仓各 10 件：先出 A 仓 → 201，订单仍 `CONFIRMED`/`PARTIALLY_DISPATCHED`、未 shipped、ledger=1、A 90/0、B 100/10；再出 B 仓 → 201，订单 `SHIPPED`/`EXHAUSTED`/`DISPATCHED`、ledger=2、两仓 90/0（§2.4） |
 | P27 物流/签收 | PATCH 物流 200（DHL/TRK/IN_TRANSIT/promised date）；证据上传 201；签收 201 + replay 201 同 confirmation；订单 `COMPLETED`、`fulfillment_state=COMPLETED`；客户 PDF 下载 200（客户时间线/物流由 owner 套件断言） |
 | P28 售后 | 登记 201（case OPEN/lines）；admin 责任认定 200（LIABILITY_CONFIRMED）；更正执行后完成 200（`COMPLETED`/closedAt；`IN_PROGRESS` 过渡由 owner 套件断言） |
 | P29 更正 | 创建 `AFTER_SALES_RETURN` 201；无 step-up 审批 403 `step_up_required`；审批 200；执行 200；库存 `80→82`（owner 套件另断言 ledger=1、case line `returned/completed=2`） |
@@ -131,31 +144,32 @@
 
 | ID | 级别 | 残留 | 影响/建议 |
 |---|---|---|---|
-| R-01 | P2（治理） | `GO_NO_GO.md` 仍写 HEAD `f7c8b5f` 且称 Architect 复验待更新；`RC_TEST_REPORT`/`ACCEPTANCE_MATRIX` 未更新到 `c63dcc7`；最终 CI 未绿 | 由 Lead/QA 更新 GO_NO_GO/RC_TEST_REPORT/PR_BODY 引用 `c63dcc7` 与本报告；CI 结果以 PR checks 为准 |
-| R-02 | P2（架构契约） | `V1_ARCHITECTURE.md` §3.1/§13/§14 与 `ADR.md` 尚未同步最终实际授权：role permissions 编辑保留、`GRANT UPDATE (id,name) ON roles`、`v1_action_idempotency` 结果 UPDATE、`inventory_correction_requests.status` INSERT、新增 DELETE 表（packing_cartons/document_required_rules/business_defaults/sku_packaging_overrides/role_permissions）、`customer_tiers.code`、anomaly/freeze/alert 列 UPDATE、016 风险冻结释放守卫；§13.3“DELETE 仅 9 表/packing_cartons 用 CANCELLED”与实现不一致 | 建议 Lead/Architect 同批更新架构与 ADR，保留“runtime 最小权限 + 变更理由”记录；本次报告不在 task-35 文档写作用域内改 V1_ARCHITECTURE |
-| R-03 | P2（测试覆盖） | P24–P29 真实 runtime 闭环由架构师 `/tmp` 脚本验证，仓库内尚未固化为 runtime 集成测试；`p24*/p28*/p29*/p10Rbac/p13TierLifecycle` 仍 owner 连接；浏览器全链仍 NOT_RUN | 以 `p23RuntimeExport` 为模板补 P24–P29 + RBAC 角色权限 + tier PATCH + G-24 投递 + 016 守卫的 runtime 测试；QA 在 `c63dcc7` 完成真实浏览器 P24–P29/P30–P35 后更新 `RC_TEST_REPORT` |
+| R-01 | P2（治理） | `GO_NO_GO.md` 当前仍写 HEAD `c63dcc7`（`bf53b7a` 尚未同步）；`bf53b7a` 最终 CI 未绿；QA 浏览器 E2E（P30/P31/P32/P35、ops-finance）已在 `bf53b7a`/前序提交完成（commit 说明 3/3、6/6；`RC_TEST_REPORT`/`ACCEPTANCE_MATRIX` 由 QA/PM 持续更新） | Lead/QA 将 `GO_NO_GO`/`RC_TEST_REPORT`/PR 文档同步到 `bf53b7a`（含 F6 复验），最终 CI 以 PR checks 为准 |
+| R-02 | 已关闭（`bf53b7a`） | `V1_ARCHITECTURE`/`ADR` RC1 addenda 已补齐 016、最终 runtime 授权/DELETE 例外、admin-only、F1/F2/G-24、路由（commit 说明；本次核对已纳入） | 后续变更继续同步；F6 建议同时补一条“多仓分次出库 all_done”不变量/测试说明（见 R-08） |
+| R-03 | P2（测试覆盖） | P24–P29 真实 runtime 闭环由架构师 `/tmp` 脚本验证，仓库内尚未固化为 runtime 集成测试；`p24*/p28*/p29*/p10Rbac/p13TierLifecycle` 仍 owner 连接；QA 浏览器 E2E 已覆盖新页面/ops-finance，但 P24–P29 全链仍以 owner 集成 + 独立 runtime 探针为主 | 以 `p23RuntimeExport` 为模板补 P24–P29（含 F6 多仓分次出库）+ RBAC 角色权限 + tier PATCH + G-24 投递 + 016 守卫的 runtime 测试并纳入 CI |
 | R-04 | P3（诊断） | `mapPgError` 仅对 `42501` 改为 500+日志；其他未知 PG 错误仍按消息首词映射为 409；app.ts 未捕获异常仅记录 `error.name` | 建议仅白名单已知 guard 码；未知错误 500 + 结构化日志（表/操作/请求 ID） |
-| R-05 | P3（脚本/打包） | `scripts/v1/rc-stack.sh`/`rc-e2e.sh`/`rc.compose.yml` 头注释仍写 8089；`.dockerignore` 未排除 `test-kit/`、`scripts/`（镜像实测不含，仅构建上下文更大）；`release-manifest.mjs` 默认 version `0.0.0`（建议发布显式 `RELEASE_VERSION=1.0.0-rc.1`）；`TEST_KIT_V2.md` 基线/迁移数说明偏旧 | 例行清理，不阻断；发布流程显式记录版本与清单 |
+| R-05 | P3（脚本/打包） | `bf53b7a` 已修 rc 脚本 8089 注释并 `.dockerignore` 排除 `test-kit/`；仍余：`release-manifest.mjs` 默认 version `0.0.0`（发布显式 `RELEASE_VERSION=1.0.0-rc.1`）、`TEST_KIT_V2.md` 基线说明（工作树更新中） | 发布流程显式记录版本/清单；TestKit 文档随最终提交收口 |
 | R-06 | P2（运营/Owner） | Compose `backup` 为本地明文循环；加密副本/异地靠宿主人工/cron `backup-encrypted.sh`，不删明文源；无 WAL/PITR；`BACKUP_ENCRYPTION_KEY_FILE` 托管/调度/异地未验收 | Owner 明确“仅加密留存/明文清理”策略、密钥托管与调度；生产前完成异地/PITR 与恢复演练；文档已如实描述 |
 | R-07 | P3（文档） | `RC_DEPLOYMENT_GUIDE §8` 压测为 `02d118a` 历史数据；`RC_BACKUP_ROLLBACK` P36 RTO 1.82s 为历史基线（已补最终 016 复验 3.24s） | 保留历史标注即可；目标机压测另列 Owner gate |
+| R-08 | P2（测试覆盖/回归） | **F6 多仓分次出库**：`f7c8b5f` 的 `bool_and`+LEFT JOIN NULL 缺陷未被 owner 集成测试捕获，由 TestKit/架构师 runtime 发现；`bf53b7a` 已修并由架构师两仓 runtime 复验，但仓库内尚无“多仓分次出库 all_done”自动化用例（PG 套件本次 6/6 通过为单仓/相关场景） | 建议在 `p24P29Fulfillment`（或新 runtime 测试）增加：两仓预留 A→`CONFIRMED/PARTIALLY_DISPATCHED`（不得提前 SHIPPED/释放 B 仓）→B→`SHIPPED/EXHAUSTED`；并复核其他 `bool_and`/聚合 NULL 语义（当前仅此 1 处） |
 
 ---
 
 ## 5. Go / No-Go
 
-- **最终判定：Go（附残留/条件）**——RC1 内部工程收尾与提交 Owner RC 验收的门禁：初版 P0/P1（runtime 授权/`release_note`/RBAC/016）与复验发现的 G-24 均已修复并经独立 runtime 复验；授权扫描归零、103 断言、P24–P29 最小闭环、F1/F2/G-24、迁移与恢复、配置/镜像/TestKit 均通过。
+- **最终判定：Go（附残留/条件）**——最终候选 **`bf53b7a`**：初版 P0/P1（runtime 授权/`release_note`/RBAC/016）、复验发现的 G-24、以及 TestKit 复测发现的 F6 多仓分次出库均已修复并经独立 runtime 复验；授权扫描归零、103 断言、P24–P29 最小闭环（含 F6）、F1/F2/G-24、迁移与恢复、配置/镜像/TestKit 均通过。
 - **条件（由 Lead/QA/Owner 完成，不改变本报告对代码的 Go 判断）**：
-  1. QA 在 `c63dcc7` 完成真实浏览器 P24–P29、P30–P35 与 RC 栈复验，更新 `RC_TEST_REPORT`/`ACCEPTANCE_MATRIX`；`c63dcc7` CI 全绿。
-  2. 更新 `GO_NO_GO.md`（HEAD→`c63dcc7`、引用本报告最终结论）、`V1_ARCHITECTURE`/`ADR`（R-02）、PR 文档；处理/接受 R-03…R-07。
+  1. QA/PM 将 `RC_TEST_REPORT`/`ACCEPTANCE_MATRIX`/`GO_NO_GO.md` 同步到 `bf53b7a`（含 F6 复验与本报告最终结论）；`bf53b7a` CI 全绿；QA 浏览器 E2E 已覆盖新页面/ops-finance，P24–P29 全链若仍非浏览器覆盖需在报告如实标注。
+  2. 处理/接受 R-03、R-08（补多仓分次出库/F6 自动化用例）与 R-05…R-07；`V1_ARCHITECTURE`/`ADR` addenda 已随 `bf53b7a` 补齐。
   3. 残留 P2/P3 由 Lead/Owner 记录接受；不将本报告误读为生产上线许可。
 - **生产硬门禁（不变）**：生产部署、真实域名/DNS/TLS、真实企微/SMTP/WS/告警凭据与发送、异地加密备份/PITR、真实客户试运行、正式发布/tag/合并 main 均需 Owner 书面批准与验收。
-- 若 `c63dcc7` 之后有代码/迁移/配置变更，需按变更范围重跑：授权扫描、受影响 runtime 闭环、迁移/恢复与 103 断言。
+- 若 `bf53b7a` 之后有代码/迁移/配置变更，需按变更范围重跑：授权扫描、受影响 runtime 闭环、迁移/恢复与 103 断言；F6 相关变更须复跑多仓分次出库验证。
 
 ---
 
 ## 6. 本次文档修订与交付
 
-- 新增/更新本报告：`docs/v1/ARCHITECT_RC_REVIEW.md`（最终版，含 `c63dcc7` 复验与残留）。
+- 新增/更新本报告：`docs/v1/ARCHITECT_RC_REVIEW.md`（终版 `bf53b7a`：含 `c63dcc7` 复验、F6 修复/复验、R-08 与残留）；`V1_ARCHITECTURE`/`ADR`/`GO_NO_GO`/`RC_TEST_REPORT`/QA 矩阵由 Lead/QA/PM 在 `bf53b7a` 同步。
 - 修订 RC 文档（均在本报告工作树，未改业务源码/迁移/测试；未 commit）：
   - `RC_DEPLOYMENT_GUIDE.md`：RC 端口 8089→8090 并标注 8089 被既有 UAT 占用；`backup` 实际机制（postgres 镜像+`backup-container.sh` 本地明文循环；加密/异地另跑 `backup-encrypted.sh`）；一次性备份命令；最新迁移/ready 更新为 **016**。
   - `RC_BACKUP_ROLLBACK.md`：备份对象/保留、RPO/RTO 表述、§2 一次性备份命令（`run --rm backup` 会进入常驻循环，改为 `run --rm --no-deps --entrypoint /bin/sh backup /scripts/backup-container.sh`）、明文源与加密副本关系；§3 补记最终 **001–016 独立恢复演练**（16 迁移/146 表/11 订单/113 审计/媒体 5/RTO 3.24s）。
@@ -174,6 +188,7 @@
 | 补验（RBAC 诊断/F1 无锁/F2 新 fixture） | `/tmp/arch_final_followup_results.json`、`/tmp/arch_final_followup.mjs` |
 | c63dcc7 ROLEPERM + G-24 入队 | `/tmp/arch_g24_rp_results.json`、`/tmp/arch_final_g24_roleperm.mjs` |
 | G-24 worker 投递 / 告警更新 | `/tmp/arch_worker_final.log`、`/tmp/arch_worker_once.ts` |
+| F6 多仓分次出库（bf53b7a） | `/tmp/arch_f6_results.json`、`/tmp/arch_f6_probe.mjs`、`/tmp/arch_f6_seed.sql` |
 | 授权扫描 | `/tmp/arch_grant_scan.py`、`/tmp/arch_grant_scan2.py`、`/tmp/priv_all.txt`、`/tmp/grant_upd_cols.txt`、`/tmp/grant_ins_cols.txt` |
 | PG/API 日志 | `docker logs akdv1-arch-rc-pg`（`order_risk_frozen`、`permission denied for table roles` 等历史证据）、`/tmp/arch-rc-api*.log` |
 | 迁移 | `arch_rc`（16 applied；repeat 0/16）、`arch_upgrade16`（006→016：10 applied/6 skipped）、016 手工重放 ×2 |
