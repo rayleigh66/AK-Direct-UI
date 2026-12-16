@@ -86,7 +86,7 @@ curl -fsS https://$DOMAIN/api/ready
 curl -fsSI https://$DOMAIN/ | grep -iE 'strict-transport|content-security|x-frame|referrer|permissions'
 ```
 
-预期：`db` healthy、`migrate` exited 0、`api` healthy、`web` healthy；`/api/health` 返回 ok；`/api/ready` 显示 `schema_version=v1.0` 与最新迁移（`015_security_hardening.sql`，若 015 已合入）；匿名访问 `/api/auth/session` 为 401；`/` 返回 Real-only SPA；`/api/*` 带 `no-store`。
+预期：`db` healthy、`migrate` exited 0、`api` healthy、`web` healthy；`/api/health` 返回 ok；`/api/ready` 显示 `schema_version=v1.0` 与最新迁移（`015_security_hardening.sql`）；匿名访问 `/api/auth/session` 为 401；`/` 返回 Real-only SPA；`/api/*` 带 `no-store`。
 
 ### 4.1 最高管理员安全创建
 
@@ -143,7 +143,7 @@ curl -fsS https://$DOMAIN/api/health && curl -fsS https://$DOMAIN/api/ready
 # 5) 冒烟：登录/2FA/权限/关键读写/导出/通知/健康；记录结果与 commit
 ```
 
-- 迁移只追加；schema_version 保持 `v1.0`；`015_security_hardening.sql` 等新增迁移自动应用。升级前确认 `migrations` 与 `MIGRATION_DATABASE_URL`；runtime 不允许 DDL；migrate 任务失败时 `api` 不会启动。
+- 迁移只追加；schema_version 保持 `v1.0`；`015_security_hardening.sql`（step-up 绑定列触发器）等新增迁移自动应用。升级前确认 `migrations` 与 `MIGRATION_DATABASE_URL`；runtime 不允许 DDL；migrate 任务失败时 `api` 不会启动。
 - 回滚原则与步骤见 [RC_BACKUP_ROLLBACK.md](RC_BACKUP_ROLLBACK.md)。若新迁移已执行且旧代码不兼容，禁止直接回退代码；应前向修复或在隔离演练中验证恢复方案并由 Owner 批准。
 
 ## 6. 健康检查、日志与日常运维

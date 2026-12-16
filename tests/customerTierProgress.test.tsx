@@ -19,6 +19,7 @@ vi.mock('../src/auth/api', async importOriginal => {
 });
 
 import { CustomerTierProgressPanel } from '../src/real/views/v1Ops/CustomerTierProgressPanel';
+import { normalizeCustomerTier } from '../src/real/views/v1Ops/customerPricing';
 import { AuthApiError } from '../src/auth/api';
 
 const LOCALES: CustomerLocale[] = ['en', 'zh-CN', 'es', 'fr'];
@@ -256,6 +257,43 @@ describe('CustomerTierProgressPanel (P13 R04-Q04)', () => {
     fireEvent.click(screen.getByTestId('customer-tier-retry'));
     await screen.findByTestId('customer-tier-progress');
     expect(apiMock.apiJson).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('CustomerTierProgressPanel snapshot + loading height (task-37 scroll regression)', () => {
+  it('renders a parent-provided tier snapshot synchronously on remount without refetching', () => {
+    const initialTier = normalizeCustomerTier(TIER_PAYLOAD)!;
+    renderPanel('en', { initialTier });
+    // Synchronous getBy: no loading placeholder, so the full card height is in the DOM
+    // when the catalogue's useLayoutEffect restores the scroll position.
+    const panel = screen.getByTestId('customer-tier-progress');
+    expect(panel.getAttribute('data-tier-state')).toBe('ready');
+    expect(screen.getByTestId('customer-tier-current').textContent).toContain('Tier: Silver');
+    expect(screen.getByTestId('customer-tier-next').textContent).toContain('Spend $18765.50 more to reach Gold');
+    expect(apiMock.apiJson).not.toHaveBeenCalled();
+  });
+
+  it('renders a cached empty snapshot synchronously as the N/A empty state', () => {
+    renderPanel('en', { initialTier: null });
+    expect(screen.getByTestId('customer-tier-empty')).toBeTruthy();
+    expect(screen.queryByTestId('customer-tier-progress')).toBeNull();
+    expect(apiMock.apiJson).not.toHaveBeenCalled();
+  });
+
+  it('reserves a stable loading height while the tier request is pending (no list collapse)', async () => {
+    let resolveRequest!: (value: unknown) => void;
+    apiMock.apiJson.mockReturnValueOnce(
+      new Promise(resolve => {
+        resolveRequest = resolve;
+      })
+    );
+    renderPanel('en');
+    const loading = screen.getByTestId('customer-tier-progress');
+    expect(loading.getAttribute('data-tier-state')).toBe('loading');
+    expect(loading.className).toContain('min-h-[160px]');
+    expect(loading.className).toContain('sm:min-h-[112px]');
+    resolveRequest(TIER_PAYLOAD);
+    await screen.findByTestId('customer-tier-current');
   });
 });
 

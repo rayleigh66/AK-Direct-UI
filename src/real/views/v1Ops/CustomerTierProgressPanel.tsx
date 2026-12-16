@@ -11,6 +11,7 @@ import {
 } from '../../../i18n/customerMessages';
 import {
   loadCustomerTier,
+  normalizeCustomerTier,
   type CustomerTierView,
   type LoadCustomerTierOptions,
 } from './customerPricing';
@@ -30,6 +31,14 @@ export interface CustomerTierProgressPanelProps {
   previewCompanyId?: string;
   /** Tier object already present in the preview payload (top-level `tier`); may be null. */
   previewTier?: unknown;
+  /**
+   * Cached tier snapshot from the parent (e.g. CustomerCatalogView). `null` means
+   * "loaded: no tier"; `undefined` means "not loaded yet". When provided, the card
+   * renders the full height synchronously on mount instead of showing the loading
+   * placeholder, so remounting after the product gallery cannot collapse the list
+   * and clamp the restored scroll position (task-37).
+   */
+  initialTier?: CustomerTierView | null;
   testId?: string;
   className?: string;
   /** Optional callback for tests/telemetry when data loads (never contains internal data). */
@@ -45,28 +54,59 @@ type LoadState =
 const CARD_CLASS =
   'fo-card min-w-0 overflow-hidden p-3 sm:p-4';
 
+/**
+ * Reserve the approximate ready-card height while loading. Combined with the
+ * parent snapshot this keeps CLS small on first load and prevents the catalogue
+ * list from collapsing below the scrollable height during async tier loading.
+ */
+const LOADING_MIN_HEIGHT = 'min-h-[160px] sm:min-h-[112px]';
+
+function initialStateFor(
+  initialTier: CustomerTierView | null | undefined,
+  previewTier: unknown,
+  hasPreviewTier: boolean
+): LoadState {
+  if (initialTier !== undefined) return { status: 'ok', data: initialTier };
+  if (hasPreviewTier) {
+    const normalized = normalizeCustomerTier(previewTier);
+    return normalized ? { status: 'ok', data: normalized } : { status: 'hidden' };
+  }
+  return { status: 'loading' };
+}
+
 export const CustomerTierProgressPanel: React.FC<CustomerTierProgressPanelProps> = ({
   previewCompanyId,
   previewTier,
+  initialTier,
   testId = 'customer-tier-progress',
   className,
   onLoaded,
 }) => {
   const { t, locale } = useCustomerLanguage();
   const detailsId = useId();
-  const [state, setState] = useState<LoadState>({ status: 'loading' });
+  const [state, setState] = useState<LoadState>(() =>
+    initialStateFor(initialTier, previewTier, previewTier !== undefined)
+  );
   const [expanded, setExpanded] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
   const hasPreviewTier = previewTier !== undefined;
 
   useEffect(() => {
     let cancelled = false;
+    // Parent snapshot (catalogue remount after gallery): render synchronously, no refetch.
+    if (initialTier !== undefined) {
+      setState({ status: 'ok', data: initialTier });
+      return;
+    }
+    // Preview payload tier: same synchronous path (no loading placeholder / CLS).
+    if (hasPreviewTier) {
+      const normalized = normalizeCustomerTier(previewTier);
+      setState(normalized ? { status: 'ok', data: normalized } : { status: 'hidden' });
+      if (normalized) onLoaded?.(normalized);
+      return;
+    }
     setState({ status: 'loading' });
-    const options: LoadCustomerTierOptions = hasPreviewTier
-      ? { previewTier }
-      : previewCompanyId
-        ? { previewCompanyId }
-        : {};
+    const options: LoadCustomerTierOptions = previewCompanyId ? { previewCompanyId } : {};
     let request: Promise<Awaited<ReturnType<typeof loadCustomerTier>>>;
     try {
       request = loadCustomerTier(options);
@@ -92,9 +132,9 @@ export const CustomerTierProgressPanel: React.FC<CustomerTierProgressPanelProps>
     return () => {
       cancelled = true;
     };
-    // previewTier is a stable object from the catalogue preview payload; reloadTick re-runs retries.
+    // previewTier/initialTier are stable values owned by the catalogue; reloadTick re-runs retries.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasPreviewTier, previewTier, previewCompanyId, reloadTick]);
+  }, [hasPreviewTier, previewTier, previewCompanyId, reloadTick, initialTier]);
 
   if (state.status === 'hidden') return null;
 
@@ -104,11 +144,15 @@ export const CustomerTierProgressPanel: React.FC<CustomerTierProgressPanelProps>
         data-testid={testId}
         data-tier-state="loading"
         aria-busy="true"
-        className={`${CARD_CLASS} ${className ?? ''}`}
+        className={`${CARD_CLASS} ${LOADING_MIN_HEIGHT} ${className ?? ''}`}
       >
         <div role="status" className="flex items-center gap-2 text-xs text-[var(--muted)]">
           <Sparkles className="h-4 w-4 text-[var(--orange-deep)]" aria-hidden="true" />
           {customerText(locale, 'Loading tier details…')}
+        </div>
+        <div aria-hidden="true" className="mt-3 space-y-2 motion-safe:animate-pulse">
+          <div className="h-3 w-2/3 rounded bg-slate-100" />
+          <div className="h-2 w-full rounded bg-slate-100" />
         </div>
       </section>
     );

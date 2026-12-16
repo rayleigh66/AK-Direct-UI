@@ -231,6 +231,15 @@ describe('customer UI source guards', () => {
     expect(catalog).toContain('normalizeCustomerSkuPricing');
     expect(catalog).toContain('extractPreviewTier');
     expect(catalog).toContain('previewTier={preview ? previewTier : undefined}');
+    // task-37: the loaded tier snapshot is cached in the catalogue so returning from
+    // the gallery remounts the panel at full height instead of collapsing the list.
+    expect(catalog).toContain('initialTier={tierSnapshot}');
+    expect(catalog).toContain('onLoaded={setTierSnapshot}');
+    expect(catalog).toContain('setTierSnapshot(undefined)');
+    const tierPanel = readSource('src/real/views/v1Ops/CustomerTierProgressPanel.tsx');
+    expect(tierPanel).toContain('initialTier');
+    expect(tierPanel).toContain('LOADING_MIN_HEIGHT');
+    expect(tierPanel).toContain('min-h-[160px]');
     expect(gallery).toContain('normalizeCustomerSkuPricing');
     expect(gallery).toContain('CustomerPriceBreakdown');
     expect(cart).toContain('normalizeCartItemPricing');

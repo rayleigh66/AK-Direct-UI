@@ -310,6 +310,19 @@ test('admin creates catalogue and stock, customer browses authorised products', 
     .getAttribute('value');
   await seriesFilter.selectOption(seriesValue!);
   await expect(productCard).toBeVisible();
+  // P15/P13: the customer tier-progress panel loads asynchronously above the
+  // grid. Let it settle before capturing the scroll position, otherwise its
+  // late height change is mistaken for a lost scroll position on return.
+  await expect
+    .poll(
+      async () => {
+        const panel = page.getByTestId('customer-tier-progress');
+        if (!(await panel.count())) return 'absent';
+        return (await panel.first().getAttribute('data-tier-state')) ?? 'unknown';
+      },
+      { timeout: 20_000 }
+    )
+    .not.toBe('loading');
   // Capture the list position at the moment the card is actionable; the
   // browser's native focus-on-click must not be mistaken for a drawer jump.
   await productCard.scrollIntoViewIfNeeded();
@@ -418,6 +431,11 @@ test('admin creates catalogue and stock, customer browses authorised products', 
   await expect(search).toHaveValue(productCode);
   await expect(seriesFilter).toHaveValue(seriesValue!);
   await expect(productCard).toBeVisible();
+  // P02.2: returning from the gallery must preserve the list scroll position.
+  // Regression observed on 3ec8c35 (P15/P13): the async tier-progress panel
+  // remounts inside the list branch, collapses while loading and makes the
+  // restored scroll get clamped to 0 on mobile (scrollBefore 64 -> 0,
+  // card top 554 -> 625). Keep the strict assertion; see TEST_REPORT defect.
   expect(Math.abs((await page.evaluate(() => window.scrollY)) - scrollBefore)).toBeLessThanOrEqual(1);
 
   // Reopening resets drafts from the shared cart without losing the filter.

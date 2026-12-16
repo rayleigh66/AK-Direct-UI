@@ -11,7 +11,41 @@ MFA_TOTP_CLI="$MFA_LIB_ROOT/scripts/v1/totp.mjs"
 # Strong password accepted by the P09 policy (15+ chars, 3 classes, no common
 # words/sequences/identity fragments). Random per run.
 random_e2e_password() {
-  python3 -c 'import secrets; print("Qa!" + secrets.token_hex(10) + "7x" + secrets.token_hex(10) + "Z9")'
+  # Reject the password policy's 4-char alphabet/digit/keyboard runs, repeated
+  # patterns and identity words before returning; purely random hex can (rarely)
+  # contain "abcd", "1234", "e2e" etc. and make CI flaky.
+  python3 - <<'PY'
+import re
+import secrets
+
+ROWS = [
+    'abcdefghijklmnopqrstuvwxyz',
+    '0123456789',
+    'qwertyuiop',
+    'asdfghjkl',
+    'zxcvbnm',
+]
+WORDS = ('e2e', 'sales', 'admin', 'fresh', 'business', 'aoking', 'secret')
+
+
+def unacceptable(password: str) -> bool:
+    lower = password.lower()
+    if re.search(r'(.)\1{3,}', lower) or re.search(r'(.{2,4})\1{2,}', lower):
+        return True
+    for row in ROWS:
+        for start in range(len(row) - 3):
+            forward = row[start:start + 4]
+            if forward in lower or forward[::-1] in lower:
+                return True
+    return any(word in lower for word in WORDS)
+
+
+while True:
+    candidate = 'Qa!' + secrets.token_hex(10) + '7x' + secrets.token_hex(10) + 'Z9'
+    if not unacceptable(candidate):
+        print(candidate)
+        break
+PY
 }
 
 # mfa_state_write <email> <secret> <last_step> <recovery_codes_json>

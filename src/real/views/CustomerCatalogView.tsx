@@ -2,7 +2,7 @@ import { useCustomerLanguage } from '../../i18n/customerLanguage';
 import { customerContent, customerMessage } from '../../i18n/customerMessages';
 import { customerErrorMessage } from '../../i18n/customerErrors';
 import { CustomerTierProgressPanel } from './v1Ops/CustomerTierProgressPanel';
-import { extractPreviewTier, normalizeCustomerSkuPricing } from './v1Ops/customerPricing';
+import { extractPreviewTier, normalizeCustomerSkuPricing, type CustomerTierView } from './v1Ops/customerPricing';
 import { CustomerPriceInline } from './v1Ops/CustomerPriceDisplay';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -35,6 +35,8 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
   const [series, setSeries] = useState<SeriesDto[]>([]);
   const [tags, setTags] = useState<TagDto[]>([]);
   const [previewTier, setPreviewTier] = useState<unknown>(undefined);
+  // Cached tier result so the panel remounts at full height when returning from the gallery.
+  const [tierSnapshot, setTierSnapshot] = useState<CustomerTierView | null | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -55,6 +57,8 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
   const load = () => {
     setLoading(true);
     setError('');
+    // Explicit reloads (retry/company switch) refresh the cached tier snapshot too.
+    setTierSnapshot(undefined);
     const generation = ++loadGeneration.current;
     const request = previewCompanyId
       ? getCataloguePreview(previewCompanyId)
@@ -250,9 +254,14 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
           {t(hasEnginePricing ? "Authorised products · your prices" : "Authorised products · reference USD prices")}
         </p>
       </div>
+      {/* Keep the loaded tier snapshot across gallery open/return: remounting the
+          panel with its loading placeholder used to collapse mobile list height
+          and clamp the restored scroll position to 0 (task-37). */}
       <CustomerTierProgressPanel
         previewCompanyId={previewCompanyId}
         previewTier={preview ? previewTier : undefined}
+        initialTier={tierSnapshot}
+        onLoaded={setTierSnapshot}
       />
       <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center gap-2">

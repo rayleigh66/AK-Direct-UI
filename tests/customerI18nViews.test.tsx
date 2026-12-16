@@ -12,6 +12,7 @@ import {
 } from '../src/i18n/customerLanguage';
 import { customerText, customerMessage, customerUsd, type CustomerLocale } from '../src/i18n/customerMessages';
 import { DRAFT_VERSION, shippingDraftKey } from '../src/real/shippingDraft';
+import { loadCustomerTier, normalizeCustomerTier } from '../src/real/views/v1Ops/customerPricing';
 import { customerIssueText } from '../src/i18n/customerErrors';
 import type { CartDto, CustomerProductDto } from '../src/real/types';
 
@@ -217,6 +218,7 @@ beforeEach(() => {
   window.sessionStorage.clear();
   window.localStorage.clear();
   submitOrderMock.submitOrder.mockReset();
+  vi.mocked(loadCustomerTier).mockClear();
   mockCart();
 });
 
@@ -753,6 +755,52 @@ describe('P15 effective pricing display (catalog, gallery, cart)', () => {
     );
     expect(document.body.textContent ?? '').not.toContain('4B-05');
     expect(dialog).toBeTruthy();
+  });
+
+  it('keeps the tier snapshot across gallery open/return and remounts the panel ready without refetching (task-37)', async () => {
+    const tier = normalizeCustomerTier({
+      tier: { id: 'tier-silver', code: 'silver', name: '白银', nameEn: 'Silver', discountBps: 500, minPurchaseCents: 500000, sortOrder: 2 },
+      discountBps: 500,
+      rollingPurchaseCents: 123450,
+      windowMonths: 12,
+      windowStart: '2025-12-16',
+      windowEnd: '2026-12-16',
+      nextTier: { id: 'tier-gold', code: 'gold', name: '黄金', nameEn: 'Gold', minPurchaseCents: 2000000, gapCents: 1876550, discountBps: 800 },
+      isHighestTier: false,
+      downgrade: null,
+      noHistory: false,
+      evaluatedAt: '2026-12-16T05:50:00.000Z',
+    });
+    expect(tier).not.toBeNull();
+    vi.mocked(loadCustomerTier).mockResolvedValueOnce({ state: 'ok', data: tier! });
+    vi.mocked(api.listCustomerProducts).mockResolvedValue([productFixture()]);
+    vi.mocked(api.listCustomerBrands).mockResolvedValue([]);
+    vi.mocked(api.listCustomerSeries).mockResolvedValue([]);
+    vi.mocked(api.listCustomerTags).mockResolvedValue([]);
+    mockCart({ cart: cartFixture([visibleCartItem({ quantity: 0 })]) });
+
+    renderCustomer(<CustomerCatalogView />, 'en');
+    // The loading placeholder renders first; wait for the async tier result to settle.
+    await waitFor(() =>
+      expect(screen.getByTestId('customer-tier-progress').getAttribute('data-tier-state')).toBe('ready')
+    );
+    const panel = screen.getByTestId('customer-tier-progress');
+    expect(screen.getByTestId('customer-tier-current').textContent).toContain('Tier: Silver');
+    expect(loadCustomerTier).toHaveBeenCalledTimes(1);
+
+    // Open the gallery: the list branch (and the tier card) unmounts.
+    fireEvent.click(screen.getByTestId('catalog-product-card'));
+    await screen.findByTestId('catalog-gallery');
+    expect(screen.queryByTestId('customer-tier-progress')).toBeNull();
+
+    // Return to the catalogue: the cached snapshot renders the ready card synchronously,
+    // so the full list height exists when the catalog restores the scroll position.
+    fireEvent.click(screen.getByTestId('catalog-gallery-back'));
+    const returned = screen.getByTestId('customer-tier-progress');
+    expect(returned.getAttribute('data-tier-state')).toBe('ready');
+    expect(screen.getByTestId('customer-tier-current').textContent).toContain('Tier: Silver');
+    expect(screen.getByTestId('catalog-product-card')).toBeTruthy();
+    expect(loadCustomerTier).toHaveBeenCalledTimes(1);
   });
 
   it('explains a blocked tier/promotion policy publicly without exposing floor data', () => {
