@@ -1,7 +1,7 @@
 # AOKING Direct V1.0 · RC / 试运行 / 发布 Runbook（P39–P40）
 
 更新：2026-12-15 · Owner 批准前不得执行生产部署、正式试运行或正式发版。
-关联：[验收矩阵](ACCEPTANCE_MATRIX.md) · [UAT 运行手册](UAT_RUNBOOK.md) · [测试环境](TEST_ENV.md) · [生产 preflight](../../scripts/v1/prod-preflight.mjs) · [Draft PR 说明](PR_BODY.md)
+关联：[验收矩阵](ACCEPTANCE_MATRIX.md) · [Owner UAT 手册](OWNER_UAT_GUIDE.md) · [部署/升级/运维](RC_DEPLOYMENT_GUIDE.md) · [备份恢复与回滚](RC_BACKUP_ROLLBACK.md) · [Test Kit v2](TEST_KIT_V2.md) · [安全复核](SECURITY_REVIEW.md) · [Go/No-Go](GO_NO_GO.md) · [测试报告](TEST_REPORT.md) · [测试环境](TEST_ENV.md) · [生产 preflight](../../scripts/v1/prod-preflight.mjs) · [Draft PR 说明](PR_BODY.md)
 
 ## 1. 目的与边界
 
@@ -26,7 +26,7 @@
 | Web | `127.0.0.1:8089` | 先 `lsof -nP -iTCP:8089` 与 `docker ps` 确认空闲；不占用 8087/8088 |
 | PostgreSQL | 仅内部网络；若需 loopback 调试映射 `127.0.0.1:55492` | 不复用 55489/55490/55491 |
 | DB | `akdv1_v1_rc`；owner `akdv1_rc_owner`；runtime `akdv1_rc_runtime` | 两角色独立高熵密码；runtime 无 DDL/审计改删/`reserved` 直写 |
-| 迁移 | 001–014（`schema_version='v1.0'`） | 逐文件 SHA-256 核对；不从旧 UAT 拷贝已迁移卷 |
+| 迁移 | 001–015（`schema_version='v1.0'`） | 逐文件 SHA-256 核对；不从旧 UAT 拷贝已迁移卷 |
 | Web 构建 | `VITE_REAL_AUTH=true`（`VITE_DEPLOYMENT_ENV=production` 可选） | 不允许 Mock/演示管理员进入 RC/生产；本机 HTTP 仅切 API `NODE_ENV=development`，不改变 Real-only Web 构建 |
 | 关键环境变量 | 本机 loopback HTTP：`API_NODE_ENV=development` + `COOKIE_SECURE=false`（P37 生产模式拒绝非 Secure Cookie；仅限本机验收）；HTTPS/生产：`NODE_ENV=production` + `COOKIE_SECURE=true` + 生产 overlay；`INTERNAL_SESSION_IDLE_HOURS=0.5`；`INTERNAL_SESSION_ABSOLUTE_HOURS=12`；`CUSTOMER_SESSION_IDLE_HOURS=24`；`CUSTOMER_SESSION_ABSOLUTE_DAYS=30`；`SECURITY_ENCRYPTION_KEY`（32B base64/64hex）；`TRUST_PROXY=0`（本机）/`1`（单反代） | 生产必须 `COOKIE_SECURE=true`、`TRUST_PROXY=1`，并由 preflight 阻断占位符/弱 key |
 | 备份目录 | 独立路径（如 `/tmp/akd-rc-backups` 或专用卷） | 不写 8087/8088 的 `backups/`；真实异地备份是 Owner gate |
@@ -38,7 +38,7 @@
 1. 从批准的 commit/ZIP 展开到新目录；校验 SHA-256；确认 `git rev-parse HEAD`。
 2. 复制 `.env.production.example`/`.env.example` 为私有 `.env.v1-rc`（0600），生成本机随机密码/`SECURITY_ENCRYPTION_KEY`；不要复用 UAT/生产密钥；不打印密钥。
 3. 用隔离 project 启动：`docker compose -p akdv1-v1-rc --env-file .env.v1-rc up -d --build --wait`（或仓库最终提供的 `scripts/v1/rc-stack.sh up`）。
-4. 验证：`/api/health`、`/api/ready`（`schema_version=v1.0`、014 已应用、runtime 角色最小权限）、匿名 `/api/auth/session` 401、Web Real 登录页、登录/2FA/客户目录、`docker compose ps` 健康；核对 8087/8088 未被触碰。
+4. 验证：`/api/health`、`/api/ready`（`schema_version=v1.0`、015 已应用、runtime 角色最小权限）、匿名 `/api/auth/session` 401、Web Real 登录页、登录/2FA/客户目录、`docker compose ps` 健康；核对 8087/8088 未被触碰。
 5. 证据：记录镜像 tag/digest、commit、迁移清单/SHA、实际通过/失败/skip、日志脱敏；写入 `TEST_REPORT.md` 与 PR。
 
 ### 2.2 测试账号与数据
@@ -65,7 +65,7 @@
 
 ## 5. UAT 综合测试包（Test Kit）状态
 
-- 交接包 `test-kit/AOKING_UAT_Test_Kit.zip` 为**历史证据**，仅兼容 009 基线（drops/guards 校验 009 checksum），不得直接用于 010–014 RC。
+- 交接包 `test-kit/AOKING_UAT_Test_Kit.zip` 为**历史证据**，仅兼容 009 基线（drops/guards 校验 009 checksum），不得直接用于 010–015 RC。
 - V1 需提供版本匹配的测试包/初始化命令：保留 11 个测试账户、2 家客户企业、10 款产品、20 SKU、80 张合成图片、8 类产品、6 标签、5 系列、2 仓及零库存/低于 MOQ/不可售/多仓/品牌隔离场景；新增权限组合（独立录入/发布/价格/库存/财务/出库/导出；拒绝未授权/跨租户/越权；内部真实 2FA 注册/恢复，不留后门）、完整业务闭环、安装清单/唯一 ID/审计标记、重复安装/冲突/失败回滚/状态检查/安全卸载与 retire。
 - 真实业务数据禁止；测试凭据随机生成、0600 保存、不写进 Git/PR/日志/ZIP；安装仅允许确认隔离的 UAT/RC 环境；有交易依赖时拒绝物理删除，转安全停用；禁止按前缀删/清表/删卷/回滚真实订单。
 - 当前状态以 `TEST_REPORT.md`/`PR_BODY.md` 为准；若 V1 Test Kit 未完成，必须明确列出并保持 Draft PR，不得用旧 009 包冒充新版验收。

@@ -1,3 +1,10 @@
+# ============================================================================
+# DEPRECATED (RC 2026-12-16) — DO NOT USE FOR PRODUCTION.
+# Superseded by deploy/Caddyfile.production (mounted by
+# deploy/docker-compose.production.yml; includes HSTS, CSP, Permissions-Policy
+# and -Server). Kept only as historical reference; prod-preflight requires
+# deploy/Caddyfile.production.
+# ============================================================================
 # Production example only. Do not deploy until the Owner confirms the domain,
 # DNS and TLS plan. Set DOMAIN in the production environment.
 {$DOMAIN} {

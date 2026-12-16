@@ -744,11 +744,11 @@ describeDb('V1 pricing P12–P15 configuration, step-up, promotions, exceptions 
       skuId: sku1.skuId,
       allowedMinUnitPriceCents: 8_000,
       validFrom: iso(-10 * 60 * 1000),
-      validUntil: iso(1_500),
+      validUntil: iso(4_000),
       reason: 'short window',
     });
     expect(e4.status).toBe(201);
-    await new Promise(resolve => setTimeout(resolve, 2_200));
+    await new Promise(resolve => setTimeout(resolve, 4_500));
     const afterExpired = await quote(companyAId, [sku1.skuId]);
     expect(afterExpired.quotes[0]!.quote).toMatchObject({ status: 'blocked' });
     const e4Eval = afterExpired.quotes[0]!.quote.exceptionEvaluations.find(

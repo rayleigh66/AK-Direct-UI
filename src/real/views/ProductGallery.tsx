@@ -1,8 +1,10 @@
 import { useCustomerLanguage } from '../../i18n/customerLanguage';
-import { customerContent, customerUsd, customerMessage } from '../../i18n/customerMessages';
+import { customerContent, customerMessage } from '../../i18n/customerMessages';
 import React, { useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, ImageOff, ShoppingBag, ZoomIn, X } from 'lucide-react';
 import type { CustomerProductDto } from '../types';
+import { normalizeCustomerSkuPricing } from './v1Ops/customerPricing';
+import { CustomerPriceInline, CustomerPriceBreakdown } from './v1Ops/CustomerPriceDisplay';
 
 /** Customer-visible images only; do not infer a colour from an unbound photo. */
 export function galleryImages(product: CustomerProductDto) {
@@ -24,7 +26,12 @@ export const ProductGallery: React.FC<{
   const zoom = useRef<HTMLDialogElement>(null);
   const current = images[index];
   const selectedSku = active.find(sku => sku.id === colourId);
-  const minPrice = Math.min(...active.map(sku => sku.basePriceCents));
+  const activePricing = active.map(sku => normalizeCustomerSkuPricing(sku, sku.basePriceCents));
+  const minPrice = activePricing.length
+    ? activePricing.reduce((best, price) => price.effectiveUnitPriceCents < best.effectiveUnitPriceCents ? price : best)
+    : null;
+  const selectedPrice = selectedSku ? normalizeCustomerSkuPricing(selectedSku, selectedSku.basePriceCents) : null;
+  const enginePricing = Boolean(selectedPrice?.isEngine || minPrice?.isEngine);
   const canOrder = active.some(sku => sku.available >= 10);
 
   const selectImage = (next: number) => {
@@ -97,9 +104,45 @@ export const ProductGallery: React.FC<{
             <h2 tabIndex={-1} data-testid="catalog-gallery-heading" className="mt-2 break-words text-2xl font-extrabold outline-none sm:text-3xl">{customerContent(locale, product.titleEn, product.title)}</h2>
           </div>
           <p className="break-words text-sm leading-relaxed text-slate-600">{customerContent(locale, product.descriptionEn, product.description)}</p>
-          <div>
-            <span className="text-2xl font-extrabold text-[#ff681e]">{selectedSku ? customerUsd(locale, selectedSku.basePriceCents) : Number.isFinite(minPrice) ? customerMessage(locale, 'From {price}', {price: customerUsd(locale, minPrice)}) : t("Unavailable")}</span>
-            {(selectedSku || Number.isFinite(minPrice)) && <span className="ml-1 text-xs text-slate-500">{t("/ pc · reference USD")}</span>}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedPrice ? (
+                <CustomerPriceInline
+                  price={selectedPrice}
+                  locale={locale}
+                  testId="catalog-gallery-price"
+                  amountClassName="text-2xl font-extrabold text-[#ff681e]"
+                />
+              ) : minPrice ? (
+                <CustomerPriceInline
+                  price={minPrice}
+                  locale={locale}
+                  from
+                  testId="catalog-gallery-price"
+                  amountClassName="text-2xl font-extrabold text-[#ff681e]"
+                />
+              ) : (
+                <span className="text-2xl font-extrabold text-[#ff681e]">{t("Unavailable")}</span>
+              )}
+              {(selectedPrice || minPrice) && (
+                <span className="text-xs text-slate-500">
+                  {enginePricing ? t('/ pc') : t('/ pc · reference USD')}
+                </span>
+              )}
+            </div>
+            {selectedPrice?.isEngine && (
+              <p className="text-[11px] text-slate-500" data-testid="catalog-gallery-price-note">
+                {t('Prices may change before the order is confirmed. If the price changes, sales will submit a revised plan for your acceptance.')}
+              </p>
+            )}
+            {selectedPrice?.isEngine && (
+              <CustomerPriceBreakdown
+                price={selectedPrice}
+                locale={locale}
+                skuCode={selectedSku?.skuCode}
+                testId="catalog-gallery-price-details"
+              />
+            )}
           </div>
           <dl className="grid grid-cols-2 gap-2 text-xs">
             {[["Material", product.material], ["Size / capacity", product.capacityOrSize]].map(([label, value]) => <div key={label} className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-3"><dt className="text-slate-500">{t(label)}</dt><dd className="mt-1 break-words font-semibold">{value || '—'}</dd></div>)}

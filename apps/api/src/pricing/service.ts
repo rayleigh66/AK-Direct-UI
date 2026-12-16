@@ -313,6 +313,76 @@ export async function computeCompanyQuotes(
   return { companyId, evaluatedAt: at.toISOString(), policy, quotes };
 }
 
+// --- P15 shared floor/exception/promotion loaders ---------------------------
+
+export interface PromotionDisplayInfo {
+  id: string;
+  name: string;
+  discountType: 'FIXED_UNIT_PRICE' | 'PERCENTAGE';
+  tierStackable: boolean;
+}
+
+/**
+ * Loads every ACTIVE floor exception scoped to the given SKUs, mapped to the
+ * engine shape. Used by order pricing (plan/confirmation revalidation) and the
+ * customer catalogue projection; config CRUD keeps using listFloorExceptions.
+ */
+export async function loadActiveFloorExceptionsForSkus(
+  db: Pick<DbPool, 'query'>,
+  skuIds: string[]
+): Promise<Map<string, FloorException[]>> {
+  const result = new Map<string, FloorException[]>();
+  if (skuIds.length === 0) return result;
+  const rows = await db.query<FloorExceptionRow>(
+    `${EXCEPTION_SELECT} WHERE e.sku_id = ANY($1::uuid[]) AND e.status = 'ACTIVE' ORDER BY e.id`,
+    [skuIds]
+  );
+  for (const row of rows.rows) {
+    const list = result.get(row.sku_id) ?? [];
+    list.push(mapFloorException(row));
+    result.set(row.sku_id, list);
+  }
+  return result;
+}
+
+export async function loadFloorPricesForSkus(
+  db: Pick<DbPool, 'query'>,
+  skuIds: string[]
+): Promise<Map<string, number | null>> {
+  const result = new Map<string, number | null>();
+  if (skuIds.length === 0) return result;
+  const rows = await db.query<{ id: string; floor_price_cents: number | null }>(
+    'SELECT id, floor_price_cents FROM product_skus WHERE id = ANY($1::uuid[])',
+    [skuIds]
+  );
+  for (const row of rows.rows) result.set(row.id, row.floor_price_cents);
+  return result;
+}
+
+export async function loadPromotionDisplayInfo(
+  db: Pick<DbPool, 'query'>,
+  promotionIds: string[]
+): Promise<Map<string, PromotionDisplayInfo>> {
+  const result = new Map<string, PromotionDisplayInfo>();
+  if (promotionIds.length === 0) return result;
+  const ids = [...new Set(promotionIds)];
+  const rows = await db.query<{
+    id: string;
+    name: string;
+    discount_type: 'FIXED_UNIT_PRICE' | 'PERCENTAGE';
+    tier_stackable: boolean;
+  }>('SELECT id, name, discount_type, tier_stackable FROM promotions WHERE id = ANY($1::uuid[])', [ids]);
+  for (const row of rows.rows) {
+    result.set(row.id, {
+      id: row.id,
+      name: row.name,
+      discountType: row.discount_type,
+      tierStackable: row.tier_stackable,
+    });
+  }
+  return result;
+}
+
 // --- Pricing policy version ledger ------------------------------------------
 
 async function nextPolicyVersion(

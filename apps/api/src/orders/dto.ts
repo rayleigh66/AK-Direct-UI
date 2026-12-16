@@ -1,5 +1,15 @@
 import type { DbPool } from '../db/pool.js';
-import { REFERENCE_PRICE_NOTE, type ShippingMethod } from './validation.js';
+import {
+  REFERENCE_PRICE_NOTE,
+  type OrderPriceSource,
+  type OrderPricingMode,
+  type ShippingMethod,
+} from './validation.js';
+import { V1_REFERENCE_PRICE_NOTE } from '../pricing/customerPricing.js';
+import {
+  loadSubmissionPricingContext,
+  type ReferenceLinePricing,
+} from './pricing.js';
 
 type Queryable = Pick<DbPool, 'query'>;
 
@@ -19,8 +29,15 @@ export interface OrderLineDto {
   baseUnitPriceCents: number;
   referenceUnitPriceCents: number;
   lineReferenceCents: number;
-  priceSource: 'base_price';
+  priceSource: OrderPriceSource;
   pricingVersion: string;
+  /** P15: winning policy components for the submission reference price. */
+  tierDiscountBps: number | null;
+  tierUnitPriceCents: number | null;
+  promotionId: string | null;
+  promotionUnitPriceCents: number | null;
+  /** True when an automatic tier/promotion price was blocked by the floor and base applies. */
+  blockedPolicy: boolean;
 }
 
 export interface CustomerOrderHistoryDto {
@@ -53,6 +70,36 @@ export interface PlanLineDto {
   unitPriceCents: number;
   lineTotalCents: number;
   priceChanged: boolean;
+  /** P15 snapshot fields (customer-safe subset; internal adds floor/exception/breakdown). */
+  baseUnitPriceCents: number;
+  priceSource: OrderPriceSource;
+  manualOverride: boolean;
+  tierDiscountBps: number | null;
+  tierUnitPriceCents: number | null;
+  promotionId: string | null;
+  promotionUnitPriceCents: number | null;
+  belowFloor: boolean;
+  /** Internal projection only: current floor / matched exception / engine breakdown. */
+  floorPriceCents?: number | null;
+  floorExceptionId?: string | null;
+  breakdown?: Record<string, unknown>;
+}
+
+export interface PricingSnapshotDto {
+  id: string;
+  planId: string | null;
+  planVersion: number;
+  pricingMode: OrderPricingMode;
+  engineVersion: string;
+  roundingMode: 'HALF_UP';
+  tierId: string | null;
+  tierDiscountBps: number | null;
+  promotionIds: string[];
+  exceptionIds: string[];
+  belowFloor: boolean;
+  computedTotalCents: number;
+  priceFingerprint: string;
+  createdAt: string;
 }
 
 export type PriceApprovalStatus =
@@ -88,6 +135,9 @@ export interface CustomerPlanDto {
   lines: PlanLineDto[];
   acceptance: AcceptanceDto | null;
   createdAt: string;
+  pricingMode: OrderPricingMode;
+  pricingSnapshotId: string | null;
+  belowFloor: boolean;
 }
 
 export interface InternalPlanDto extends CustomerPlanDto {
@@ -95,6 +145,8 @@ export interface InternalPlanDto extends CustomerPlanDto {
   priceApproval: {
     id: string | null;
     status: PriceApprovalStatus;
+    kind: 'PRICE_CHANGE' | 'BELOW_FLOOR';
+    belowFloorSkuIds: string[];
     requestedByLabel: string | null;
     requestedAt: string | null;
     decidedByLabel: string | null;
@@ -144,7 +196,7 @@ export interface CustomerOrderDto {
   lines: OrderLineDto[];
   referenceTotalCents: number;
   finalTotalCents: number | null;
-  pricingMode: 'base_reference';
+  pricingMode: OrderPricingMode;
   pricingVersion: string;
   isReferenceQuote: boolean;
   priceNote: string;
@@ -196,6 +248,19 @@ export interface InternalOrderDto extends Omit<CustomerOrderDto, 'history' | 'cu
   pendingPriceApproval: boolean;
   pendingExtensionRequest: boolean;
   pendingReleaseRequest: boolean;
+  /** P15: current plan below-floor flag and immutable pricing snapshot summary. */
+  belowFloor: boolean;
+  pricingSnapshot: PricingSnapshotDto | null;
+  /** P11: latest privileged admin proxy operation recorded on this order. */
+  lastPrivilegedOperation: {
+    eventType: string;
+    actorId: string | null;
+    actorLabel: string;
+    onBehalfOfUserId: string | null;
+    onBehalfOfLabel: string | null;
+    reason: string;
+    at: string;
+  } | null;
   /** P11 logical delete/archive state (internal DTO only; customer DTO omits). */
   softDeletedAt: string | null;
   softDeleteReason: string | null;
@@ -218,7 +283,7 @@ export interface OrderRow {
   destination_country_alpha3: string;
   expected_ship_date_text: string;
   shipping_requirements: string;
-  pricing_mode: 'base_reference';
+  pricing_mode: OrderPricingMode;
   pricing_version: string;
   is_reference_quote: boolean;
   reference_total_cents: string;
@@ -264,7 +329,7 @@ interface OrderLineRow {
   base_unit_price_cents: number;
   reference_unit_price_cents: number;
   line_reference_cents: string;
-  price_source: 'base_price';
+  price_source: OrderPriceSource;
   pricing_version: string;
 }
 
@@ -296,7 +361,10 @@ function iso(value: Date | string | null): string | null {
   return value ? new Date(value).toISOString() : null;
 }
 
-export function orderLineDto(row: OrderLineRow): OrderLineDto {
+export function orderLineDto(
+  row: OrderLineRow,
+  reference?: ReferenceLinePricing | null
+): OrderLineDto {
   return {
     id: row.id,
     lineNumber: row.line_number,
@@ -315,6 +383,11 @@ export function orderLineDto(row: OrderLineRow): OrderLineDto {
     lineReferenceCents: Number(row.line_reference_cents),
     priceSource: row.price_source,
     pricingVersion: row.pricing_version,
+    tierDiscountBps: reference?.tierDiscountBps ?? null,
+    tierUnitPriceCents: reference?.tierUnitPriceCents ?? null,
+    promotionId: reference?.promotionId ?? null,
+    promotionUnitPriceCents: reference?.promotionUnitPriceCents ?? null,
+    blockedPolicy: reference?.blockedPolicy ?? false,
   };
 }
 
@@ -383,6 +456,9 @@ interface PlanRow {
   total_cents: string;
   created_at: Date;
   decided_at: Date | null;
+  pricing_mode: OrderPricingMode;
+  pricing_snapshot_id: string | null;
+  below_floor: boolean;
 }
 
 interface PlanLineRow {
@@ -401,6 +477,13 @@ interface PlanLineRow {
   unit_price_cents: number;
   line_total_cents: string;
   price_changed: boolean;
+  base_unit_price_cents?: number | null;
+  price_source?: OrderPriceSource | null;
+  promotion_id?: string | null;
+  floor_price_cents?: number | null;
+  below_floor?: boolean;
+  floor_exception_id?: string | null;
+  pricing_breakdown?: Record<string, unknown> | null;
 }
 
 interface ApprovalRow {
@@ -414,6 +497,27 @@ interface ApprovalRow {
   price_fingerprint: string;
   price_epoch: string;
   requested_plan_version: number;
+  approval_kind?: 'PRICE_CHANGE' | 'BELOW_FLOOR';
+  below_floor_sku_ids?: string[] | null;
+  pricing_snapshot_id?: string | null;
+  floor_snapshot?: Record<string, unknown> | null;
+}
+
+interface SnapshotRow {
+  id: string;
+  plan_id: string | null;
+  plan_version: number;
+  pricing_mode: OrderPricingMode;
+  engine_version: string;
+  rounding_mode: 'HALF_UP';
+  tier_id: string | null;
+  tier_discount_bp: number | null;
+  promotion_ids: string[];
+  exception_ids: string[];
+  below_floor: boolean;
+  computed_total_cents: string;
+  price_fingerprint: string;
+  created_at: Date;
 }
 
 interface AcceptanceRow {
@@ -450,8 +554,26 @@ interface ReservationLineRow {
   line_total_cents: string;
 }
 
-function planLineDto(row: PlanLineRow): PlanLineDto {
-  return {
+function breakdownRecord(row: { pricing_breakdown?: Record<string, unknown> | null }): Record<string, unknown> {
+  return row.pricing_breakdown && typeof row.pricing_breakdown === 'object'
+    ? row.pricing_breakdown
+    : {};
+}
+
+function planLineDto(row: PlanLineRow, internal = false): PlanLineDto {
+  const breakdown = breakdownRecord(row);
+  const reference =
+    breakdown.reference && typeof breakdown.reference === 'object'
+      ? (breakdown.reference as Record<string, unknown>)
+      : {};
+  const floor =
+    breakdown.floor && typeof breakdown.floor === 'object'
+      ? (breakdown.floor as Record<string, unknown>)
+      : {};
+  const source: OrderPriceSource =
+    row.price_source ?? (row.price_changed ? 'manual_override' : 'base_price');
+  const manualOverride = source === 'manual_override';
+  const base: PlanLineDto = {
     lineNumber: row.line_number,
     skuId: row.sku_id,
     productId: row.product_id,
@@ -467,6 +589,41 @@ function planLineDto(row: PlanLineRow): PlanLineDto {
     unitPriceCents: row.unit_price_cents,
     lineTotalCents: Number(row.line_total_cents),
     priceChanged: row.price_changed,
+    baseUnitPriceCents: row.base_unit_price_cents ?? row.reference_unit_price_cents,
+    priceSource: source,
+    manualOverride,
+    tierDiscountBps: manualOverride
+      ? null
+      : typeof reference.tierDiscountBps === 'number'
+        ? reference.tierDiscountBps
+        : null,
+    tierUnitPriceCents: manualOverride
+      ? null
+      : typeof reference.tierUnitPriceCents === 'number'
+        ? reference.tierUnitPriceCents
+        : null,
+    promotionId: manualOverride
+      ? null
+      : row.promotion_id ?? (typeof reference.promotionId === 'string' ? reference.promotionId : null),
+    promotionUnitPriceCents: manualOverride
+      ? null
+      : typeof reference.promotionUnitPriceCents === 'number'
+        ? reference.promotionUnitPriceCents
+        : null,
+    belowFloor:
+      row.below_floor ??
+      (typeof floor.belowFloor === 'boolean' ? floor.belowFloor : false),
+  };
+  if (!internal) return base;
+  return {
+    ...base,
+    floorPriceCents:
+      row.floor_price_cents ??
+      (typeof floor.floorPriceCents === 'number' ? floor.floorPriceCents : null),
+    floorExceptionId:
+      row.floor_exception_id ??
+      (typeof floor.exceptionId === 'string' ? floor.exceptionId : null),
+    breakdown,
   };
 }
 
@@ -500,14 +657,19 @@ async function priceApprovalFor(
   const result = await db.query<ApprovalRow>(
     `SELECT id, status, requested_by_label, requested_at, decided_by_label,
             decided_at, decision_note, price_fingerprint, price_epoch,
-            requested_plan_version
+            requested_plan_version, approval_kind, below_floor_sku_ids,
+            pricing_snapshot_id, floor_snapshot
      FROM order_price_approvals
      WHERE order_id = $1
        AND price_fingerprint = $2
        AND price_epoch = $3
        AND status IN ('PENDING', 'APPROVED', 'REJECTED')
-     ORDER BY CASE status WHEN 'APPROVED' THEN 0 WHEN 'PENDING' THEN 1 ELSE 2 END,
-              requested_at DESC
+     ORDER BY
+       CASE WHEN status = 'PENDING' AND approval_kind = 'BELOW_FLOOR' THEN 0
+            WHEN status = 'APPROVED' THEN 1
+            WHEN status = 'PENDING' THEN 2
+            ELSE 3 END,
+       requested_at DESC
      LIMIT 1`,
     [orderId, plan.price_fingerprint, plan.price_epoch]
   );
@@ -531,7 +693,7 @@ async function buildPlan(
   );
   const plan = planResult.rows[0];
   if (!plan) return null;
-  const lines = (await planLines(db, plan.id)).map(planLineDto);
+  const lines = (await planLines(db, plan.id)).map(line => planLineDto(line, internal));
   const approval = await priceApprovalFor(db, row.id, plan);
   const status = approvalStatus(plan, approval);
   const acceptance = await activeAcceptance(db, row.id);
@@ -566,6 +728,9 @@ async function buildPlan(
     lines,
     acceptance: acceptanceDto,
     createdAt: new Date(plan.created_at).toISOString(),
+    pricingMode: plan.pricing_mode ?? row.pricing_mode,
+    pricingSnapshotId: plan.pricing_snapshot_id ?? null,
+    belowFloor: plan.below_floor === true,
   };
   if (!internal) return base;
   return {
@@ -575,6 +740,8 @@ async function buildPlan(
       ? {
           id: approval?.id ?? null,
           status,
+          kind: approval?.approval_kind ?? 'PRICE_CHANGE',
+          belowFloorSkuIds: approval?.below_floor_sku_ids ?? [],
           requestedByLabel: approval?.requested_by_label ?? null,
           requestedAt: approval ? new Date(approval.requested_at).toISOString() : null,
           decidedByLabel: approval?.decided_by_label ?? null,
@@ -639,22 +806,28 @@ async function buildReservation(
 }
 
 interface FinalLineRow extends PlanLineRow {
-  base_unit_price_cents: number;
+  base_unit_price_cents: number | null;
+  price_source: OrderPriceSource | null;
+  pricing_breakdown: Record<string, unknown> | null;
 }
 
-async function buildFinalLines(db: Queryable, orderId: string): Promise<FinalLineDto[]> {
+async function buildFinalLines(
+  db: Queryable,
+  orderId: string,
+  internal: boolean
+): Promise<FinalLineDto[]> {
   const result = await db.query<FinalLineRow>(
     `SELECT line_number, sku_id, product_id, product_code, product_title,
             product_title_en, sku_code, color_name, color_name_en, color_hex,
             quantity, reference_unit_price_cents, unit_price_cents,
             line_total_cents, price_changed,
-            reference_unit_price_cents AS base_unit_price_cents
+            base_unit_price_cents, price_source, pricing_breakdown
      FROM order_final_lines WHERE order_id = $1 ORDER BY line_number`,
     [orderId]
   );
   return result.rows.map(row => ({
-    ...planLineDto(row),
-    baseReferenceUnitPriceCents: row.base_unit_price_cents,
+    ...planLineDto(row, internal),
+    baseReferenceUnitPriceCents: row.base_unit_price_cents ?? row.reference_unit_price_cents,
   }));
 }
 
@@ -709,7 +882,7 @@ async function buildConfirmations(
   return {
     confirmedAt: new Date(confirmationRow?.confirmed_at ?? row.confirmed_at).toISOString(),
     finalTotalCents: Number(confirmationRow?.total_cents ?? row.final_total_cents ?? 0),
-    finalLines: await buildFinalLines(db, row.id),
+    finalLines: await buildFinalLines(db, row.id, internal),
     reservation: await buildReservation(db, row.id, internal),
     ...(internal ? { confirmedByLabel: confirmationRow?.confirmed_by_label ?? '' } : {}),
   };
@@ -761,6 +934,7 @@ export async function buildCustomerOrder(
 ): Promise<CustomerOrderDto> {
   const lines = await loadLines(db, row.id);
   const history = await loadHistory(db, row.id);
+  const submission = await loadSubmissionPricingContext(db, row.id);
   const plan = (await buildPlan(db, row, false)) as CustomerPlanDto | null;
   const authorized = await buyerAuthorized(db, row.company_id, viewerCustomerUserId);
   const acceptance = plan?.acceptance ?? null;
@@ -784,13 +958,13 @@ export async function buildCustomerOrder(
     status: row.status,
     statusLabel: row.status_label,
     revision: Number(row.revision),
-    lines: lines.map(orderLineDto),
+    lines: lines.map(line => orderLineDto(line, submission?.lines[line.sku_id] ?? null)),
     referenceTotalCents: Number(row.reference_total_cents),
     finalTotalCents: row.final_total_cents === null ? null : Number(row.final_total_cents),
     pricingMode: row.pricing_mode,
     pricingVersion: row.pricing_version,
     isReferenceQuote: row.is_reference_quote,
-    priceNote: REFERENCE_PRICE_NOTE,
+    priceNote: row.pricing_mode === 'v1_engine' ? V1_REFERENCE_PRICE_NOTE : REFERENCE_PRICE_NOTE,
     shippingMethod: row.shipping_method,
     destinationCountryAlpha3: row.destination_country_alpha3.trim(),
     expectedShipDate: row.expected_ship_date_text,
@@ -812,6 +986,63 @@ export async function buildCustomerOrder(
   };
 }
 
+async function loadPricingSnapshot(
+  db: Queryable,
+  plan: { pricing_snapshot_id: string | null; id?: string | null } | null
+): Promise<PricingSnapshotDto | null> {
+  if (!plan?.pricing_snapshot_id) return null;
+  const result = await db.query<SnapshotRow>(
+    `SELECT id, plan_id, plan_version, pricing_mode, engine_version, rounding_mode,
+            tier_id, tier_discount_bp, promotion_ids, exception_ids, below_floor,
+            computed_total_cents, price_fingerprint, created_at
+     FROM order_pricing_snapshots WHERE id = $1`,
+    [plan.pricing_snapshot_id]
+  );
+  const snapshot = result.rows[0];
+  if (!snapshot) return null;
+  return {
+    id: snapshot.id,
+    planId: snapshot.plan_id ?? plan.id ?? null,
+    planVersion: snapshot.plan_version,
+    pricingMode: snapshot.pricing_mode,
+    engineVersion: snapshot.engine_version,
+    roundingMode: snapshot.rounding_mode,
+    tierId: snapshot.tier_id,
+    tierDiscountBps: snapshot.tier_discount_bp,
+    promotionIds: snapshot.promotion_ids ?? [],
+    exceptionIds: snapshot.exception_ids ?? [],
+    belowFloor: snapshot.below_floor,
+    computedTotalCents: Number(snapshot.computed_total_cents),
+    priceFingerprint: snapshot.price_fingerprint,
+    createdAt: new Date(snapshot.created_at).toISOString(),
+  };
+}
+
+function lastPrivilegedOperation(
+  history: HistoryRow[]
+): InternalOrderDto['lastPrivilegedOperation'] {
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    const event = history[index]!;
+    const details = event.details ?? {};
+    if (details.proxy === true || details.privileged === true) {
+      const onBehalfOfUserId =
+        typeof details.onBehalfOfUserId === 'string' ? details.onBehalfOfUserId : null;
+      const onBehalfOfLabel =
+        typeof details.onBehalfOfLabel === 'string' ? details.onBehalfOfLabel : null;
+      return {
+        eventType: event.event_type,
+        actorId: event.actor_id,
+        actorLabel: event.actor_label,
+        onBehalfOfUserId,
+        onBehalfOfLabel,
+        reason: typeof details.reason === 'string' ? details.reason : event.reason,
+        at: new Date(event.created_at).toISOString(),
+      };
+    }
+  }
+  return null;
+}
+
 export async function buildInternalOrder(
   db: Queryable,
   row: OrderRow
@@ -820,6 +1051,18 @@ export async function buildInternalOrder(
   const history = await loadHistory(db, row.id);
   const plan = (await buildPlan(db, row, true)) as InternalPlanDto | null;
   const confirmation = await buildConfirmations(db, row, true);
+  const snapshotPlan = plan
+    ? await db.query<{ id: string; pricing_snapshot_id: string | null }>(
+        'SELECT id, pricing_snapshot_id FROM order_plans WHERE id = $1',
+        [plan.id]
+      )
+    : null;
+  const pricingSnapshot = await loadPricingSnapshot(
+    db,
+    snapshotPlan?.rows[0]
+      ? { pricing_snapshot_id: snapshotPlan.rows[0].pricing_snapshot_id, id: snapshotPlan.rows[0].id }
+      : null
+  );
   return {
     ...customer,
     currentPlan: plan,
@@ -835,6 +1078,9 @@ export async function buildInternalOrder(
     pendingPriceApproval: plan?.priceApprovalStatus === 'PENDING',
     pendingExtensionRequest: await pendingRequest(db, 'order_extension_requests', row.id),
     pendingReleaseRequest: await pendingRequest(db, 'order_release_requests', row.id),
+    belowFloor: plan?.belowFloor ?? false,
+    pricingSnapshot,
+    lastPrivilegedOperation: lastPrivilegedOperation(history),
     softDeletedAt: iso(row.soft_deleted_at ?? null),
     softDeleteReason: row.soft_delete_reason ?? null,
     archivedAt: iso(row.archived_at ?? null),

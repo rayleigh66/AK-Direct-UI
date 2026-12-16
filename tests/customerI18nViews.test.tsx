@@ -37,6 +37,11 @@ vi.mock('../src/real/api', () => ({
   listCustomerTags: vi.fn(),
 }));
 
+vi.mock('../src/real/views/v1Ops/customerPricing', async importOriginal => {
+  const actual = await importOriginal<typeof import('../src/real/views/v1Ops/customerPricing')>();
+  return { ...actual, loadCustomerTier: vi.fn().mockResolvedValue({ state: 'hidden' }) };
+});
+
 import { CartView } from '../src/real/views/CartView';
 import { ProductGallery } from '../src/real/views/ProductGallery';
 import { CustomerCatalogView } from '../src/real/views/CustomerCatalogView';
@@ -211,6 +216,7 @@ beforeEach(() => {
   stubBrowserApis();
   window.sessionStorage.clear();
   window.localStorage.clear();
+  submitOrderMock.submitOrder.mockReset();
   mockCart();
 });
 
@@ -518,6 +524,235 @@ describe('EnglishDateField four-language controls', () => {
     fireEvent.click(cancel);
     expect(onChange).not.toHaveBeenCalled();
     expect(screen.getByTestId('delivery-date').getAttribute('data-value')).toBe('2026-12-20');
+  });
+});
+
+describe('P15 effective pricing display (catalog, gallery, cart)', () => {
+  const engineTierPricing = {
+    pricingMode: 'v1_engine',
+    pricingVersion: 'pricing-engine-v1',
+    baseUnitPriceCents: 4200,
+    effectiveUnitPriceCents: 3990,
+    priceSource: 'tier_discount',
+    tierDiscountBps: 500,
+    tierUnitPriceCents: 3990,
+    promotion: null,
+    discountCents: 210,
+    blockedPolicy: false,
+    evaluatedAt: '2026-12-16T05:50:00.000Z',
+  };
+
+  function pricedProduct(overrides: Record<string, unknown> = {}): CustomerProductDto {
+    const base = productFixture();
+    return {
+      ...base,
+      skus: [
+        {
+          ...base.skus[0],
+          basePriceCents: 4200,
+          // Internal fields that a customer response must never leak; adapter ignores them.
+          floorPriceCents: 3000,
+          belowFloor: true,
+          floorExceptionId: 'FLOOR-INTERNAL-777',
+          pricing: engineTierPricing,
+        },
+        {
+          ...base.skus[1],
+          basePriceCents: 4200,
+          pricing: {
+            pricingMode: 'base_reference',
+            pricingVersion: '4b04-base-price-v1',
+            baseUnitPriceCents: 4200,
+            effectiveUnitPriceCents: 4200,
+            priceSource: 'base_price',
+            tierDiscountBps: null,
+            tierUnitPriceCents: null,
+            promotion: null,
+            discountCents: 0,
+            blockedPolicy: false,
+          },
+        },
+      ] as unknown as CustomerProductDto['skus'],
+      ...overrides,
+    } as CustomerProductDto;
+  }
+
+  function pricedCartItem(overrides: Record<string, unknown> = {}) {
+    return {
+      detailsRestricted: false,
+      skuId: 'sku-1',
+      productId: 'product-1',
+      productCode: 'AK-100',
+      productTitle: '城市通勤背包',
+      productTitleEn: 'City Commuter Pack',
+      brandId: 'brand-aoking',
+      skuCode: 'AK-100-BLK',
+      colorName: '曜石黑',
+      colorNameEn: 'Obsidian Black',
+      colorHex: '#222222',
+      imageUrl: null,
+      quantity: 12,
+      unitPriceCents: 3990,
+      lineTotalCents: 47880,
+      available: 23,
+      isAvailable: true,
+      issues: [],
+      updatedAt: stamp,
+      baseUnitPriceCents: 4200,
+      effectiveUnitPriceCents: 3990,
+      priceSource: 'tier_discount',
+      tierDiscountBps: 500,
+      promotion: null,
+      blockedPolicy: false,
+      floorPriceCents: 3000,
+      bankReference: 'SECRET-BANK-REF',
+      ...overrides,
+    };
+  }
+
+  it('shows effective tier price, base strikethrough, source badge and public breakdown in the catalogue and gallery', async () => {
+    vi.mocked(api.listCustomerProducts).mockResolvedValue([pricedProduct()]);
+    vi.mocked(api.listCustomerBrands).mockResolvedValue([]);
+    vi.mocked(api.listCustomerSeries).mockResolvedValue([]);
+    vi.mocked(api.listCustomerTags).mockResolvedValue([]);
+    mockCart({ cart: cartFixture([visibleCartItem({ quantity: 0 })]) });
+
+    renderCustomer(<CustomerCatalogView />, 'en');
+    const card = await screen.findByTestId('catalog-product-card');
+    expect(document.body.textContent ?? '').toContain('Authorised products · your prices');
+    const cardPrice = screen.getByTestId('catalog-card-price');
+    expect(cardPrice.textContent).toContain('$39.90');
+    expect(cardPrice.textContent).toContain('$42.00'); // struck-through base price
+    expect(cardPrice.textContent).toContain('Tier price');
+    expect(document.body.textContent ?? '').not.toContain('FLOOR-INTERNAL-777');
+    expect(document.body.textContent ?? '').not.toContain('belowFloor');
+    expect(document.body.textContent ?? '').not.toContain('floorPriceCents');
+
+    fireEvent.click(card);
+    const orderButton = await screen.findByTestId('catalog-gallery-order');
+    expect(orderButton).toBeTruthy();
+    // Before choosing a colour the gallery shows the "From" effective minimum.
+    expect(screen.getByTestId('catalog-gallery-price').textContent).toContain('$39.90');
+    // Selecting the tier-discounted SKU reveals its breakdown.
+    fireEvent.click(screen.getAllByTestId('catalog-gallery-colour')[0]);
+    const galleryPrice = screen.getByTestId('catalog-gallery-price');
+    expect(galleryPrice.textContent).toContain('$39.90');
+    expect(galleryPrice.textContent).toContain('$42.00');
+    const details = screen.getByTestId('catalog-gallery-price-details');
+    const detailsText = details.textContent ?? '';
+    expect(detailsText).toContain('Price details');
+    expect(detailsText).toContain('Base price');
+    expect(detailsText).toContain('$42.00');
+    expect(detailsText).toContain('Tier discount: 5%');
+    expect(detailsText).toContain('You save $2.10');
+    expect(detailsText).toContain('Your price');
+    expect(detailsText).toContain('$39.90');
+    expect(detailsText).toContain('Price source: tier discount');
+    expect(detailsText).not.toContain('FLOOR-INTERNAL-777');
+    expect(document.body.textContent ?? '').toContain(
+      'Prices may change before the order is confirmed. If the price changes, sales will submit a revised plan for your acceptance.'
+    );
+    expect(document.body.textContent ?? '').not.toContain('/ pc · reference USD');
+
+    // Switching colour to the base-priced SKU shows its base price without a discount breakdown.
+    const colours = screen.getAllByTestId('catalog-gallery-colour');
+    fireEvent.click(colours[1]);
+    expect(screen.getByTestId('catalog-gallery-price').textContent).toContain('$42.00');
+    expect(screen.queryByTestId('catalog-gallery-price-details')).toBeNull();
+  });
+
+  it('shows a promotion row and saving in the gallery breakdown for a promotion-priced SKU', () => {
+    const product = pricedProduct();
+    product.skus[0] = {
+      ...product.skus[0],
+      pricing: {
+        pricingMode: 'v1_engine',
+        pricingVersion: 'pricing-engine-v1',
+        baseUnitPriceCents: 4200,
+        effectiveUnitPriceCents: 3700,
+        priceSource: 'promotion',
+        tierDiscountBps: null,
+        tierUnitPriceCents: null,
+        promotion: { id: 'promo-1', name: 'Launch', discountType: 'FIXED_UNIT_PRICE', unitPriceCents: 3700, tierStackable: false },
+        discountCents: 500,
+        blockedPolicy: false,
+        evaluatedAt: '2026-12-16T05:50:00.000Z',
+      },
+    } as unknown as CustomerProductDto['skus'][number];
+    renderCustomer(<ProductGallery product={product} onBack={vi.fn()} onOrder={vi.fn()} />, 'en');
+    fireEvent.click(screen.getAllByTestId('catalog-gallery-colour')[0]);
+    expect(screen.getByTestId('catalog-gallery-price').textContent).toContain('$37.00');
+    const detailsText = screen.getByTestId('catalog-gallery-price-details').textContent ?? '';
+    expect(detailsText).toContain('Promotion: Launch');
+    expect(detailsText).toContain('You save $5.00');
+    expect(detailsText).toContain('Price source: promotion');
+    expect(detailsText).not.toContain('Tier discount');
+  });
+
+  it('shows engine cart item prices, engine price note and price-change caution, then flags a changed total after submit', async () => {
+    const engineCart = {
+      ...cartFixture([pricedCartItem()]),
+      pricingMode: 'v1_engine' as const,
+      pricingVersion: 'pricing-engine-v1',
+      referenceTotalCents: 47880,
+      priceNote: 'server english note with Phase 4B-05',
+    } as unknown as CartDto;
+    mockCart({ cart: engineCart });
+    window.localStorage.setItem(
+      shippingDraftKey(customerUser.companyId),
+      JSON.stringify({
+        version: DRAFT_VERSION,
+        shippingMethod: 'Sea',
+        destinationCountryAlpha3: 'USA',
+        expectedShipDate: '2026-12-20',
+        shippingRequirements: '',
+      })
+    );
+    renderCustomer(<CartView user={customerUser} onBrowse={vi.fn()} onViewOrders={vi.fn()} />, 'en');
+    const item = screen.getByTestId('cart-item');
+    expect(item.textContent).toContain('$39.90');
+    expect(item.textContent).toContain('$42.00');
+    expect(item.textContent).toContain('/ pc');
+    expect(item.textContent).not.toContain('/ pc · reference USD');
+    expect(screen.getByTestId('cart-reference-total').textContent).toContain('$478.80');
+    const note = screen.getByTestId('cart-price-note').textContent ?? '';
+    expect(note).toContain('Prices shown include your tier discount and active promotions. Final prices are confirmed by sales before the order is confirmed.');
+    expect(note).not.toContain('4B-05');
+    expect(note).not.toContain('server english note');
+
+    fireEvent.click(screen.getByTestId('cart-submit-open'));
+    const dialog = await screen.findByTestId('cart-submit-confirm');
+    expect(screen.getByTestId('cart-confirm-price-note').textContent).toContain(
+      'Prices may change before the order is confirmed. If the price changes, sales will submit a revised plan for your acceptance.'
+    );
+    expect(screen.getByTestId('cart-confirm-summary').textContent).toContain('1 line · 12 PCS');
+    expect(screen.getByTestId('cart-confirm-summary').textContent).toContain('Reference total');
+    expect(screen.getByTestId('cart-confirm-summary').textContent).toContain('$478.80');
+
+    // The order is submitted with the latest server-computed reference total (price updated).
+    submitOrderMock.submitOrder.mockResolvedValueOnce({
+      alreadySubmitted: false,
+      order: {
+        orderNo: 'OD2612160001',
+        referenceTotalCents: 49000,
+        pricingMode: 'v1_engine',
+        priceNote: 'server note',
+        expectedShipDate: '2026-12-20',
+        lines: [{ quantity: 12 }],
+      },
+    });
+    fireEvent.click(screen.getByTestId('cart-submit-confirm-button'));
+    await screen.findByTestId('cart-success');
+    expect(screen.getByTestId('cart-success-price-updated').textContent).toContain(
+      'Prices were updated when the order request was submitted. The order shows the latest reference total.'
+    );
+    expect(screen.getByTestId('success-total').textContent).toContain('$490.00');
+    expect(screen.getByTestId('success-pcs').textContent).toContain('12 PCS');
+    expect(document.body.textContent ?? '').toContain(
+      'Prices shown include your tier discount and active promotions. Final prices are confirmed by sales before the order is confirmed.'
+    );
+    expect(document.body.textContent ?? '').not.toContain('4B-05');
+    expect(dialog).toBeTruthy();
   });
 });
 

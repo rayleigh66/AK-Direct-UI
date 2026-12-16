@@ -28,6 +28,21 @@ export const REFERENCE_PRICE_NOTE =
 export const PRICING_MODE = 'base_reference' as const;
 export const PRICING_VERSION = '4b04-base-price-v1';
 
+/**
+ * P15 pricing vocabulary. 4B-05 orders keep `base_reference`; orders submitted
+ * while any V1 pricing policy applies (tier discount > 0, an applicable active
+ * promotion, or a SKU floor/exception) use `v1_engine`.
+ */
+export const V1_PRICING_MODE = 'v1_engine' as const;
+export const V1_PRICING_VERSION = 'pricing-engine-v1';
+export type OrderPricingMode = 'base_reference' | 'v1_engine';
+export type OrderPriceSource =
+  | 'base_price'
+  | 'tier_discount'
+  | 'promotion'
+  | 'tier_promotion'
+  | 'manual_override';
+
 export const SHIPPING_METHODS = [
   'Express',
   'Air',

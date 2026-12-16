@@ -21,6 +21,8 @@ import {
   getAdminProduct,
   getCustomerProduct,
   getCataloguePreview,
+  getCataloguePreviewTier,
+  getCustomerTier,
   getEffectivePackagingForSku,
   listCataloguePreviewCompanies,
   listAdminProducts,
@@ -139,6 +141,11 @@ export function createAdminCatalogRouter(
     asyncHandler(async (req, res) => {
       res.setHeader('Cache-Control', 'no-store');
       res.json(await getCataloguePreview(pool, req.auth!, req.params.companyId));
+    }));
+  router.get('/preview/companies/:companyId/tier', requireUserType('internal'),
+    asyncHandler(async (req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ tier: await getCataloguePreviewTier(pool, req.auth!, req.params.companyId) });
     }));
 
   // --- Catalogue reads ------------------------------------------------------
@@ -605,6 +612,11 @@ export function createCustomerCatalogRouter(pool: DbPool, config: AuthConfig): R
 
   router.get('/tags', asyncHandler(async (req, res) => {
     res.status(200).json({ tags: await listCustomerTags(pool, req.auth!) });
+  }));
+
+  // P13 tier progress alias; canonical path is GET /api/customer/tier.
+  router.get('/tier', asyncHandler(async (req, res) => {
+    res.status(200).json(await getCustomerTier(pool, req.auth!));
   }));
 
   return router;

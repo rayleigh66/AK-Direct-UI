@@ -8,6 +8,18 @@ import { writeAudit } from '../audit/audit.js';
 import { HttpError } from '../http/errors.js';
 import type { AuthContext } from '../auth/types.js';
 import { requireCustomerCompany } from '../cart/service.js';
+import type { AuthConfig } from '../auth/types.js';
+import { PRICING_ENGINE_VERSION } from '../pricing/engine.js';
+import { consumeStepUpInTransaction } from '../security/stepUpService.js';
+import { STEP_UP_ACTIONS } from '../security/stepUp.js';
+import {
+  buildPlanPricing,
+  floorApprovalSnapshot,
+  floorReapprovalError,
+  loadSubmissionPricingContext,
+  revalidatePlanFloor,
+} from './pricing.js';
+import { writeOperationAudit } from './proxyAudit.js';
 import {
   buildCustomerOrder,
   buildInternalOrder,
@@ -112,7 +124,9 @@ interface OrderItemPlanRow {
   color_name_en: string;
   color_hex: string;
   quantity: number;
+  base_unit_price_cents: number;
   reference_unit_price_cents: number;
+  price_source: string;
 }
 
 interface PlanRow {
@@ -130,15 +144,25 @@ interface PlanRow {
   total_cents: string;
   created_at: Date;
   decided_at: Date | null;
+  pricing_mode: 'base_reference' | 'v1_engine';
+  pricing_snapshot_id: string | null;
+  below_floor: boolean;
 }
 
 interface PlanLineRow {
   line_number: number;
   sku_id: string;
+  sku_code: string;
   quantity: number;
   reference_unit_price_cents: number;
   unit_price_cents: number;
   line_total_cents: string;
+  price_changed: boolean;
+  price_source: string | null;
+  pricing_breakdown: Record<string, unknown> | null;
+  floor_price_cents: number | null;
+  below_floor: boolean;
+  floor_exception_id: string | null;
 }
 
 async function planRow(
@@ -157,9 +181,7 @@ async function planRow(
 
 async function planLineRows(client: PoolClient, planId: string): Promise<PlanLineRow[]> {
   const result = await client.query<PlanLineRow>(
-    `SELECT line_number, sku_id, quantity, reference_unit_price_cents,
-            unit_price_cents, line_total_cents
-     FROM order_plan_lines WHERE plan_id = $1 ORDER BY line_number`,
+    `SELECT * FROM order_plan_lines WHERE plan_id = $1 ORDER BY line_number`,
     [planId]
   );
   return result.rows;
@@ -227,7 +249,14 @@ interface ExistingApprovalRow {
   decided_by_label: string | null;
   decided_at: Date | null;
   decision_note: string | null;
+  approval_kind: 'PRICE_CHANGE' | 'BELOW_FLOOR';
+  below_floor_sku_ids: string[];
+  pricing_snapshot_id: string | null;
+  floor_snapshot: Record<string, unknown>;
 }
+
+/** P15 price approval kinds and the permission required to decide each. */
+export type PriceApprovalKind = 'PRICE_CHANGE' | 'BELOW_FLOOR';
 
 async function approvalForPlan(
   client: PoolClient,
@@ -236,16 +265,43 @@ async function approvalForPlan(
   epoch: number,
   lock = false
 ): Promise<ExistingApprovalRow | null> {
+  // A pending BELOW_FLOOR request is stricter than an older approved price and
+  // must surface as the current state; otherwise keep 4B ordering (approved
+  // first so quantity-only resubmissions inherit the approval).
   const result = await client.query<ExistingApprovalRow>(
     `SELECT * FROM order_price_approvals
      WHERE order_id = $1 AND price_fingerprint = $2 AND price_epoch = $3
        AND status IN ('PENDING', 'APPROVED', 'REJECTED')
-     ORDER BY CASE status WHEN 'APPROVED' THEN 0 WHEN 'PENDING' THEN 1 ELSE 2 END,
+     ORDER BY CASE
+                WHEN status = 'PENDING' AND approval_kind = 'BELOW_FLOOR' THEN 0
+                WHEN status = 'APPROVED' THEN 1
+                WHEN status = 'PENDING' THEN 2
+                ELSE 3
+              END,
               requested_at DESC
      LIMIT 1 ${lock ? 'FOR UPDATE' : ''}`,
     [orderId, fingerprint, epoch]
   );
   return result.rows[0] ?? null;
+}
+
+async function loadPlanSnapshotLines(
+  client: PoolClient,
+  snapshotId: string | null
+): Promise<Map<string, { price_source: string | null; breakdown: Record<string, unknown> }> | null> {
+  if (!snapshotId) return null;
+  const rows = await client.query<{
+    sku_id: string;
+    price_source: string | null;
+    breakdown: Record<string, unknown>;
+  }>(
+    `SELECT sku_id, price_source, breakdown FROM order_pricing_snapshot_lines
+      WHERE snapshot_id = $1`,
+    [snapshotId]
+  );
+  return new Map(
+    rows.rows.map(row => [row.sku_id, { price_source: row.price_source, breakdown: row.breakdown ?? {} }])
+  );
 }
 
 function planPayloadDigest(input: {
@@ -349,10 +405,32 @@ export async function saveSalesPlan(
     }
     await assertPlanEligibility(client, companyId, [...requested.keys()]);
 
+    // P15: build the pricing view (reference context + current floor/exception
+    // assessment) before any approval/plan row is written.
+    const submission = await loadSubmissionPricingContext(client, orderId);
+    const pricingClock = await client.query<{ now: Date }>('SELECT clock_timestamp() AS now');
+    const pricingResult = await buildPlanPricing(client, {
+      companyId,
+      pricingMode: order.pricing_mode,
+      pricingVersion: order.pricing_version,
+      items: items.rows.map(item => ({
+        id: item.id,
+        line_number: item.line_number,
+        sku_id: item.sku_id,
+        sku_code: item.sku_code,
+        base_unit_price_cents: item.base_unit_price_cents,
+        reference_unit_price_cents: item.reference_unit_price_cents,
+        price_source: item.price_source,
+      })),
+      requested,
+      submission,
+      effectiveAt: new Date(pricingClock.rows[0].now),
+    });
+    const pricingBySku = new Map(pricingResult.lines.map(line => [line.skuId, line]));
     const computed = items.rows.map(item => {
       const line = requested.get(item.sku_id)!;
-      const lineTotalCents = multiplyCents(line.unitPriceCents, line.quantity);
-      return { item, line, lineTotalCents };
+      const pricing = pricingBySku.get(item.sku_id)!;
+      return { item, line, lineTotalCents: pricing.lineTotalCents, pricing };
     });
     const totalCents = sumCents(computed.map(row => row.lineTotalCents));
     const quantityTotal = computed.reduce((sum, row) => sum + row.line.quantity, 0);
@@ -399,10 +477,14 @@ export async function saveSalesPlan(
     // A quantity-only version inherits the current epoch's approval
     // requirement and status. A manual change in either direction creates a
     // new epoch, including a change back to the reference price or to a
-    // previously approved number.
-    const requiresPriceApproval = previous
-      ? priceChangedFromPrevious || previous.requires_price_approval
-      : priceChangedFromPrevious;
+    // previously approved number. P15: a manual below-floor price not covered
+    // by a valid exception always needs a BELOW_FLOOR approval (admin only).
+    const requiresBelowFloorApproval = pricingResult.requiresBelowFloorApproval;
+    const requiresPriceApproval =
+      (previous
+        ? priceChangedFromPrevious || previous.requires_price_approval
+        : priceChangedFromPrevious) || requiresBelowFloorApproval;
+    const approvalKind: PriceApprovalKind = requiresBelowFloorApproval ? 'BELOW_FLOOR' : 'PRICE_CHANGE';
     let epoch = previous ? Number(previous.price_epoch) : Number(order.price_epoch);
     if (priceChangedFromPrevious) {
       epoch += 1;
@@ -446,12 +528,44 @@ export async function saveSalesPlan(
       );
     }
 
+    // Immutable plan-version snapshot: header + per-line engine breakdown and
+    // the current floor/exception view. Later price/policy edits never rewrite it.
+    // The snapshot is inserted first (plan_id NULL) so the plan can reference it
+    // at INSERT time: the runtime role has no UPDATE grant on snapshots, and
+    // `(order_id, plan_version)` still identifies it uniquely.
+    const snapshotId = randomUUID();
+    await client.query(
+      `INSERT INTO order_pricing_snapshots
+        (id, order_id, plan_id, plan_version, company_id, pricing_mode, engine_version,
+         rounding_mode, tier_id, tier_discount_bp, promotion_ids, exception_ids,
+         below_floor, input_snapshot, computed_total_cents, price_fingerprint,
+         created_by_user_id)
+       VALUES ($1, $2, NULL, $3, $4, $5, $6, 'HALF_UP', $7, $8, $9::uuid[], $10::uuid[],
+               $11, $12::jsonb, $13, $14, $15)`,
+      [
+        snapshotId,
+        orderId,
+        planVersion,
+        companyId,
+        pricingResult.pricingMode,
+        PRICING_ENGINE_VERSION,
+        pricingResult.tierId,
+        pricingResult.tierDiscountBps,
+        pricingResult.promotionIds,
+        pricingResult.exceptionIds,
+        pricingResult.belowFloor,
+        JSON.stringify(pricingResult.inputSnapshot),
+        totalCents,
+        fingerprint,
+        auth.user.id,
+      ]
+    );
     await client.query(
       `INSERT INTO order_plans
         (id, order_id, plan_version, status, created_by_user_id, created_by_label,
          plan_digest, price_fingerprint, price_epoch, requires_price_approval,
-         quantity_total, total_cents)
-       VALUES ($1, $2, $3, 'SUBMITTED', $4, $5, $6, $7, $8, $9, $10, $11)`,
+         quantity_total, total_cents, pricing_mode, pricing_snapshot_id, below_floor)
+       VALUES ($1, $2, $3, 'SUBMITTED', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
       [
         planId,
         orderId,
@@ -464,17 +578,55 @@ export async function saveSalesPlan(
         requiresPriceApproval,
         quantityTotal,
         totalCents,
+        pricingResult.pricingMode,
+        snapshotId,
+        pricingResult.belowFloor,
       ]
     );
     for (const row of computed) {
+      const pricing = row.pricing;
+      const breakdownJson = JSON.stringify(pricing.breakdown);
+      await client.query(
+        `INSERT INTO order_pricing_snapshot_lines
+          (id, snapshot_id, line_number, order_item_id, sku_id, quantity,
+           base_unit_price_cents, tier_discount_bp, tier_unit_price_cents,
+           promotion_id, promotion_unit_price_cents, effective_unit_price_cents,
+           floor_price_cents, below_floor, floor_exception_id, price_source,
+           manual_override, line_total_cents, breakdown)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+                 $15, $16, $17, $18, $19::jsonb)`,
+        [
+          randomUUID(),
+          snapshotId,
+          row.item.line_number,
+          row.item.id,
+          row.item.sku_id,
+          row.line.quantity,
+          pricing.baseUnitPriceCents,
+          pricing.tierDiscountBps,
+          pricing.tierUnitPriceCents,
+          pricing.promotionId,
+          pricing.promotionUnitPriceCents,
+          pricing.unitPriceCents,
+          pricing.floorPriceCents,
+          pricing.belowFloor,
+          pricing.floorExceptionId,
+          pricing.priceSource,
+          pricing.manualOverride,
+          row.lineTotalCents,
+          breakdownJson,
+        ]
+      );
       await client.query(
         `INSERT INTO order_plan_lines
           (id, plan_id, line_number, order_item_id, sku_id, product_id, brand_id,
            product_code, product_title, product_title_en, sku_code, color_name,
            color_name_en, color_hex, quantity, reference_unit_price_cents,
-           unit_price_cents, line_total_cents, price_changed)
+           unit_price_cents, line_total_cents, price_changed, base_unit_price_cents,
+           price_source, promotion_id, floor_price_cents, below_floor,
+           floor_exception_id, pricing_breakdown)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-                 $15, $16, $17, $18, $19)`,
+                 $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26::jsonb)`,
         [
           randomUUID(),
           planId,
@@ -495,32 +647,66 @@ export async function saveSalesPlan(
           row.line.unitPriceCents,
           row.lineTotalCents,
           row.line.unitPriceCents !== row.item.reference_unit_price_cents,
+          pricing.baseUnitPriceCents,
+          pricing.priceSource,
+          pricing.promotionId,
+          pricing.floorPriceCents,
+          pricing.belowFloor,
+          pricing.floorExceptionId,
+          breakdownJson,
         ]
       );
     }
-
     let approval = await approvalForPlan(client, orderId, fingerprint, epoch, true);
-    if (requiresPriceApproval && !approval) {
-      const approvalId = randomUUID();
-      await client.query(
-        `INSERT INTO order_price_approvals
-          (id, order_id, requested_plan_id, requested_plan_version,
-           price_fingerprint, price_epoch, status, requested_by_user_id,
-           requested_by_label, reason)
-         VALUES ($1, $2, $3, $4, $5, $6, 'PENDING', $7, $8, $9)`,
-        [
-          approvalId,
-          orderId,
-          planId,
-          planVersion,
-          fingerprint,
-          epoch,
-          auth.user.id,
-          auth.user.username,
-          `Price change requested with plan v${planVersion}.`,
-        ]
-      );
-      approval = await approvalForPlan(client, orderId, fingerprint, epoch, true);
+    if (requiresPriceApproval) {
+      const insertApproval = async (kind: PriceApprovalKind): Promise<void> => {
+        const approvalId = randomUUID();
+        await client.query(
+          `INSERT INTO order_price_approvals
+            (id, order_id, requested_plan_id, requested_plan_version,
+             price_fingerprint, price_epoch, status, requested_by_user_id,
+             requested_by_label, reason, approval_kind, below_floor_sku_ids,
+             pricing_snapshot_id, floor_snapshot)
+           VALUES ($1, $2, $3, $4, $5, $6, 'PENDING', $7, $8, $9, $10, $11::uuid[],
+                   $12, $13::jsonb)`,
+          [
+            approvalId,
+            orderId,
+            planId,
+            planVersion,
+            fingerprint,
+            epoch,
+            auth.user.id,
+            auth.user.username,
+            kind === 'BELOW_FLOOR'
+              ? `Below-floor price requested with plan v${planVersion}.`
+              : `Price change requested with plan v${planVersion}.`,
+            kind,
+            pricingResult.belowFloorSkuIds,
+            snapshotId,
+            JSON.stringify(floorApprovalSnapshot(pricingResult)),
+          ]
+        );
+      };
+      if (approvalKind === 'BELOW_FLOOR') {
+        if (!approval || approval.approval_kind !== 'BELOW_FLOOR') {
+          if (approval && approval.status === 'PENDING') {
+            // Stricter requirement wins; preserve the historical row.
+            await client.query(
+              `UPDATE order_price_approvals
+               SET status = 'SUPERSEDED', decided_at = now(),
+                   decision_note = 'Superseded by a stricter BELOW_FLOOR approval requirement.'
+               WHERE id = $1`,
+              [approval.id]
+            );
+          }
+          await insertApproval('BELOW_FLOOR');
+          approval = await approvalForPlan(client, orderId, fingerprint, epoch, true);
+        }
+      } else if (!approval) {
+        await insertApproval('PRICE_CHANGE');
+        approval = await approvalForPlan(client, orderId, fingerprint, epoch, true);
+      }
     }
     if (!requiresPriceApproval) approval = null;
     if (requiresPriceApproval && approval?.status === 'REJECTED') {
@@ -560,20 +746,31 @@ export async function saveSalesPlan(
           totalCents,
           requiresPriceApproval,
           priceChangedFromPrevious,
+          pricingMode: pricingResult.pricingMode,
+          pricingSnapshotId: snapshotId,
+          belowFloor: pricingResult.belowFloor,
+          belowFloorSkuIds: pricingResult.belowFloorSkuIds,
+          approvalKind: requiresPriceApproval ? approval?.approval_kind ?? approvalKind : null,
         },
       ]
     );
 
     if (requiresPriceApproval && approval?.status === 'PENDING') {
+      const noticeKind = approval?.approval_kind ?? approvalKind;
+      const belowFloor = noticeKind === 'BELOW_FLOOR';
       await queueBusinessAdminNotifications(client, {
         orderId,
         companyId,
         orderNo: order.order_no,
         companyCode: order.company_code,
         eventType: 'PRICE_APPROVAL_REQUIRED',
-        title: `Price approval · ${order.order_no}`,
-        message: `Order ${order.order_no} has a changed-price plan v${planVersion} waiting for approval.`,
-        permission: 'orders.approve_price',
+        title: belowFloor
+          ? `Below-floor approval · ${order.order_no}`
+          : `Price approval · ${order.order_no}`,
+        message: belowFloor
+          ? `Order ${order.order_no} has a changed-price plan v${planVersion} below the current floor; top-administrator approval is required.`
+          : `Order ${order.order_no} has a changed-price plan v${planVersion} waiting for approval.`,
+        permission: belowFloor ? 'pricing.exception.approve' : 'orders.approve_price',
       });
     } else if (requiresPriceApproval && approval?.status === 'REJECTED') {
       if (order.current_assigned_sales_user_id) {
@@ -615,6 +812,11 @@ export async function saveSalesPlan(
         requiresPriceApproval,
         priceChangedFromPrevious,
         priceEpoch: epoch,
+        pricingMode: pricingResult.pricingMode,
+        pricingSnapshotId: snapshotId,
+        belowFloor: pricingResult.belowFloor,
+        belowFloorSkuIds: pricingResult.belowFloorSkuIds,
+        approvalKind: requiresPriceApproval ? approval?.approval_kind ?? approvalKind : null,
       },
     });
 
@@ -804,6 +1006,24 @@ export async function decidePlanAcceptance(
       }
     }
 
+    // P15 (§7.4): before the buyer accepts, revalidate the CURRENT floor and
+    // exception state. A price that became below-floor after the plan snapshot
+    // needs an APPROVED BELOW_FLOOR approval (bound to this fingerprint/epoch)
+    // or a valid exception; otherwise the plan must be re-reviewed.
+    if (outcome === 'ACCEPTED') {
+      const floorClock = await client.query<{ now: Date }>('SELECT clock_timestamp() AS now');
+      const snapshotLines = await loadPlanSnapshotLines(client, plan.pricing_snapshot_id);
+      const floorState = await revalidatePlanFloor(client, {
+        orderId,
+        companyId,
+        plan,
+        lines,
+        snapshotLines,
+        effectiveAt: new Date(floorClock.rows[0].now),
+      });
+      if (!floorState.covered) throw floorReapprovalError(floorState);
+    }
+
     // R09-Q09: a SKU frozen by a stock-count discrepancy blocks acceptance
     // (rejection remains available so the buyer can return the plan).
     if (outcome === 'ACCEPTED') {
@@ -907,6 +1127,7 @@ export interface PriceApprovalDecisionInput {
   note?: unknown;
   expectedPlanVersion: unknown;
   idempotencyKey: unknown;
+  stepUpToken?: unknown;
 }
 
 export interface PriceApprovalDecisionResult {
@@ -914,6 +1135,8 @@ export interface PriceApprovalDecisionResult {
   approval: {
     id: string;
     status: 'APPROVED' | 'REJECTED';
+    kind: PriceApprovalKind;
+    belowFloorSkuIds: string[];
     decidedByLabel: string;
     decidedAt: string;
     decidedPlanVersion: number;
@@ -921,14 +1144,29 @@ export interface PriceApprovalDecisionResult {
   };
 }
 
+export interface PriceApprovalDecisionContext {
+  config: AuthConfig;
+  stepUpToken?: string;
+}
+
 export async function decidePriceApproval(
   pool: DbPool,
   auth: AuthContext,
   approvalId: string,
-  input: PriceApprovalDecisionInput
+  input: PriceApprovalDecisionInput,
+  context?: PriceApprovalDecisionContext
 ): Promise<PriceApprovalDecisionResult> {
-  if (auth.user.type !== 'internal' || !auth.user.permissions.includes('orders.approve_price')) {
-    throw new HttpError(403, 'forbidden', 'The orders.approve_price permission is required.');
+  if (auth.user.type !== 'internal') {
+    throw new HttpError(403, 'forbidden', 'An internal session is required.');
+  }
+  const holdsPriceReview = auth.user.permissions.includes('orders.approve_price');
+  const holdsExceptionApproval = auth.user.permissions.includes('pricing.exception.approve');
+  if (!holdsPriceReview && !holdsExceptionApproval) {
+    throw new HttpError(
+      403,
+      'forbidden',
+      'The orders.approve_price (or pricing.exception.approve for below-floor prices) permission is required.'
+    );
   }
   if (input.decision !== 'APPROVED' && input.decision !== 'REJECTED') {
     throw new HttpError(400, 'invalid_decision', 'decision must be APPROVED or REJECTED.');
@@ -952,15 +1190,22 @@ export async function decidePriceApproval(
   });
 
   return withTransaction(pool, async client => {
-    const pointer = await client.query<{ order_id: string }>(
-      'SELECT order_id FROM order_price_approvals WHERE id = $1',
+    const pointer = await client.query<{ order_id: string; approval_kind: PriceApprovalKind }>(
+      'SELECT order_id, approval_kind FROM order_price_approvals WHERE id = $1',
       [approvalId]
     );
     if (!pointer.rows[0]) {
       throw new HttpError(404, 'approval_not_found', 'Price approval request not found.');
     }
     const order = await lockOrderForApproval(client, pointer.rows[0].order_id);
-    await assertCurrentSession(client, auth, 'orders.approve_price');
+    // P15: PRICE_CHANGE keeps the 4B approver rule; BELOW_FLOOR is decidable
+    // only by an admin holding pricing.exception.approve and requires a
+    // one-time step-up bound to this exact decision payload.
+    await assertCurrentSession(
+      client,
+      auth,
+      pointer.rows[0].approval_kind === 'BELOW_FLOOR' ? 'pricing.exception.approve' : 'orders.approve_price'
+    );
     const scope = {
       operation: 'DECIDE_PRICE_APPROVAL',
       actorType: 'internal' as const,
@@ -972,6 +1217,34 @@ export async function decidePriceApproval(
     };
     const replayed = await replayIdempotentResult<PriceApprovalDecisionResult>(client, scope);
     if (replayed) return replayed;
+
+    // Step-up runs after idempotent replay (a retry returns the stored result
+    // without consuming a fresh token) and inside this transaction so a failed
+    // decision rolls the challenge consumption back.
+    let stepUpChallengeId: string | null = null;
+    if (pointer.rows[0].approval_kind === 'BELOW_FLOOR') {
+      if (!context?.config) {
+        throw new HttpError(
+          403,
+          'step_up_required',
+          'Recent re-authentication is required to decide a below-floor price approval.'
+        );
+      }
+      const token = typeof input.stepUpToken === 'string' && input.stepUpToken.trim() ? input.stepUpToken.trim() : context.stepUpToken;
+      const consumed = await consumeStepUpInTransaction(client, auth, context.config.securityEncryptionKey, {
+        action: STEP_UP_ACTIONS.FLOOR_EXCEPTION_APPROVE,
+        target: `order:${order.id}`,
+        params: {
+          operation: 'BELOW_FLOOR_DECISION',
+          approvalId,
+          decision,
+          note,
+          expectedPlanVersion,
+        },
+        token,
+      });
+      stepUpChallengeId = consumed.challengeId;
+    }
 
     const approvalResult = await client.query<ExistingApprovalRow>(
       'SELECT * FROM order_price_approvals WHERE id = $1 FOR UPDATE',
@@ -1047,6 +1320,9 @@ export async function decidePriceApproval(
             priceFingerprint: approval.price_fingerprint,
             priceEpoch: Number(approval.price_epoch),
             requestedByLabel: approval.requested_by_label,
+            approvalKind: approval.approval_kind ?? 'PRICE_CHANGE',
+            belowFloorSkuIds: approval.below_floor_sku_ids ?? [],
+            stepUpChallengeId,
           },
         ]
       );
@@ -1056,8 +1332,14 @@ export async function decidePriceApproval(
         companyCode: order.company_code,
         orderNo: order.order_no,
         eventType: 'PLAN_READY',
-        customerMessage: `The price change for order ${order.order_no} was approved. Plan v${plan.plan_version} is ready for buyer acceptance.`,
-        salesMessage: `Price change for ${order.order_no} approved; plan v${plan.plan_version} is ready for buyer acceptance.`,
+        customerMessage:
+          approval.approval_kind === 'BELOW_FLOOR'
+            ? `The below-floor price for order ${order.order_no} was approved. Plan v${plan.plan_version} is ready for buyer acceptance.`
+            : `The price change for order ${order.order_no} was approved. Plan v${plan.plan_version} is ready for buyer acceptance.`,
+        salesMessage:
+          approval.approval_kind === 'BELOW_FLOOR'
+            ? `Below-floor price for ${order.order_no} approved; plan v${plan.plan_version} is ready for buyer acceptance.`
+            : `Price change for ${order.order_no} approved; plan v${plan.plan_version} is ready for buyer acceptance.`,
       });
     } else {
       await client.query(
@@ -1081,6 +1363,9 @@ export async function decidePriceApproval(
             planVersion: plan.plan_version,
             priceFingerprint: approval.price_fingerprint,
             priceEpoch: Number(approval.price_epoch),
+            approvalKind: approval.approval_kind ?? 'PRICE_CHANGE',
+            belowFloorSkuIds: approval.below_floor_sku_ids ?? [],
+            stepUpChallengeId,
           },
         ]
       );
@@ -1095,7 +1380,8 @@ export async function decidePriceApproval(
       });
     }
 
-    await writeAudit(client, {
+    const approvalKindValue = approval.approval_kind ?? 'PRICE_CHANGE';
+    await writeOperationAudit(client, {
       actorType: auth.user.type,
       actorId: auth.user.id,
       actorLabel: auth.user.username,
@@ -1109,6 +1395,20 @@ export async function decidePriceApproval(
         requestedByLabel: approval.requested_by_label,
         decision,
         note,
+        approvalKind: approvalKindValue,
+        belowFloorSkuIds: approval.below_floor_sku_ids ?? [],
+        pricingSnapshotId: approval.pricing_snapshot_id ?? null,
+      },
+      privileged: approvalKindValue === 'BELOW_FLOOR',
+      reason: note || null,
+      stepUpChallengeId,
+      sessionId: auth.sessionId,
+      afterData: {
+        approvalId,
+        approvalKind: approvalKindValue,
+        status: decision,
+        planVersion: plan.plan_version,
+        belowFloorSkuIds: approval.below_floor_sku_ids ?? [],
       },
     });
 
@@ -1118,6 +1418,8 @@ export async function decidePriceApproval(
       approval: {
         id: approvalId,
         status: decision,
+        kind: approvalKindValue,
+        belowFloorSkuIds: approval.below_floor_sku_ids ?? [],
         decidedByLabel: auth.user.username,
         decidedAt: new Date().toISOString(),
         decidedPlanVersion: plan.plan_version,

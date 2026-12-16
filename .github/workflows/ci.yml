@@ -107,6 +107,17 @@ jobs:
       - name: Production configuration preflight (synthetic non-secret values)
         run: |
           KEY="$(python3 -c 'import base64,secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())')"
+          API_DIGEST="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          WEB_DIGEST="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          MIGRATE_DIGEST="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          API_IMAGE="aoking-direct-api@sha256:${API_DIGEST}"
+          WEB_IMAGE="aoking-direct-web@sha256:${WEB_DIGEST}"
+          MIGRATE_IMAGE="aoking-direct-migrate@sha256:${MIGRATE_DIGEST}"
+          MANIFEST="$(mktemp)"
+          VITE_REAL_AUTH=true VITE_DEPLOYMENT_ENV=production \
+            API_IMAGE="$API_IMAGE" WEB_IMAGE="$WEB_IMAGE" MIGRATE_IMAGE="$MIGRATE_IMAGE" \
+            API_IMAGE_DIGEST="$API_DIGEST" WEB_IMAGE_DIGEST="$WEB_DIGEST" \
+            node scripts/v1/release-manifest.mjs --out "$MANIFEST"
           ENV_FILE="$(mktemp)"
           cat > "$ENV_FILE" <<EOF
           DOMAIN=ci-preflight.aoking.com
@@ -125,18 +136,27 @@ jobs:
           INTERNAL_SESSION_ABSOLUTE_HOURS=12
           CUSTOMER_SESSION_IDLE_HOURS=24
           CUSTOMER_SESSION_ABSOLUTE_DAYS=30
+          TRUST_PROXY=1
           SECURITY_ENCRYPTION_KEY=${KEY}
           BACKUP_HOST_DIR=/var/lib/aoking-backups
+          API_IMAGE=${API_IMAGE}
+          WEB_IMAGE=${WEB_IMAGE}
+          MIGRATE_IMAGE=${MIGRATE_IMAGE}
+          API_IMAGE_DIGEST=${API_DIGEST}
+          WEB_IMAGE_DIGEST=${WEB_DIGEST}
+          RELEASE_MANIFEST=${MANIFEST}
           EOF
           node scripts/v1/prod-preflight.mjs "$ENV_FILE"
-          rm -f "$ENV_FILE"
+          rm -f "$ENV_FILE" "$MANIFEST"
           DOMAIN=ci-preflight.aoking.com \
             POSTGRES_DB=aoking_direct POSTGRES_USER=aoking_owner_ci \
             POSTGRES_PASSWORD=CiOwnerStrongPass_7f3a9c2e41 \
             RUNTIME_DB_USER=aoking_runtime_ci RUNTIME_DB_PASSWORD=CiRuntimeStrongPass_2b8d6e1a93 \
             MIGRATION_DATABASE_URL='postgres://aoking_owner_ci:CiOwnerStrongPass_7f3a9c2e41@db:5432/aoking_direct' \
             DATABASE_URL='postgres://aoking_runtime_ci:CiRuntimeStrongPass_2b8d6e1a93@db:5432/aoking_direct' \
+            TRUST_PROXY=1 \
             SECURITY_ENCRYPTION_KEY="${KEY}" \
+            API_IMAGE="${API_IMAGE}" WEB_IMAGE="${WEB_IMAGE}" MIGRATE_IMAGE="${MIGRATE_IMAGE}" \
             docker compose -f docker-compose.yml -f deploy/docker-compose.production.yml config --quiet
 
   docker-smoke:

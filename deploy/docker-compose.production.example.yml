@@ -1,3 +1,11 @@
+# ============================================================================
+# DEPRECATED (RC 2026-12-16) — DO NOT USE FOR PRODUCTION.
+# Superseded by deploy/docker-compose.production.yml (use together with
+# docker-compose.yml and deploy/Caddyfile.production; see .env.production.example
+# and scripts/v1/rc-runbook/docs/v1/RC_RUNBOOK.md). Kept only as historical
+# reference; this old overlay does not pin TRUST_PROXY=1, digest images or the
+# RC session/key controls and is rejected by prod-preflight expectations.
+# ============================================================================
 # Production example only. Do not use until the Owner confirms the domain and
 # DNS plan. This file is an override for docker-compose.yml.
 services:

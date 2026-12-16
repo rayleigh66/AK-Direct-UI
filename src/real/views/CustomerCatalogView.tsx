@@ -1,6 +1,9 @@
 import { useCustomerLanguage } from '../../i18n/customerLanguage';
-import { customerContent, customerUsd, customerMessage } from '../../i18n/customerMessages';
+import { customerContent, customerMessage } from '../../i18n/customerMessages';
 import { customerErrorMessage } from '../../i18n/customerErrors';
+import { CustomerTierProgressPanel } from './v1Ops/CustomerTierProgressPanel';
+import { extractPreviewTier, normalizeCustomerSkuPricing } from './v1Ops/customerPricing';
+import { CustomerPriceInline } from './v1Ops/CustomerPriceDisplay';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Check, Minus, Plus, Search, ShoppingBag } from 'lucide-react';
@@ -25,13 +28,13 @@ import './customer-catalog.css';
 
 export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ previewCompanyId }) => {
   const { t, locale } = useCustomerLanguage();
-  const usd = (cents: number) => customerUsd(locale, cents);
   const preview = Boolean(previewCompanyId);
   const loadGeneration = useRef(0);
   const [products, setProducts] = useState<CustomerProductDto[]>([]);
   const [brands, setBrands] = useState<CustomerBrandDto[]>([]);
   const [series, setSeries] = useState<SeriesDto[]>([]);
   const [tags, setTags] = useState<TagDto[]>([]);
+  const [previewTier, setPreviewTier] = useState<unknown>(undefined);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -64,6 +67,7 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
       setBrands(data.brands);
       setSeries(data.series);
       setTags(data.tags);
+      setPreviewTier(previewCompanyId ? extractPreviewTier(data) : undefined);
     }).catch((err: Error) => {
       if (generation === loadGeneration.current) setError(err.message);
     }).finally(() => {
@@ -216,6 +220,11 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
     });
   }, [products, search, brandId, seriesId, tagId]);
 
+  const hasEnginePricing = useMemo(
+    () => products.some(product => product.skus.some(sku => normalizeCustomerSkuPricing(sku, sku.basePriceCents).isEngine)),
+    [products]
+  );
+
   if (loading) return <LoadingBlock label={t("Loading catalogue…")} />;
   if (error) return <ErrorBlock message={error} onRetry={load} />;
   if (!products.length) {
@@ -237,8 +246,14 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
       ) : (<>
       <div>
         <h2 className="text-base font-extrabold">{t("Wholesale catalogue")}</h2>
-        <p className="text-[11px] text-slate-500">{t("Authorised products · reference USD prices")}</p>
+        <p className="text-[11px] text-slate-500">
+          {t(hasEnginePricing ? "Authorised products · your prices" : "Authorised products · reference USD prices")}
+        </p>
       </div>
+      <CustomerTierProgressPanel
+        previewCompanyId={previewCompanyId}
+        previewTier={preview ? previewTier : undefined}
+      />
       <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-2 h-10 px-3 rounded-xl border border-slate-300 text-sm flex-1 min-w-[220px]">
@@ -299,7 +314,10 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
           <span>
             {customerMessage(locale, 'Showing {visible} of {total} authorised products.', {visible: visible.length, total: products.length})}
           </span>
-          <HelpTooltip label={t("Catalogue price and visibility details")}>{t("Prices are reference USD wholesale prices in cents. Only products published for your authorised brands are shown.")}
+          <HelpTooltip label={t("Catalogue price and visibility details")}>
+            {hasEnginePricing
+              ? t("Prices shown include your tier discount and active promotions. Final prices are confirmed by sales before the order is confirmed.")
+              : t("Prices are reference USD wholesale prices in cents. Only products published for your authorised brands are shown.")}
           </HelpTooltip>
         </p>
       </section>
@@ -320,7 +338,10 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
         {visible.map(product => {
           const primary = product.images.find(image => image.isPrimary) ?? product.images[0];
           const active = product.skus.filter(sku => sku.sellableStatus === 'active');
-          const min = Math.min(...active.map(sku => sku.basePriceCents));
+          const activePricing = active.map(sku => ({ sku, price: normalizeCustomerSkuPricing(sku, sku.basePriceCents) }));
+          const minPrice = activePricing.length
+            ? activePricing.reduce((best, entry) => entry.price.effectiveUnitPriceCents < best.price.effectiveUnitPriceCents ? entry : best).price
+            : null;
           const totalAvailable = active.reduce((sum, sku) => sum + sku.available, 0);
           return (
             <button
@@ -351,7 +372,9 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
                 <div className="text-xs text-slate-500 line-clamp-2">{customerContent(locale, product.descriptionEn, product.description)}</div>
                 <div className="flex flex-wrap items-center justify-between gap-1 pt-1">
                   <span className="text-sm font-extrabold text-[#ff681e]">
-                    {Number.isFinite(min) ? `${usd(min)} ${t('/ pc')}` : t("Unavailable")}
+                    {minPrice ? (
+                      <CustomerPriceInline price={minPrice} locale={locale} suffix={t('/ pc')} testId="catalog-card-price" />
+                    ) : t("Unavailable")}
                   </span>
                   <span
                     className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
@@ -395,6 +418,7 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
               {selected.skus.filter(sku => sku.sellableStatus === 'active').map(sku => {
                 const inCart = preview ? undefined : cart?.items.find(item => item.skuId === sku.id);
                 const disabled = sku.sellableStatus !== 'active' || sku.available < 10;
+                const skuPrice = normalizeCustomerSkuPricing(sku, sku.basePriceCents);
                 return (
                   <div
                     key={sku.id}
@@ -415,7 +439,12 @@ export const CustomerCatalogView: React.FC<{ previewCompanyId?: string }> = ({ p
                         </span>
                       )}
                       <span className="ml-auto text-right">
-                        <span className="font-bold">{usd(sku.basePriceCents)}</span>
+                        <CustomerPriceInline
+                          price={skuPrice}
+                          locale={locale}
+                          testId={`catalog-sku-price-${sku.skuCode}`}
+                          amountClassName="font-bold"
+                        />
                         <span className="ml-2 text-[10px] text-slate-400">
                           {customerMessage(locale, '{count} pcs available', {count: sku.available})}
                         </span>

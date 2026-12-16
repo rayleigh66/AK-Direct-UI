@@ -1,6 +1,30 @@
 # AOKING Direct UI
 
-AOKING Direct wholesale ordering portal. See [V1 development status](DEVELOPMENT_STATUS.md) for the active scope and [baseline audit](docs/v1/BASELINE.md) before using the historical phase instructions below. Use separate projects and volumes for local testing. Never run test or restore scripts on a business stack.
+AOKING Direct wholesale ordering portal.
+
+> **V1.0-RC1（Draft PR #22）**：当前分支 `feat/aoking-direct-v1-complete` 是 AOKING Direct V1.0 的 RC 候选，**未合并 main、未生产部署、未正式发布**。先读：
+> - [实施状态/缺口](docs/v1/IMPLEMENTATION_STATUS.md) · [验收矩阵](docs/v1/ACCEPTANCE_MATRIX.md) · [测试报告](docs/v1/TEST_REPORT.md)
+> - [RC 部署/升级/运维](docs/v1/RC_DEPLOYMENT_GUIDE.md) · [备份恢复与回滚](docs/v1/RC_BACKUP_ROLLBACK.md) · [RC Runbook](docs/v1/RC_RUNBOOK.md) · [Owner UAT](docs/v1/OWNER_UAT_GUIDE.md) · [Go/No-Go](docs/v1/GO_NO_GO.md)
+> - [Test Kit v2](docs/v1/TEST_KIT_V2.md) · [安全复核](docs/v1/SECURITY_REVIEW.md) · [发布门禁](docs/v1/PR_READINESS.md) · [PR 正文](docs/v1/PR_BODY.md)
+> 本地/测试请使用独立 Docker 项目、卷、端口与 `.env`；**严禁触碰 8087/8088/18889/55489 等既有环境或业务数据**；不要提交真实密钥/密码/业务数据。
+
+## 本地快速开始（V1 RC）
+
+```bash
+npm ci
+npm run lint && npm test          # frontend checks
+npm run api:lint && npm run api:test   # API unit checks
+# Optional: isolated full stack (local loopback HTTP; independent project)
+cp .env.example .env
+# edit .env: POSTGRES/RUNTIME passwords + SECURITY_ENCRYPTION_KEY (openssl rand -hex 32)
+# .env.example already sets API_NODE_ENV=development + COOKIE_SECURE=false for local HTTP;
+# production uses NODE_ENV=production + COOKIE_SECURE=true + deploy/docker-compose.production.yml.
+docker compose up -d --build --wait
+curl -fsS http://127.0.0.1:8080/api/health && curl -fsS http://127.0.0.1:8080/api/ready
+```
+
+Admin bootstrap and production guidance: [RC_DEPLOYMENT_GUIDE.md](docs/v1/RC_DEPLOYMENT_GUIDE.md). Test data: [Test Kit v2](docs/v1/TEST_KIT_V2.md) (never install on production). **Do not use `.env.example` values in production; `.env.production.example` placeholders intentionally fail preflight until Owner provides real values.**
+
 
 ## Local development
 
@@ -21,7 +45,7 @@ npm run build     # production build
 npm run preview
 ```
 
-The project does **not** need a Google/Gemini API key, Google AI Studio, Google Cloud Run, or Google-hosted fonts to run. It uses locally available system font fallbacks.
+The project does **not** need a Google/Gemini API key, Google AI Studio, Google Cloud Run, or Google-hosted fonts to run. It uses locally available system font fallbacks. Internal accounts require mandatory real TOTP 2FA; `SECURITY_ENCRYPTION_KEY` is mandatory for the API (no default key); see the RC guide above. Historical Phase 4B notes below are retained for traceability and may describe earlier behavior.
 
 ## Backend infrastructure (Phase 4B-01)
 

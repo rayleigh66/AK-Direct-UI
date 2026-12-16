@@ -49,6 +49,9 @@ const CUSTOMER_VIEW_FILES = [
   'src/real/views/CartView.tsx',
   'src/real/views/ProductGallery.tsx',
   'src/real/views/CustomerCatalogView.tsx',
+  'src/real/views/v1Ops/CustomerTierProgressPanel.tsx',
+  'src/real/views/v1Ops/CustomerPriceDisplay.tsx',
+  'src/real/views/v1Ops/customerPricing.ts',
   'src/i18n/customerLanguage.tsx',
   'src/components/ui/EnglishDateField.tsx',
 ];
@@ -154,6 +157,7 @@ describe('customer UI source guards', () => {
         const patterns = [
           /\bt\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')/g,
           /customerMessage\(locale,\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')/g,
+          /customerText\(locale,\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')/g,
         ];
         for (const pattern of patterns) {
           let match: RegExpExecArray | null;
@@ -191,7 +195,8 @@ describe('customer UI source guards', () => {
     expect(cart).toContain('customerContent(locale, item.colorNameEn, item.colorName)');
     expect(cart).toContain('customerIssueText(locale, issue)');
     expect(cart).toContain('customerErrorMessage(err, locale');
-    expect(cart).toContain('customerPriceNote(locale, cart.priceNote)');
+    expect(cart).toContain('customerCartPriceNote(locale, cartPricing.pricingMode, cart.priceNote)');
+    expect(readSource('src/real/views/v1Ops/customerPricing.ts')).toContain('customerPriceNote(locale, priceNote)');
     expect(cart).toContain("customerMessage(locale, '{count} PCS available'");
     expect(cart).toContain('aria-pressed={draft.shippingMethod === method}');
     expect(cart).not.toContain('PENDING_CONFIRMATION');
@@ -200,7 +205,10 @@ describe('customer UI source guards', () => {
     expect(cart).toContain("customerLineCount(locale, cart.itemCount)");
     expect(cart).toContain("t('Reference total')");
     expect(cart).toContain('cart-confirm-summary');
-    expect(cart).not.toContain('reference total'); // lowercase raw literal is the bug; 'Reference total' is the translated key
+    // The raw lowercase "reference total" label was the bug; the English key
+    // "Reference total" (and the price-updated sentence mentioning "reference total") are translated.
+    expect(cart).not.toMatch(/·\s*reference total/);
+    expect(cart).not.toMatch(/>\s*reference total/);
     expect(cart).not.toContain("{cart.itemCount} {t('lines')}");
 
     const gallery = readSource('src/real/views/ProductGallery.tsx');
@@ -215,6 +223,31 @@ describe('customer UI source guards', () => {
     expect(catalog).toContain('aria-label={t("Search product code or name")}');
     expect(catalog).not.toContain('In cart: {inCart.quantity}');
     expect(catalog).not.toContain('t(addError)');
+
+    // P15/P13: customer effective prices and tier progress are server-driven and never
+    // expose internal floor/exception/approval data.
+    expect(catalog).toContain('CustomerPriceInline');
+    expect(catalog).toContain('CustomerTierProgressPanel');
+    expect(catalog).toContain('normalizeCustomerSkuPricing');
+    expect(catalog).toContain('extractPreviewTier');
+    expect(catalog).toContain('previewTier={preview ? previewTier : undefined}');
+    expect(gallery).toContain('normalizeCustomerSkuPricing');
+    expect(gallery).toContain('CustomerPriceBreakdown');
+    expect(cart).toContain('normalizeCartItemPricing');
+    expect(cart).toContain('normalizeCartPricing');
+    expect(cart).toContain('cart-confirm-price-note');
+    for (const file of [
+      'src/real/views/CartView.tsx',
+      'src/real/views/ProductGallery.tsx',
+      'src/real/views/CustomerCatalogView.tsx',
+      'src/real/views/v1Ops/CustomerTierProgressPanel.tsx',
+      'src/real/views/v1Ops/CustomerPriceDisplay.tsx',
+    ]) {
+      const source = readSource(file);
+      expect(source, `${file} internal floor/approval fields`).not.toMatch(
+        /floorPriceCents|floor_price_cents|floorExceptionId|belowFloor|below_floor|BELOW_FLOOR|approvalNote|bankReference/
+      );
+    }
   });
 
   it('prepares every key/helper the OrdersView and auth/account handoffs depend on', () => {

@@ -124,6 +124,7 @@ describeDb('Phase 4B-05 order-number compatibility over existing data', () => {
       '012_v1_finance.sql',
       '013_v1_fulfillment.sql',
       '014_v1_intelligence_ops.sql',
+      '015_security_hardening.sql',
     ]);
     expect(upgrade.skipped).toEqual([
       '001_infrastructure.sql',

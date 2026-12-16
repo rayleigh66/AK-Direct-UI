@@ -1079,6 +1079,9 @@ const messages: Record<string, Partial<Record<CustomerLocale, string>>> = {
   "Your company is no longer authorized for the brand of {sku}.": {"zh-CN": "您的企业已不再获授权销售 {sku} 所属品牌。", "es": "Su empresa ya no está autorizada para la marca de {sku}.", "fr": "Votre entreprise n’est plus autorisée pour la marque de {sku}."},
   "Product for {sku} is no longer published.": {"zh-CN": "{sku} 所属商品已下架。", "es": "El producto de {sku} ya no está publicado.", "fr": "Le produit de {sku} n’est plus publié."},
 
+  "You qualify for {tier}.": {"zh-CN": "您已符合升级至 {tier} 的条件。", "es": "Cumple los requisitos para {tier}.", "fr": "Vous remplissez les conditions pour {tier}."},
+  "Prices were updated when the order request was submitted. The order shows the latest reference total.": {"zh-CN": "提交订单申请时价格已更新，订单显示的是最新参考总额。", "es": "Los precios se actualizaron al enviar la solicitud. El pedido muestra el total de referencia más reciente.", "fr": "Les prix ont été mis à jour lors de l’envoi de la demande. La commande affiche le total indicatif le plus récent."},
+
   // --- P23/P27/P28 customer finance / fulfilment / after-sales panels (merged from v1Finance domain dictionary, task-18) ---
   "Payment & refunds": {"zh-CN": "付款与退款", "es": "Pagos y reembolsos", "fr": "Paiements et remboursements"},
   "Fulfilment & delivery": {"zh-CN": "履约与物流", "es": "Preparación y entrega", "fr": "Préparation et livraison"},
@@ -1187,6 +1190,70 @@ const messages: Record<string, Partial<Record<CustomerLocale, string>>> = {
   "Handled quantity": {"zh-CN": "已处理数量", "es": "Cantidad gestionada", "fr": "Quantité traitée"},
   "Submitted on": {"zh-CN": "登记时间", "es": "Enviada el", "fr": "Envoyée le"},
   "After-sales details could not be loaded.": {"zh-CN": "售后详情加载失败。", "es": "No se pudieron cargar los detalles posventa.", "fr": "Impossible de charger les détails après-vente."},
+  // --- P13 tier progress and P15 effective pricing (task-27) ---
+  "Your customer tier": {"zh-CN": "您的客户等级", "es": "Su nivel de cliente", "fr": "Votre niveau client"},
+  "Current tier": {"zh-CN": "当前等级", "es": "Nivel actual", "fr": "Niveau actuel"},
+  "Tier discount": {"zh-CN": "等级折扣", "es": "Descuento de nivel", "fr": "Remise de niveau"},
+  "Tier discount: {rate}": {"zh-CN": "等级折扣：{rate}", "es": "Descuento de nivel: {rate}", "fr": "Remise de niveau : {rate}"},
+  "Rolling effective purchase": {"zh-CN": "滚动有效采购额", "es": "Compra efectiva acumulada", "fr": "Achats effectifs sur la période"},
+  "Effective purchase in the last {months} months": {"zh-CN": "近 {months} 个月有效采购额", "es": "Compra efectiva de los últimos {months} meses", "fr": "Achats effectifs des {months} derniers mois"},
+  "Spend {amount} more to reach {tier}": {"zh-CN": "再采购 {amount} 可升级至 {tier}", "es": "Compre {amount} más para alcanzar {tier}", "fr": "Dépensez encore {amount} pour atteindre {tier}"},
+  "You are at the highest tier.": {"zh-CN": "您已是最高等级。", "es": "Ya está en el nivel más alto.", "fr": "Vous avez atteint le niveau le plus élevé."},
+  "Next tier": {"zh-CN": "下一等级", "es": "Siguiente nivel", "fr": "Niveau suivant"},
+  "Tier protection": {"zh-CN": "等级保护", "es": "Protección de nivel", "fr": "Protection du niveau"},
+  "No-purchase downgrade review after {months} months without a purchase": {"zh-CN": "连续 {months} 个月无采购后进入降级评估", "es": "Revisión de descenso tras {months} meses sin compras", "fr": "Examen d’un éventuel abaissement après {months} mois sans achat"},
+  "Downgrade reviews run at most once every {months} months": {"zh-CN": "降级评估每 {months} 个月最多一次", "es": "Las revisiones de descenso se realizan como máximo cada {months} meses", "fr": "Les examens d’abaissement ont lieu au plus une fois tous les {months} mois"},
+  "Next review": {"zh-CN": "下次评估", "es": "Próxima revisión", "fr": "Prochain examen"},
+  "Last purchase": {"zh-CN": "最近采购", "es": "Última compra", "fr": "Dernier achat"},
+  "Tier since": {"zh-CN": "等级生效时间", "es": "Nivel desde", "fr": "Niveau depuis"},
+  "Effective purchase is based on settled orders, approved offline purchases and actual refunds in the rolling window.": {"zh-CN": "有效采购额按滚动窗口内的已核销订单、已批准线下采购与实际退款计算。", "es": "La compra efectiva se basa en pedidos liquidados, compras offline aprobadas y reembolsos reales dentro de la ventana móvil.", "fr": "Les achats effectifs reposent sur les commandes réglées, les achats hors ligne approuvés et les remboursements réels de la période glissante."},
+  "No purchase history yet.": {"zh-CN": "暂无采购记录。", "es": "Aún no hay historial de compras.", "fr": "Aucun historique d’achat pour le moment."},
+  "Your tier will be shown after your first settled order.": {"zh-CN": "您的等级将在首笔订单核销后显示。", "es": "Su nivel se mostrará tras la liquidación de su primer pedido.", "fr": "Votre niveau s’affichera après le règlement de votre première commande."},
+  "Tier details are not available right now.": {"zh-CN": "等级信息暂时无法加载。", "es": "La información de nivel no está disponible en este momento.", "fr": "Les informations de niveau ne sont pas disponibles pour le moment."},
+  "Show tier details": {"zh-CN": "查看等级详情", "es": "Ver detalles del nivel", "fr": "Afficher les détails du niveau"},
+  "Hide tier details": {"zh-CN": "收起等级详情", "es": "Ocultar detalles del nivel", "fr": "Masquer les détails du niveau"},
+  "Tier details": {"zh-CN": "等级详情", "es": "Detalles del nivel", "fr": "Détails du niveau"},
+  "As of {date}": {"zh-CN": "截至 {date}", "es": "A fecha de {date}", "fr": "Au {date}"},
+  "Tier progress": {"zh-CN": "等级进度", "es": "Progreso de nivel", "fr": "Progression du niveau"},
+  "Loading tier details…": {"zh-CN": "正在加载等级信息…", "es": "Cargando información del nivel…", "fr": "Chargement des informations de niveau…"},
+  "Tier details could not be loaded.": {"zh-CN": "等级信息加载失败。", "es": "No se pudo cargar la información del nivel.", "fr": "Impossible de charger les informations de niveau."},
+  "Not available": {"zh-CN": "暂无数据", "es": "No disponible", "fr": "Non disponible"},
+  "Progress to {tier}": {"zh-CN": "升级至 {tier} 的进度", "es": "Progreso hacia {tier}", "fr": "Progression vers {tier}"},
+  "Tier: {tier}": {"zh-CN": "等级：{tier}", "es": "Nivel: {tier}", "fr": "Niveau : {tier}"},
+  "Your price": {"zh-CN": "您的价格", "es": "Su precio", "fr": "Votre prix"},
+  "Reference price": {"zh-CN": "参考价", "es": "Precio de referencia", "fr": "Prix indicatif"},
+  "Base price": {"zh-CN": "基础价", "es": "Precio base", "fr": "Prix de base"},
+  "Promotion": {"zh-CN": "促销", "es": "Promoción", "fr": "Promotion"},
+  "Tier + promotion": {"zh-CN": "等级折扣与促销", "es": "Nivel + promoción", "fr": "Niveau + promotion"},
+  "You save": {"zh-CN": "您节省", "es": "Ahorra", "fr": "Vous économisez"},
+  "You save {amount}": {"zh-CN": "您节省 {amount}", "es": "Ahorra {amount}", "fr": "Vous économisez {amount}"},
+  "Price details": {"zh-CN": "价格明细", "es": "Detalles del precio", "fr": "Détails du prix"},
+  "Price details for {sku}": {"zh-CN": "{sku} 的价格明细", "es": "Detalles del precio de {sku}", "fr": "Détails du prix pour {sku}"},
+  "Price source: base price": {"zh-CN": "价格来源：基础价", "es": "Origen del precio: precio base", "fr": "Origine du prix : prix de base"},
+  "Price source: tier discount": {"zh-CN": "价格来源：等级折扣", "es": "Origen del precio: descuento de nivel", "fr": "Origine du prix : remise de niveau"},
+  "Price source: promotion": {"zh-CN": "价格来源：促销", "es": "Origen del precio: promoción", "fr": "Origine du prix : promotion"},
+  "Price source: tier and promotion": {"zh-CN": "价格来源：等级折扣与促销", "es": "Origen del precio: nivel y promoción", "fr": "Origine du prix : niveau et promotion"},
+  "Price source: confirmed with sales": {"zh-CN": "价格来源：业务员确认价", "es": "Origen del precio: confirmado con el comercial", "fr": "Origine du prix : confirmé avec le commercial"},
+  "Prices shown include your tier discount and active promotions.": {"zh-CN": "价格已包含您的等级折扣与生效中的促销。", "es": "Los precios mostrados incluyen su descuento de nivel y las promociones activas.", "fr": "Les prix affichés incluent votre remise de niveau et les promotions en cours."},
+  "Prices shown include your tier discount and active promotions. Final prices are confirmed by sales before the order is confirmed.": {"zh-CN": "价格已包含您的等级折扣与生效中的促销；最终价格由业务员在确认订单前核实。", "es": "Los precios mostrados incluyen su descuento de nivel y las promociones activas. El comercial confirma los precios finales antes de confirmar el pedido.", "fr": "Les prix affichés incluent votre remise de niveau et les promotions en cours. Le commercial confirme les prix définitifs avant la confirmation de la commande."},
+  "Prices may change before the order is confirmed. If the price changes, sales will submit a revised plan for your acceptance.": {"zh-CN": "订单确认前价格可能变动；如价格发生变化，业务员将提交新方案供您接受。", "es": "Los precios pueden cambiar antes de confirmar el pedido. Si cambian, el comercial enviará una propuesta revisada para su aceptación.", "fr": "Les prix peuvent changer avant la confirmation. En cas de changement, le commercial soumettra une proposition révisée à votre acceptation."},
+  "Prices are current reference prices. Sales will verify the final price.": {"zh-CN": "当前为参考价，业务员将核实最终价格。", "es": "Precios de referencia vigentes. El comercial verificará el precio final.", "fr": "Prix indicatifs actuels. Le commercial vérifiera le prix final."},
+  "This price includes your current tier discount.": {"zh-CN": "该价格已包含您当前的等级折扣。", "es": "Este precio incluye su descuento de nivel actual.", "fr": "Ce prix inclut votre remise de niveau actuelle."},
+  "Promotion applied: {name}": {"zh-CN": "已应用促销：{name}", "es": "Promoción aplicada: {name}", "fr": "Promotion appliquée : {name}"},
+  "Tier discount applied": {"zh-CN": "已应用等级折扣", "es": "Descuento de nivel aplicado", "fr": "Remise de niveau appliquée"},
+  "Promotion applied": {"zh-CN": "已应用促销", "es": "Promoción aplicada", "fr": "Promotion appliquée"},
+  "Your tier price": {"zh-CN": "您的等级价", "es": "Su precio de nivel", "fr": "Votre prix de niveau"},
+  "Tier price": {"zh-CN": "等级价", "es": "Precio de nivel", "fr": "Prix de niveau"},
+  "Promotion price": {"zh-CN": "促销价", "es": "Precio promocional", "fr": "Prix promotionnel"},
+  "Price changed": {"zh-CN": "价格已变动", "es": "El precio ha cambiado", "fr": "Le prix a changé"},
+  "The price changed since you added this item. Review the latest price before submitting.": {"zh-CN": "自您加入该商品后价格已变动，请核对最新价格后再提交。", "es": "El precio ha cambiado desde que añadió este artículo. Revise el precio más reciente antes de enviar.", "fr": "Le prix a changé depuis l’ajout de cet article. Vérifiez le dernier prix avant l’envoi."},
+  "Prices were updated. Please review the latest cart before submitting.": {"zh-CN": "价格已更新，请核对最新购物车后再提交。", "es": "Los precios se han actualizado. Revise el carrito más reciente antes de enviar.", "fr": "Les prix ont été mis à jour. Consultez le panier le plus récent avant de l’envoyer."},
+  "The price of one or more items changed and needs to be reviewed again. Please refresh the order or contact your sales representative.": {"zh-CN": "部分商品价格已变动，需要重新核对。请刷新订单或联系您的业务员。", "es": "El precio de uno o más artículos ha cambiado y debe revisarse de nuevo. Actualice el pedido o contacte con su comercial.", "fr": "Le prix d’un ou plusieurs articles a changé et doit être vérifié à nouveau. Actualisez la commande ou contactez votre commercial."},
+  "Price update": {"zh-CN": "价格更新", "es": "Actualización de precio", "fr": "Mise à jour du prix"},
+  "Effective price": {"zh-CN": "生效价", "es": "Precio vigente", "fr": "Prix applicable"},
+  "Reference prices are based on the current base wholesale price.": {"zh-CN": "参考价基于当前基础批发价。", "es": "Los precios de referencia se basan en el precio mayorista base actual.", "fr": "Les prix indicatifs sont fondés sur le prix de gros de base actuel."},
+  "Promotion: {name}": {"zh-CN": "促销：{name}", "es": "Promoción: {name}", "fr": "Promotion : {name}"},
+  "Authorised products · your prices": {"zh-CN": "授权商品 · 您的价格", "es": "Productos autorizados · sus precios", "fr": "Produits autorisés · vos prix"},
 };
 
 export function normalizeCustomerLocale(value: unknown): CustomerLocale {
@@ -1204,6 +1271,13 @@ export function customerContent(locale: CustomerLocale, english: string, chinese
 }
 export function customerUsd(locale: CustomerLocale, cents: number): string {
   return locale === 'en' ? `$${(cents / 100).toFixed(2)}` : new Intl.NumberFormat(locale, {style: 'currency', currency: 'USD', currencyDisplay: 'code'}).format(cents / 100);
+}
+
+/** Format a basis-point rate (e.g. 500 → 5%, 125 → 1.25%) using the customer locale. */
+export function customerPercent(locale: CustomerLocale, basisPoints: number | null | undefined): string {
+  if (basisPoints === null || basisPoints === undefined || !Number.isFinite(basisPoints)) return 'N/A';
+  const clamped = Math.max(0, Math.min(10000, basisPoints));
+  return new Intl.NumberFormat(locale, {style: 'percent', maximumFractionDigits: 2}).format(clamped / 10000);
 }
 export function customerDate(locale: CustomerLocale, value: string | null | undefined, includeTime = false): string {
   if (!value) return '';
@@ -1293,7 +1367,8 @@ export type CustomerEnumKind =
   | 'timelineNode'
   | 'afterSales'
   | 'issueType'
-  | 'docType';
+  | 'docType'
+  | 'priceSource';
 
 const CUSTOMER_ENUM_KEYS: Record<CustomerEnumKind, Record<string, string>> = {
   planStatus: {
@@ -1398,6 +1473,18 @@ const CUSTOMER_ENUM_KEYS: Record<CustomerEnumKind, Record<string, string>> = {
     PI: "Proforma invoice",
     CI: "Commercial invoice",
     PL: "Packing list",
+  },
+  priceSource: {
+    base_price: "Price source: base price",
+    tier_discount: "Price source: tier discount",
+    promotion: "Price source: promotion",
+    tier_promotion: "Price source: tier and promotion",
+    manual_override: "Price source: confirmed with sales",
+    // Engine-internal aliases (normalized to the 011 snapshot vocabulary).
+    base: "Price source: base price",
+    tier: "Price source: tier discount",
+    promotion_stacked: "Price source: tier and promotion",
+    manual: "Price source: confirmed with sales",
   },
 };
 

@@ -33,6 +33,12 @@ import {
   suggestForKnownProduct,
   type ImageCategory,
 } from './mediaWorkbench.js';
+import { computeCompanyQuotes, loadPromotionDisplayInfo } from '../pricing/service.js';
+import {
+  buildCustomerSkuPricing,
+  type CustomerSkuPricing,
+} from '../pricing/customerPricing.js';
+import { getCustomerTierProgress } from '../pricing/customerTier.js';
 
 export type Queryable = Pick<DbPool, 'query'>;
 
@@ -171,9 +177,12 @@ export interface ProductDto {
   updatedAt: string;
 }
 
-export interface CustomerSkuDto extends Omit<SkuDto, 'packaging' | 'effectivePackaging'> {
+export interface CustomerSkuDto
+  extends Omit<SkuDto, 'packaging' | 'effectivePackaging' | 'floorPriceCents'> {
   available: number;
   frozen: boolean;
+  /** P15 customer-safe effective pricing (no floor / exception internals). */
+  pricing: CustomerSkuPricing;
 }
 
 export interface CustomerProductDto extends Omit<ProductDto, 'skus' | 'packaging'> {
@@ -2611,6 +2620,17 @@ async function listCompanyCatalogue(
     values
   );
 
+  // P15: one engine pass over every visible SKU in this response. Prices use
+  // the customer's tier and active promotions at the database instant; a
+  // policy blocked by a floor falls back to the base price (blockedPolicy).
+  const allSkuIds = rows.flatMap(row => row.skus.map(sku => sku.id));
+  const quoteResult = await computeCompanyQuotes(pool, companyId, allSkuIds);
+  const quoteBySku = new Map(quoteResult.quotes.map(entry => [entry.skuId, entry.quote]));
+  const appliedPromotionIds = quoteResult.quotes
+    .map(entry => entry.quote.promotion?.id)
+    .filter((id): id is string => Boolean(id));
+  const promotionInfo = await loadPromotionDisplayInfo(pool, appliedPromotionIds);
+
   const result: CustomerProductDto[] = [];
   for (const row of rows) {
     const translations = await loadProductTranslations(pool, row.id);
@@ -2639,8 +2659,19 @@ async function listCompanyCatalogue(
       ...publicProduct,
       seriesId: row.active_series,
       skus: row.skus.map(sku => {
-        const { packaging: _p, effectivePackaging: _e, ...publicSku } = skuDto(sku, skuExtras.get(sku.id));
-        return { ...publicSku, available: sku.available, frozen: sku.frozen };
+        const {
+          packaging: _p,
+          effectivePackaging: _e,
+          floorPriceCents: _floor,
+          ...publicSku
+        } = skuDto(sku, skuExtras.get(sku.id));
+        const quote = quoteBySku.get(sku.id);
+        return {
+          ...publicSku,
+          available: sku.available,
+          frozen: sku.frozen,
+          pricing: buildCustomerSkuPricing(quote!, promotionInfo),
+        };
       }),
     });
   }
@@ -2762,8 +2793,28 @@ export async function getCataloguePreview(pool: DbPool, auth: AuthContext, compa
     const brands = await listCompanyCatalogueBrands(client, companyId);
     const series = await companySeries(client, companyId);
     const tags = await companyTags(client, companyId);
-    return { products, brands, series, tags };
+    const tier = await getCustomerTierProgress(client, companyId);
+    return { products, brands, series, tags, tier };
   });
+}
+
+/** Internal read-only tier preview for the catalogue preview screen. */
+export async function getCataloguePreviewTier(pool: DbPool, auth: AuthContext, companyId: string) {
+  requireCataloguePreview(auth);
+  if (!uuid.test(companyId)) {
+    throw new HttpError(404, 'company_not_found', 'Active customer company not found.');
+  }
+  const active = await pool.query(
+    `SELECT 1 FROM customer_companies WHERE id = $1 AND status = 'active'`,
+    [companyId]
+  );
+  if (!active.rowCount) throw new HttpError(404, 'company_not_found', 'Active customer company not found.');
+  return getCustomerTierProgress(pool, companyId);
+}
+
+/** P13 customer self tier progress (`GET /api/catalog/tier` alias). */
+export async function getCustomerTier(pool: DbPool, auth: AuthContext) {
+  return getCustomerTierProgress(pool, customerCompany(auth));
 }
 
 // --- Media access -----------------------------------------------------------

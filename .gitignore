@@ -16,3 +16,6 @@ __pycache__/
 *.pyc
 
 media/
+
+private-exports/
+dbg-*.tmp.ts

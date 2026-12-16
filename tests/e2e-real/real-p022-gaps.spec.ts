@@ -3,6 +3,7 @@ import {
   ORDERS_EMPTY,
   customerMainText,
   enterCustomerWorkspace,
+  expectCatalogLocale,
   openCartAfterReload,
   prepareCartWithSku,
   provisionCompany,
@@ -56,6 +57,9 @@ test('Spanish catalogue tag filter uses Spanish spelling', async ({
   await signInViaForm(page, company.accountA.username, company.accountA.password);
   await enterCustomerWorkspace(page);
   await setCustomerLocale(page, 'es');
+  // Wait for the catalogue request to settle before deciding whether filters exist
+  // (mobile can finish the locale write before the catalogue list renders).
+  await expectCatalogLocale(page, 'es');
   if (!(await page.getByTestId('catalog-search').count())) {
     test.skip(true, 'No published products exist, so catalogue filters are not rendered.');
   }
@@ -151,8 +155,10 @@ test('cart confirmation summary localizes the reference total and line plural', 
   await expect(summary).not.toContainText('1 lignes');
   await expect(summary).toContainText('Total indicatif');
   await expect(dialog).not.toContainText('reference total');
-  // USD amount stays unchanged by the locale switch.
-  await expect(summary).toContainText(customerUsdFr(prepared!.sku.basePriceCents * 10));
+  // prepareCartWithSku adds 12 pieces to a fresh company cart; the reference
+  // total is 12 x base price and the summary keeps USD formatting under fr.
+  await expect(summary).toContainText('12 PCS');
+  await expect(summary).toContainText(customerUsdFr(prepared!.sku.basePriceCents * 12));
 });
 
 /** Same USD "code" formatting the customer UI uses outside English. */

@@ -10,8 +10,6 @@ import type { AuthContext } from '../auth/types.js';
 import { getCartForCompany, requireCustomerCompany } from '../cart/service.js';
 import { queueOrderNotifications } from './notifications.js';
 import {
-  PRICING_MODE,
-  PRICING_VERSION,
   SKU_MOQ,
   checkPrivacyViolations,
   formatOrderNumber,
@@ -22,6 +20,10 @@ import {
   validateOrderQuantity,
   type Delivery,
 } from './validation.js';
+import {
+  buildSubmissionPricingContext,
+  computeOrderReferencePricing,
+} from './pricing.js';
 import {
   ORDER_SELECT,
   buildCustomerOrder,
@@ -295,11 +297,29 @@ export async function submitOrder(
       );
     }
 
+    // P15: compute each line's reference price with the unified engine at the
+    // submission instant. The context is stored in the SUBMITTED event so later
+    // policy changes / promotion expiry never rewrite this reference price.
+    const pricingClock = await client.query<{ now: Date }>('SELECT clock_timestamp() AS now');
+    const pricing = await computeOrderReferencePricing(
+      client,
+      companyId,
+      lines.rows.map(line => line.sku_id),
+      new Date(pricingClock.rows[0].now)
+    );
     const computed = lines.rows.map(line => {
-      const lineReferenceCents = multiplyCents(line.base_price_cents, line.quantity);
-      return { line, lineReferenceCents };
+      const reference = pricing.lines.get(line.sku_id);
+      if (!reference) {
+        throw new HttpError(422, 'sku_unavailable', `SKU ${line.sku_code} is no longer available.`);
+      }
+      const lineReferenceCents = multiplyCents(reference.referenceUnitPriceCents, line.quantity);
+      return { line, reference, lineReferenceCents };
     });
     const referenceTotalCents = sumCents(computed.map(item => item.lineReferenceCents));
+    const submissionPricing = buildSubmissionPricingContext(
+      pricing,
+      lines.rows.map(line => line.sku_id)
+    );
 
     // Derive the business date and YYMMDD part from one PostgreSQL timestamp so
     // the order number cannot disagree with the row's own submitted_at across a
@@ -354,8 +374,8 @@ export async function submitOrder(
         delivery.destinationCountryAlpha3,
         delivery.expectedShipDate,
         delivery.shippingRequirements,
-        PRICING_MODE,
-        PRICING_VERSION,
+        pricing.pricingMode,
+        pricing.pricingVersion,
         referenceTotalCents,
         customerVisibleNote,
       ]
@@ -370,7 +390,7 @@ export async function submitOrder(
            color_hex, quantity, base_unit_price_cents, reference_unit_price_cents,
            line_reference_cents, price_source, pricing_version)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-                 $15, $15, $16, 'base_price', $17)`,
+                 $15, $16, $17, $18, $19)`,
         [
           randomUUID(),
           orderId,
@@ -386,9 +406,11 @@ export async function submitOrder(
           line.color_name_en,
           line.color_hex,
           line.quantity,
-          line.base_price_cents,
+          item.reference.baseUnitPriceCents,
+          item.reference.referenceUnitPriceCents,
           item.lineReferenceCents,
-          PRICING_VERSION,
+          item.reference.priceSource,
+          pricing.pricingVersion,
         ]
       );
     }
@@ -403,7 +425,13 @@ export async function submitOrder(
         orderId,
         auth.user.id,
         auth.user.username,
-        { lineCount: computed.length, referenceTotalCents },
+        {
+          lineCount: computed.length,
+          referenceTotalCents,
+          pricingMode: pricing.pricingMode,
+          pricingVersion: pricing.pricingVersion,
+          pricing: submissionPricing,
+        },
       ]
     );
 
@@ -435,7 +463,13 @@ export async function submitOrder(
       action: 'SUBMIT_ORDER',
       targetType: 'order',
       targetId: orderId,
-      details: { orderNo, lineCount: computed.length, referenceTotalCents },
+      details: {
+        orderNo,
+        lineCount: computed.length,
+        referenceTotalCents,
+        pricingMode: pricing.pricingMode,
+        pricingVersion: pricing.pricingVersion,
+      },
     });
 
     const row = await orderRow(client, 'WHERE o.id = $1', [orderId]);

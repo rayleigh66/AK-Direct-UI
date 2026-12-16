@@ -940,7 +940,17 @@ describeDb('catalog, media and inventory persistence', () => {
       expect((await customerB.agent.get(`/api/catalog/products/${product.id}`)).status).toBe(404);
       const refreshed = await manager.agent.get(`${base}/${companyBId}`);
       expect(refreshed.status).toBe(200);
-      expect(refreshed.body).toEqual({ products: [], series: [], tags: [], brands: [] });
+      expect(refreshed.body).toMatchObject({ products: [], series: [], tags: [], brands: [] });
+      // P13: catalogue preview also carries the company's tier progress panel.
+      expect(refreshed.body.tier).toMatchObject({
+        tier: null,
+        discountBps: 0,
+        rollingPurchaseCents: 0,
+        nextTier: null,
+        isHighestTier: false,
+        downgrade: null,
+        noHistory: true,
+      });
       const cart = (await customerB.agent.get('/api/cart')).body.cart;
       const line = cart.items.find((item: { skuId: string }) => item.skuId === sku.id);
       expect(line.detailsRestricted).toBe(true);

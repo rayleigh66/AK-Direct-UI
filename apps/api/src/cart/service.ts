@@ -6,11 +6,21 @@ import { writeAudit } from '../audit/audit.js';
 import { HttpError } from '../http/errors.js';
 import type { AuthContext } from '../auth/types.js';
 import {
-  PRICING_MODE,
+  PRICING_VERSION,
   REFERENCE_PRICE_NOTE,
   validateOrderQuantity,
 } from '../orders/validation.js';
 import { frozenSkuError } from '../inventory/freeze.js';
+import { computeCompanyQuotes, loadPromotionDisplayInfo } from '../pricing/service.js';
+import {
+  CUSTOMER_PRICING_VERSION_V1,
+  V1_REFERENCE_PRICE_NOTE,
+  buildCustomerSkuPricing,
+  pricingModeFromQuotes,
+  type CustomerPriceSource,
+  type CustomerPromotionPricing,
+  type CustomerPricingMode,
+} from '../pricing/customerPricing.js';
 
 export interface VisibleCartItemDto {
   detailsRestricted?: false;
@@ -26,8 +36,17 @@ export interface VisibleCartItemDto {
   colorHex: string;
   imageUrl: string | null;
   quantity: number;
+  /** Effective unit price at the cart instant (engine price or base fallback). */
   unitPriceCents: number;
   lineTotalCents: number;
+  /** P15 customer-safe pricing breakdown (same semantics as catalogue SKUs). */
+  baseUnitPriceCents: number;
+  effectiveUnitPriceCents: number;
+  priceSource: CustomerPriceSource;
+  tierDiscountBps: number | null;
+  tierUnitPriceCents: number | null;
+  promotion: CustomerPromotionPricing | null;
+  blockedPolicy: boolean;
   available: number;
   isAvailable: boolean;
   frozen: boolean;
@@ -55,8 +74,10 @@ export interface CartDto {
   totalQuantity: number;
   referenceTotalCents: number;
   hasUnavailableItems: boolean;
-  pricingMode: 'base_reference';
-  isReferenceQuote: true;
+  pricingMode: CustomerPricingMode;
+  pricingVersion: string;
+  isReferenceQuote: boolean;
+  /** Kept for 4B compatibility; the frontend should use pricingMode + i18n. */
   priceNote: string;
 }
 
@@ -157,6 +178,23 @@ async function loadCart(db: Pick<DbPool, 'query'> | PoolClient, companyId: strin
     [companyId]
   );
   const items = await db.query<CartItemRow>(CART_ITEMS_SELECT, [companyId]);
+  // P15: price every visible line with the unified engine at the cart instant.
+  // Restricted lines never receive price fields and are excluded from the
+  // engine pass so a withdrawn brand's pricing is not loaded for display.
+  const visibleRows = items.rows.filter(row => row.brand_granted && row.published);
+  const quoteResult = await computeCompanyQuotes(
+    db,
+    companyId,
+    visibleRows.map(row => row.sku_id)
+  );
+  const quoteBySku = new Map(quoteResult.quotes.map(entry => [entry.skuId, entry.quote]));
+  const promotionInfo = await loadPromotionDisplayInfo(
+    db,
+    quoteResult.quotes
+      .map(entry => entry.quote.promotion?.id)
+      .filter((id): id is string => Boolean(id))
+  );
+  const cartPricingMode = pricingModeFromQuotes(visibleRows.map(row => quoteBySku.get(row.sku_id)!));
   const dtos: CartItemDto[] = items.rows.map(row => {
     // Explicit allowlist: never serialize catalogue/price/stock metadata when
     // catalogue access has been withdrawn. Do not derive issues from stock or
@@ -174,7 +212,9 @@ async function loadCart(db: Pick<DbPool, 'query'> | PoolClient, companyId: strin
       };
     }
     const issues = itemIssues(row);
-    const lineTotalCents = row.base_price_cents * row.quantity;
+    const quote = quoteBySku.get(row.sku_id)!;
+    const pricing = buildCustomerSkuPricing(quote, promotionInfo);
+    const lineTotalCents = pricing.effectiveUnitPriceCents * row.quantity;
     return {
       skuId: row.sku_id,
       productId: row.product_id,
@@ -188,8 +228,15 @@ async function loadCart(db: Pick<DbPool, 'query'> | PoolClient, companyId: strin
       colorHex: row.color_hex,
       imageUrl: row.display_image_id ? `/api/media/${row.display_image_id}` : null,
       quantity: row.quantity,
-      unitPriceCents: row.base_price_cents,
+      unitPriceCents: pricing.effectiveUnitPriceCents,
       lineTotalCents,
+      baseUnitPriceCents: pricing.baseUnitPriceCents,
+      effectiveUnitPriceCents: pricing.effectiveUnitPriceCents,
+      priceSource: pricing.priceSource,
+      tierDiscountBps: pricing.tierDiscountBps,
+      tierUnitPriceCents: pricing.tierUnitPriceCents,
+      promotion: pricing.promotion,
+      blockedPolicy: pricing.blockedPolicy,
       available: Number(row.available),
       isAvailable: issues.length === 0,
       frozen: row.active_freeze_id !== null,
@@ -206,9 +253,10 @@ async function loadCart(db: Pick<DbPool, 'query'> | PoolClient, companyId: strin
     totalQuantity: dtos.reduce((sum, item) => sum + item.quantity, 0),
     referenceTotalCents: availableItems.reduce((sum, item) => sum + item.lineTotalCents, 0),
     hasUnavailableItems: dtos.some(item => !item.isAvailable),
-    pricingMode: PRICING_MODE,
+    pricingMode: cartPricingMode,
+    pricingVersion: cartPricingMode === 'v1_engine' ? CUSTOMER_PRICING_VERSION_V1 : PRICING_VERSION,
     isReferenceQuote: true,
-    priceNote: REFERENCE_PRICE_NOTE,
+    priceNote: cartPricingMode === 'v1_engine' ? V1_REFERENCE_PRICE_NOTE : REFERENCE_PRICE_NOTE,
   };
 }
 

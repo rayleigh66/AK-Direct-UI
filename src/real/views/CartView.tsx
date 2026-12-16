@@ -1,5 +1,7 @@
 import { useCustomerLanguage } from '../../i18n/customerLanguage';
-import { customerUsd, customerDate, customerMessage, customerCountryName, customerContent, customerPriceNote, customerLineCount } from '../../i18n/customerMessages';
+import { customerUsd, customerDate, customerMessage, customerCountryName, customerContent, customerLineCount } from '../../i18n/customerMessages';
+import { customerCartPriceNote, normalizeCartItemPricing, normalizeCartPricing } from './v1Ops/customerPricing';
+import { CustomerPriceInline } from './v1Ops/CustomerPriceDisplay';
 import { customerErrorMessage, customerIssueText } from '../../i18n/customerErrors';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -58,6 +60,7 @@ export const CartView: React.FC<{
   const [busySku, setBusySku] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState<CustomerOrderDto | null>(null);
+  const [priceChangedOnSubmit, setPriceChangedOnSubmit] = useState(false);
   const idempotency = useRef<{ revision: number; key: string } | null>(null);
 
   useEffect(() => {
@@ -87,6 +90,9 @@ export const CartView: React.FC<{
   if (error && !cart) return <ErrorBlock message={customerErrorMessage(error, locale, 'The cart could not be loaded.')} onRetry={refresh} />;
   if (!cart) return <ErrorBlock message={customerErrorMessage(error || 'The cart is unavailable.', locale, 'The cart could not be loaded.')} onRetry={refresh} />;
 
+  const cartPricing = normalizeCartPricing(cart);
+  const isEngineCart = cartPricing.pricingMode === 'v1_engine';
+
   if (success) {
     const pieces = success.lines.reduce((sum, line) => sum + line.quantity, 0);
     return (
@@ -100,6 +106,15 @@ export const CartView: React.FC<{
         </div>
         <p className="text-sm text-slate-600">{t("AOKING Direct sales will verify quantities, price and stock before confirming. Submitting this request did not reserve stock.")}
         </p>
+        {priceChangedOnSubmit && (
+          <p
+            role="status"
+            data-testid="cart-success-price-updated"
+            className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"
+          >
+            {t('Prices were updated when the order request was submitted. The order shows the latest reference total.')}
+          </p>
+        )}
         <dl className="grid grid-cols-2 gap-3 text-xs">
           <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
             <dt className="text-slate-400">{t("Order number")}</dt>
@@ -127,7 +142,7 @@ export const CartView: React.FC<{
           </div>
         </dl>
         <div className="rounded-xl bg-[#fff7f2] border border-[#ffeadb] p-3 text-[11px] text-[#8a4d2c]">
-          {customerPriceNote(locale, success.priceNote)}
+          {customerCartPriceNote(locale, (success as { pricingMode?: string }).pricingMode, success.priceNote)}
         </div>
         <div className="flex flex-wrap gap-2">
           <button
@@ -226,6 +241,8 @@ export const CartView: React.FC<{
     if (!idempotency.current || idempotency.current.revision !== cart.revision) {
       idempotency.current = { revision: cart.revision, key: newIdempotencyKey() };
     }
+    const submittedTotal = cart.referenceTotalCents;
+    setPriceChangedOnSubmit(false);
     try {
       const result = await submitOrder({
         idempotencyKey: idempotency.current.key,
@@ -242,9 +259,11 @@ export const CartView: React.FC<{
       } catch {
         /* ignore storage failures */
       }
+      setPriceChangedOnSubmit(result.order.referenceTotalCents !== submittedTotal);
       setSuccess(result.order);
       await refresh();
     } catch (err) {
+      setPriceChangedOnSubmit(false);
       setFormError(customerErrorMessage(err, locale, 'The order could not be submitted.'));
       setConfirmOpen(false);
       if (err instanceof AuthApiError && err.details.cart) {
@@ -333,7 +352,8 @@ export const CartView: React.FC<{
           </div>
         ) : (
           <div className="space-y-2">
-            {cart.items.map(item => item.detailsRestricted ? (
+            {cart.items.map(item => {
+              if (item.detailsRestricted) return (
               <div key={item.skuId} className="p-3 rounded-xl border border-rose-200 space-y-2" data-testid="cart-item">
                 <div className="flex items-center gap-3 text-xs">
                   <Package className="w-6 h-6 text-slate-400" />
@@ -352,7 +372,9 @@ export const CartView: React.FC<{
                   {item.issues.map(issue => customerIssueText(locale, issue)).join(' ')}
                 </div>
               </div>
-            ) : (
+              );
+              const itemPrice = normalizeCartItemPricing(item, cartPricing.pricingMode);
+              return (
               <div
                 key={item.skuId}
                 className="p-3 rounded-xl border border-slate-200 space-y-2"
@@ -375,7 +397,18 @@ export const CartView: React.FC<{
                     </div>
                     <div className="font-bold truncate">{customerContent(locale, item.productTitleEn, item.productTitle)}</div>
                     <div className="text-slate-500">
-                      {customerContent(locale, item.colorNameEn, item.colorName)} · {customerUsd(locale, item.unitPriceCents)}{t("/ pc")}
+                      {customerContent(locale, item.colorNameEn, item.colorName)} · {itemPrice ? (
+                        <CustomerPriceInline
+                          price={itemPrice}
+                          locale={locale}
+                          suffix={t('/ pc')}
+                          showBadge={false}
+                          testId={`cart-item-price-${item.skuId}`}
+                          amountClassName="font-semibold"
+                        />
+                      ) : (
+                        <>{customerUsd(locale, item.unitPriceCents)}{t('/ pc')}</>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-1">
@@ -443,14 +476,17 @@ export const CartView: React.FC<{
                   <div className="text-[11px] text-rose-700">{t(lineErrors[item.skuId])}</div>
                 )}
               </div>
-            ))}
+              );
+            })}
             <div className="flex items-center justify-end gap-3 text-xs pt-1">
               <span className="text-slate-500">{t("Reference total")}</span>
               <span className="text-base font-extrabold text-[#ff681e]" data-testid="cart-reference-total">
                 {customerUsd(locale, cart.referenceTotalCents)}
               </span>
             </div>
-            <p className="text-[10px] text-slate-500">{customerPriceNote(locale, cart.priceNote)}</p>
+            <p className="text-[10px] text-slate-500" data-testid="cart-price-note">
+              {customerCartPriceNote(locale, cartPricing.pricingMode, cart.priceNote)}
+            </p>
           </div>
         )}
       </section>
@@ -576,6 +612,11 @@ export const CartView: React.FC<{
                 {t('This creates a pending order request. It does not confirm the order, reserve stock, record payment or arrange shipment. Sales will verify the final price.')}
               </HelpTooltip>
             </p>
+            {isEngineCart && (
+              <p data-testid="cart-confirm-price-note" className="text-[11px] text-slate-500">
+                {t('Prices may change before the order is confirmed. If the price changes, sales will submit a revised plan for your acceptance.')}
+              </p>
+            )}
             <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-[11px] text-slate-600">
               {t(draft.shippingMethod)} · {draft.destinationCountryAlpha3} ·{' '}
               {customerDate(locale, draft.expectedShipDate)}
