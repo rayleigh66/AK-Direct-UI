@@ -98,7 +98,7 @@
 | `backend-intel` | task-8/12/16/21；P16 集成 13/13、通知单测 245、渠道加密/SSRF/生产禁用、analytics/ops 部分、归档/探活脚本；如实列未完成 | 录用；P30/P32/P35/P38 部分 |
 | `frontend-admin` | task-13/20/22；P03–P08 UI、统一 Drawer、四语言 helper 接入、729+ 测试；定价 UI 进行中；未越界 RealWorkspace | 录用；P12–P15 UI 待最终交付 |
 | `frontend-ops` | task-14；MFA 登录/绑定/恢复、安全中心/团队/客户申请/删除/通知/工作台、CustomerNotifications；47 测试；修复 deepLink 缺陷 | 录用；高质量 |
-| `frontend-finance` | task-18；财务/履约/售后/客户面板、740 tests、客户 scope 隔离测试、与财务后端对齐；履约后端未落盘故部分功能待联调 | 录用；待 P24–P29 联调 |
+| `frontend-finance` | task-18；财务/履约/售后/客户面板、778 tests、客户 scope 隔离测试、与财务后端对齐；履约后端未落盘故部分功能待联调 | 录用；待 P24–P29 联调 |
 | `ui-ux` | task-15；346 键/错误映射/枚举/历史/预览语言；28+11 测试；如实列长尾缺口 | 录用；后续 UI 复核 |
 | `qa` | task-3/19；隔离栈、P02.2 49 项实测、真实 2FA E2E/UAT 脚本、P08 新发布条件适配；未重建前如实标未运行 | 录用；新栈结果以最终回报为准 |
 | `security` | task-5；121KB 威胁模型、5 阻断+4 高发现、探针；task-23 复核进行中 | 录用；独立复核结论待回填 |

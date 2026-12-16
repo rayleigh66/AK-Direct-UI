@@ -20,7 +20,7 @@
 |---|---|---|
 | M00 / P01–P02.1 | 基线审计、历史补丁继承/核验、隔离 UAT 工具；P01/P01.1/P02/P02.1 回归 | BASELINE / TEST_REPORT；catalog/inventory/order 回归 |
 | P02.2 | 四语言资源/账户偏好/日期国家/控件/错误与枚举/历史/备注；预览语言隔离；5 个 QA 复现缺陷修复 | 346 键、四语言守卫测试、QA i18n 规格；新栈全量见 TEST_REPORT |
-| P03–P08 | 产品翻译/包装报关、图片工作台、CSV/XLSX 导入、granular 权限/发布条件/历史、盘亏冻结、统一 OrderDrawer | `catalogV1` 5/5、前端 740 tests、旧 4B 回归 |
+| P03–P08 | 产品翻译/包装报关、图片工作台、CSV/XLSX 导入、granular 权限/发布条件/历史、盘亏冻结、统一 OrderDrawer | `catalogV1` 5/5、前端 778 tests、旧 4B 回归 |
 | P09–P11 | 强制内部 2FA/恢复码/step-up/会话/密码策略；RBAC/员工/客户申请/归属；多买方/逻辑删除 | `p09Security` 11/11、`p10Rbac` 3/3、`p11Orders` 2/2、E2E 见 TEST_REPORT |
 | P12–P15 | 底价/例外/等级/促销配置、价格引擎 81 单测、quote 预览、定价工作台 UI；P13 自动晋升/保级由财务台账重算 | `pricingV1` 3/3、`v1Pricing` 13；**P15 订单接线未完成**；降级专门测试/等级进度 API 待补 |
 | P16 / P33–P34 | outbox/worker、站内/客户通知（含四语言 UI/铃铛）、待办工作台、渠道/映射/模板/投递/告警配置、SSRF/加密/生产禁用、探活脚本 | notifications 13/13、通知单测 245；真实外发为 Owner gate；售后/跟进通知未接 |
@@ -42,10 +42,10 @@
 
 ## 测试基线（2026-12-15，Lead 实测）
 
-- 前端：`npm run lint`、`npm run build`、`npm run verify:assets` 通过；`npm test` **53 files / 740 tests passed**。
-- 后端：`npm run api:lint`、`npm run api:build` 通过；`npm run api:test` **19 files / 426 tests passed**；PG 集成 `api:test:db` **15 files / 192 tests passed**（隔离 DB 55433，001–014；含 006→014 升级、`p09Security`、`p10Rbac`、`p11Orders`、`catalogV1`、`pricingV1`、`finance`、`notifications`）。
+- 前端：`npm run lint`、`npm run build`、`npm run verify:assets` 通过；`npm test` **55 files / 778 tests passed**。
+- 后端：`npm run api:lint`、`npm run api:build` 通过；`npm run api:test` **19 files / 426 tests passed**；PG 集成 `api:test:db` **16 files / 194 tests passed**（隔离 DB 55433，001–014；含 006→014 升级、`p09Security`、`p10Rbac`、`p11Orders`、`catalogV1`、`pricingV1`、`finance`、`notifications`）。
 - 迁移：001–014 顺序执行与重复执行幂等；provision runtime 角色列级授权实测（audit/reserved/execution 列受保护）。
-- P02.2 旧栈真实浏览器：49 项（40 通过 + 9 视口跳过 + 0 非预期失败；当时 5 缺陷为 `test.fail`）；P09 2FA/P08 Drawer/修复后新栈全量结果待 QA 回填（以 `TEST_REPORT.md` 为准）。
+- P02.2 旧栈真实浏览器：49 项（40 通过 + 9 视口跳过 + 0 非预期失败；当时 5 缺陷为 `test.fail`）；新栈 `39d6785`：53 项 41 通过 + 11 视口跳过 + 1 失败（`round2-admin` 深链接旧断言，修 spec 后 2/2；有效 42 通过 + 11 跳过 + 0 非预期失败，另保留 1 个已知 P02.2 `test.fail`）；P09 真实 TOTP、P08 Drawer、5 个 P02.2 修复真实通过；最新提交需重建复测；新页面未做真实浏览器 E2E。
 - P36：加密备份 `--verify` 通过；隔离恢复演练恢复 14 迁移/146 表、媒体解包、RTO 1.82s。
 - P37：preflight 合成配置通过/缺项失败；生产 compose 仅 80/443、secure cookie、0.5h/12h、Real-only；CI 增加 production build+preflight+compose 校验。
 - 独立安全复核：见 `docs/v1/SECURITY_REVIEW.md`（若尚未生成则安全复核未完成，不得宣称通过）。
