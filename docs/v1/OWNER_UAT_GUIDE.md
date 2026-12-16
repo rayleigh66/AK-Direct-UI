@@ -1,7 +1,7 @@
 # AOKING Direct V1.0-RC1 · Owner UAT 操作手册
 
 更新：2026-12-16 · 维护：Lead + QA + PM · 配套：[RC_DEPLOYMENT_GUIDE.md](RC_DEPLOYMENT_GUIDE.md)、[RC_RUNBOOK.md](RC_RUNBOOK.md)、[TEST_KIT_V2.md](TEST_KIT_V2.md)、[GO_NO_GO.md](GO_NO_GO.md)
-**适用**：Owner/业务负责人对 RC 候选进行验收。生产部署、真实客户/群/邮箱发送、真实数据操作与正式发布均须另行授权。**不得在 8087/8088/18889 既有环境上做 UAT；使用独立 RC/QA 项目（如 `akdv1-v1-rc`：8089/55492）与 Test Kit v2 隔离环境（如 `akdv1-testkit-v2`：18092/55493）。**
+**适用**：Owner/业务负责人对 RC 候选进行验收。生产部署、真实客户/群/邮箱发送、真实数据操作与正式发布均须另行授权。**不得在 8087/8088/18889 既有环境上做 UAT；使用独立 RC/QA 项目（如 `akdv1-v1-rc`：8090/55492（8089 已被既有 UAT 占用））与 Test Kit v2 隔离环境（如 `akdv1-testkit-v2`：18092/55493）。**
 
 ## 1. 验收前准备（Owner/环境依赖）
 

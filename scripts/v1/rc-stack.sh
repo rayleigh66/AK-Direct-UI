@@ -2,7 +2,7 @@
 # RC profile wrapper around the QA stack tooling (independent project/port/DB/
 # volumes/env file; never touches 8087/8088/18889/55489/55490/55491).
 #
-# Fixed resources: project `akdv1-v1-rc`, web 127.0.0.1:8089, PostgreSQL
+# Fixed resources: project `akdv1-v1-rc`, web 127.0.0.1:8090, PostgreSQL
 # 127.0.0.1:55492, DB `akdv1_v1_rc`, owner `akdv1_rc_owner`, runtime
 # `akdv1_rc_runtime`, volumes `akdv1-v1-rc_{postgres,media}_data`, private env
 # `.env.v1-rc` (0600) and `.env.v1-rc.accounts` (0600).

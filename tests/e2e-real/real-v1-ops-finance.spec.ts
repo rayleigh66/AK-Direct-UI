@@ -9,8 +9,9 @@ import { nextTotp, recordTotpStep } from './mfaState';
  *   - Workbench, notifications, security centre + audit, team create validation.
  *   - Finance: bank account creation, export download, sales read-only tabs.
  *   - Fulfilment / after-sales / order-deletion pages, dialogs and sales boundaries.
- *   - Backend-only P30/P31/P32/P35 APIs (Dashboard/targets/quick-order/maintenance)
- *     with explicit evidence that their UIs are not mounted yet.
+ *   - P30/P31/P32/P35 frontend mounts (analytics/performance/followups/
+ *     quick-order/audit-ops) plus their backend APIs under the real admin/sales
+ *     sessions (f7c8b5f+).
  *
  * Real internal login + real TOTP are used throughout; no auth bypass.
  */
@@ -462,7 +463,7 @@ test.describe('V1 back-office pages (ops / finance / fulfilment)', () => {
     expect([200, 400, 422], 'sales quick-order preview validation').toContain(preview.status());
   });
 
-  test('P30/P31/P32/P35 backend APIs answer real auth but their UIs are not mounted yet', async ({
+  test('P30/P31/P32/P35 frontend views are mounted and their backend APIs answer real auth', async ({
     page,
   }, testInfo) => {
     test.skip(!ADMIN_EMAIL || !ADMIN_PASSWORD, 'Real-auth admin credentials are required.');
@@ -471,15 +472,20 @@ test.describe('V1 back-office pages (ops / finance / fulfilment)', () => {
     await page.goto('/');
     await signInInternal(page, ADMIN_EMAIL, ADMIN_PASSWORD);
 
-    // No navigation entry/tab exists for dashboard, targets, quick order or maintenance mode.
-    const sidebar = await page.getByRole('complementary', { name: 'Internal navigation' }).innerText();
-    expect(sidebar).not.toMatch(/dashboard|targets|quick order|maintenance|目标|快速订货|维护模式/i);
-    for (const tab of ['analytics', 'dashboard', 'targets', 'quick-order', 'maintenance']) {
-      await expect(page.getByTestId(`real-tab-${tab}`)).toHaveCount(0);
+    // f7c8b5f mounts the P30/P31/P32/P35 navigation entries and views.
+    for (const tab of ['analytics', 'performance', 'followups', 'quick-order', 'audit-ops']) {
+      await expect(page.getByTestId(`real-tab-${tab}`), `admin tab ${tab}`).toBeVisible();
     }
+    await openInternalTab(page, 'analytics');
+    await expect(page.getByTestId('analytics-dashboard')).toBeVisible({ timeout: 20_000 });
+    await openInternalTab(page, 'performance');
+    await expect(page.getByTestId('performance-view')).toBeVisible({ timeout: 20_000 });
+    await openInternalTab(page, 'followups');
+    await expect(page.getByTestId('followups-view')).toBeVisible({ timeout: 20_000 });
+    await openInternalTab(page, 'audit-ops');
+    await expect(page.getByTestId('audit-ops-view')).toBeVisible({ timeout: 20_000 });
 
-    // P30/P31/P32/P35 backend read endpoints are mounted on be65b07 and answer
-    // the real admin/sales sessions (their frontend UIs are still NOT mounted).
+    // P30/P31/P32/P35 backend read endpoints answer the real admin/sales sessions.
     for (const path of [
       '/api/admin/analytics/overview',
       '/api/admin/sales-targets',

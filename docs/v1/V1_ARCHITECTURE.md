@@ -262,7 +262,7 @@ Caddy → Express /api/{auth,admin,sales,customer,orders,cart,catalog,companies,
 | 方法/路径 | 权限 | 说明 |
 |---|---|---|
 | `PUT /api/admin/pricing/skus/:skuId/base-price` | `pricing.base.write` | `{basePriceCents, reason?, idempotencyKey}`；锁 SKU；写 `product_skus.base_price_cents` + `sku_price_history` + `pricing_policy_versions` + `catalog_change_events` + 审计；校验 `floor_price_cents <= new base`（若底价高于新基础价→409 `floor_exceeds_base_price`，不自动改底价）；不改历史成交/审批，触发受影响待确认方案重审标记（由 015 计划服务在读取时校验） |
-| `PUT /api/admin/pricing/skus/:skuId/floor-price` | `pricing.floor.write` + step-up `FLOOR_PRICE_CHANGE` | `{floorPriceCents|null, reason, stepUpToken, idempotencyKey}`；锁 SKU；校验 `floor<=base`；写 `product_skus.floor_price_cents` + `sku_floor_price_history`（step_up 必填）+ `pricing_policy_versions` + 审计（旧/新值）+ **强制** outbox 通知 admin（`PRICING_FLOOR_CHANGED`，mandatory）；不重写历史成交/审批，不自动取消已触发审批（禁止降底价取消审批义务） |
+| `PUT /api/admin/pricing/skus/:skuId/floor-price` | `pricing.floor.write` + step-up `FLOOR_PRICE_CHANGE` | `{floorPriceCents|null, reason, stepUpToken, idempotencyKey}`；锁 SKU；校验 `floor<=base`；写 `product_skus.floor_price_cents` + `sku_floor_price_history`（step_up 必填）+ `pricing_policy_versions` + 审计（旧/新值）+ **强制** outbox 通知 admin（`PRICE_FLOOR_CHANGED`，mandatory；payload 含 `actorName/oldPriceUsd/newPriceUsd`）；不重写历史成交/审批，不自动取消已触发审批（禁止降底价取消审批义务） |
 | `GET /api/admin/pricing/skus/:skuId/floor-price/history`、`GET /api/admin/pricing/history` | `catalog.read` | 底价/基础价/策略版本历史 |
 | `GET/POST /api/admin/pricing/floor-exceptions`；`POST /:id/revoke` | `pricing.exception.approve` + step-up（创建/撤销） | 创建：`{skuId, companyId?, tierId?, promotionId?, allowedMinUnitPriceCents, validFrom, validUntil, reason, stepUpToken}`；校验 allowed_min < 当前 floor、窗口合法、公司/等级/促销存在且归属正确；写 `floor_price_exceptions` + `pricing_policy_versions` + 审计 + outbox；撤销写 `REVOKED` 字段，不删；例外只由 admin 审批 |
 | `GET/POST /api/admin/pricing/tiers`；`PATCH /:id`；`POST /:id/deactivate` | `pricing.tier.manage` | 创建/编辑（门槛递增校验、折扣 bp 在策略上限内、`sort_order` 唯一序）；停用：必须 `{replacementTierId, reason}`→单事务锁 tiers→标记旧 tier inactive+replaced_by+disabled_*→`tier_migration_batches`→批量更新 `customer_companies.tier_id` 并为每公司写 `customer_tier_history(TIER_DISABLED_MIGRATION)`→outbox/审计；历史成交/等级金额不改；`customer_tier_history` 记录晋升/降级/退款重算/admin 纠正 |
@@ -1162,3 +1162,31 @@ GRANT EXECUTE ON FUNCTION aoking_apply_inventory_correction(uuid, uuid) TO aokin
 
 **交付清单（架构师 task-2）**：本文件、`010–014` 五个迁移、`MIGRATIONS.md`、`ADR.md`；隔离库迁移/幂等/函数/授权演练证据见 §15.1。后续由 Lead 集成 readiness/db.test/provision/app.ts 并由 4 个后端小组按 §3–§9 实现；QA/Security 按 §14–§15 与 AT 矩阵独立验证。
 
+
+
+---
+
+## RC1 修订注记（2026-12-16，`c63dcc7`；以本节覆盖上文较早的授权/DELETE/迁移描述）
+
+> 本节记录 RC1 独立复核（`ARCHITECT_RC_REVIEW.md`）后对 §12/§13/§14 的最终修订；实现与 `provision-runtime-role.ts` 为准。
+
+1. **迁移编号**：新增 `016_release_risk_guard.sql`（additive，不改 001–015）。`aoking_guard_release_risk_frozen()`（SECURITY DEFINER，固定 search_path，REVOKE PUBLIC）在 `order_reservation_ledger` BEFORE INSERT（action='release'）与 `order_reservations` BEFORE UPDATE（→RELEASED）时，若 `orders.risk_state='FROZEN'` 或存在 ACTIVE `order_risk_freezes` 则抛 `order_risk_frozen`；`decideOrderRelease` 应用层同步 409。`REQUIRED_MIGRATION='016_release_risk_guard.sql'`。
+2. **Runtime 最小授权最终清单（相对上文新增；均为真实 runtime 角色验证所需）**：
+   - `v1_action_idempotency`：`UPDATE (resource_type, resource_id, result)`（`finishIdempotency` 收尾；P24–P29 所有幂等写）。
+   - `inventory_correction_requests`：INSERT 列清单补 `status`。
+   - `order_reservation_lines`：`UPDATE (quantity)`（`postDispatch` 的 `SELECT ... FOR UPDATE` 行锁）。
+   - `roles`：`UPDATE (id, name)`（角色权限编辑 `SELECT ... FOR SHARE` 行锁所需；角色/权限语义仍仅由 RBAC API + admin-only 守卫控制）；`role_permissions`：`INSERT, DELETE`（`POST /api/admin/roles/:roleId/permissions`）。
+   - `customer_tiers`：`UPDATE (code)`（P13 tier PATCH）。
+   - `finance_anomalies.description`、`inventory_sku_freezes.reason`、`order_risk_freezes.reason`、`alert_incidents (summary, severity, details)`：异常/冻结 marker 与告警摘要更新。
+3. **Runtime DELETE 最终例外清单（覆盖上文“唯一允许 DELETE 的新表”）**：
+   - 纯翻译表、`promotion_skus`、`packing_carton_items`（原）；
+   - `packing_cartons`（仅草稿替换；PACKED 后 `packing_locked`，已出库冻结）；
+   - `document_required_rules`、`business_defaults`（原子替换配置矩阵/默认资料）；
+   - `sku_packaging_overrides`（仅覆盖表，清空覆盖；不触及 `product_packaging_defaults`）；
+   - `internal_user_roles`、`internal_user_permissions`、`role_permissions`（RBAC 授予/撤销）。
+   - 其余财务/库存/审计/证据/单据/日志表仍无 runtime DELETE。
+4. **`mapPgError`**：PostgreSQL `42501`（权限错误）改为记录服务端日志（不含 payload）+ 通用 500，不再伪装为 409 业务校验；其余未知错误映射见 `ARCHITECT_RC_REVIEW.md` R-04 残留。
+5. **G-24**：底价变更通知事件固定为 `PRICE_FLOOR_CHANGED`（与 `notifications/outbox.ts`/`messages.ts` 注册表一致），payload 增 `actorName`、`oldPriceUsd`（空底价 `—`）、`newPriceUsd`（`formatUsdCents`）；缺字段会导致 worker `config_error` 死信（已加 `pricingV1` worker 投递断言）。
+6. **F1/F2**：`decideOrderRelease` 冻结前置校验 + 016 触发器；`runExpiryScan` 候选与循环均跳过 `fulfillment_locked_at IS NOT NULL`。
+7. **admin-only 权限集合**：`orders.operate_on_behalf`、`fulfillment.template.manage`、`audit.export` 已纳入 `ADMIN_ONLY_PERMISSIONS`（不可授予非 admin 角色）。
+8. **路由挂载**：followup 路由挂载于 `/api/admin/followups`、`/api/sales/followups`；workbench 权限按 route-level 守卫（避免宽前缀拦截后续 `/api/admin/*`/`/api/sales/*`）。

@@ -800,7 +800,12 @@ export async function postDispatch(
 
     // Recompute cumulative effective dispatch and advance order dimensions.
     const totals = await client.query<{ all_done: boolean }>(
-      `SELECT bool_and(effective >= rl.quantity) AS all_done
+      // F6: reservation lines with no dispatch ledger rows yield NULL from the
+      // LEFT JOIN; bool_and() ignores NULLs, so a partial (single-warehouse)
+      // dispatch incorrectly looked "all done" and marked the order SHIPPED
+      // while other warehouses were still pending. COALESCE to 0 keeps every
+      // reserved line in the comparison.
+      `SELECT bool_and(COALESCE(effective, 0) >= rl.quantity) AS all_done
          FROM order_reservation_lines rl
          LEFT JOIN (
            SELECT reservation_line_id,

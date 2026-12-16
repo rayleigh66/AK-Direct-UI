@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Seed fresh random RC accounts and run Real Playwright against the isolated
-# RC stack (`akdv1-v1-rc`, 127.0.0.1:8089). Same options as qa-e2e.sh.
+# RC stack (`akdv1-v1-rc`, 127.0.0.1:8090). Same options as qa-e2e.sh.
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"

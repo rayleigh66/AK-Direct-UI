@@ -86,3 +86,15 @@
 ### ADR-V1-11 外部依赖与验证边界
 - 本次交付验证 = PostgreSQL 16.4 隔离库迁移/幂等/函数场景演练；**未**运行 `api:test`/`api:test:db`/Real E2E，因 readiness、db.test、provision-runtime-role 由 Lead 统一集成；未连接真实企业微信/邮件/WebSocket、真实备份目的地或生产；这些仍为 `Owner/Environment gate pending`，不以文档/迁移存在宣称上线就绪。
 - 每个 V1 迁移文件对应的表/列/权限/函数以供后端组直接实现；接口路径为契约，Routes/服务实现由 backend-core / backend-ops / backend-intel 按 V1_ARCHITECTURE.md §4–§9 完成，并与 PRICING_ENGINE.md、outboxPolicy 等模块对接。
+
+
+## RC1 增补决策（2026-12-16，`c63dcc7`）
+
+### ADR-V1-12 运行时授权补全与风险释放守卫（016）
+- **背景**：独立 runtime 角色验证发现 P24–P29 写链路（出库幂等收尾、更正创建、装箱重存、单据规则/默认资料、SKU 包装覆盖、RBAC 角色权限编辑、tier PATCH、异常/冻结/告警更新）因缺必要授权在真实 runtime 下失败；另发现风险冻结期间预留可被释放、过期扫描未跳过履约锁、盘差冻结释放列名错误。
+- **决策**：① 最小化补授权（详见 `V1_ARCHITECTURE.md` RC1 修订注记 §2–§3），不开放审计/财务/库存台账/证据写删；② `roles` 锁改 `FOR SHARE` 并仅授予 `UPDATE (id, name)`；③ 新增 **016** `aoking_guard_release_risk_frozen` 触发器 + `decideOrderRelease` 409 `order_risk_frozen`；④ 过期扫描跳过 `fulfillment_locked_at`；⑤ `mapPgError` 将 `42501` 视为服务端配置错误（日志+500）。
+- **后果**：runtime 最小权限仍保持“无 DDL、无审计改删、无财务/库存台账删、无证据删”；配置矩阵/草稿装箱/包装覆盖/BAC 关联表允许必要 DELETE；风险冻结与释放/履约锁互斥成为 DB 级不变量。残留：runtime 集成测试未固化到仓库（`ARCHITECT_RC_REVIEW` R-03）、`mapPgError` 其余未知错误映射、异地/PITR/生产门禁不变。
+
+### ADR-V1-13 底价通知与 G-24
+- **决策**：底价修改强制通知事件名为 `PRICE_FLOOR_CHANGED`（与通知注册表一致），payload 提供 `actorName`、`oldPriceUsd`、`newPriceUsd`；worker 投递 + 站内通知纳入 `pricingV1` 集成断言，避免“仅入队未投递”的假通过。
+- **后果**：空底价使用 `—`；真实企业微信/邮件外发仍为 Owner 门禁；生产禁用外部发送。

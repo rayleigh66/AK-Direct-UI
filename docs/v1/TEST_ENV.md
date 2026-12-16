@@ -131,3 +131,10 @@ scripts/v1/qa-testdb.sh stop     # 停止测试 PG，保留卷
 - **G-07 阻断项**：QA 用 `information_schema.column_privileges` 复核 `akdv1_qa_runtime` 仍缺 5 项权限（`v1_action_idempotency` UPDATE、`document_required_rules` DELETE、`packing_cartons` DELETE、`order_reservation_lines` UPDATE、`inventory_correction_requests` INSERT `status`）；`RC_TEST_REPORT.md` AT26/28/29/30/31 改 FAIL（真实 runtime 路径），AT 汇总 37 PASS / 9 FAIL / 4 NOT_RUN；修复后需真实 runtime API 复验。
 - **工具修复**：`qa-stack.sh` 的容器归属标签检查由硬编码 `com.aoking.direct.qa` 改为 `$LABEL_KEY`（RC profile `com.aoking.direct.rc`），`rc-stack.sh status` 恢复通过；QA 默认不变。临时 `__probe-*.spec.ts` 已删除；未执行的 P30–P35 UI spec 暂存 `/tmp/akdv1-next-sha-analytics-ops-ui.spec.ts`（frontend-ops UI 提交后移回并跑）。
 - **工作树待提交（QA）**：`scripts/v1/rc-stack.sh`、`rc-e2e.sh`、`rc.compose.yml`；`scripts/v1/qa-stack.sh`、`qa-e2e.sh`（profile 参数化 + label 修复）；`tests/e2e-real/real-v1-catalog-ops.spec.ts`、`real-v1-pricing.spec.ts`、`real-v1-ops-finance.spec.ts`、`real-v1-proxy-approvals.spec.ts`、`v1Support.ts`；`docs/v1/RC_TEST_REPORT.md`（新）、`docs/v1/TEST_REPORT.md`、`docs/v1/TEST_ENV.md`。其他成员 WIP（frontend-ops/frontend-finance/TestKit 等）未纳入 QA 提交清单。
+
+
+### 8.2 最终候选 f7c8b5f / c63dcc7（2026-12-16）
+
+- **栈**：QA `.qa-32bea53-run` @**f7c8b5f**（18090/55490，16 迁移）；RC `.qa-rc-0fc04f4` @**c63dcc7**（8090/55492，16 迁移）；均 healthy、卷保留；`qa-e2e.sh`/`rc-e2e.sh` 已随 f7c8b5f 提交。**不要在 QA E2E 运行期间从同一 worktree 并发跑其他 Playwright**（会清空 `test-results` 导致 `browserContext.close ENOENT`；本轮曾因此误报 ops 3 项，重跑 6/6 通过）。
+- **证据**：PG 24/226、security 12/65、G-07 runtime API（doc-rules PUT 200；correction 201/approve 200/replay 200/execute 200，on_hand 30→31；列权限已授予）、G-24（f7c8b5f 发现死信→c63dcc7 修复；RC worker delivered 1/1、无 dead_letter、notifications 12）、RBAC roles grant/revoke 200/200、`real-v1-analytics-ops-ui` 3/3、`real-v1-ops-finance` 6/6；`2dff901` 全量 56/25/0（81 项）作为既有回归基线。详见 `RC_TEST_REPORT.md`/`TEST_REPORT.md`。
+- **残留/门禁**：AT48 目标容量、AT49 真机+最终 CI、AT39/40 外部通道、AT47 归档/隐私删除、AT50 Owner 试运行；QA 未逐端跑 dispatch/装箱/PDF/物流/签收/异常/更正与 BELOW_FLOOR 浏览器链（PG runtime + Architect 42/42）；旧 `PRICING_FLOOR_CHANGED` 2 行历史死信；Test Kit v2 在 015/016 栈复跑待做。

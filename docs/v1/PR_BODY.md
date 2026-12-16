@@ -2,8 +2,8 @@
 
 > **状态：Draft / RC1 候选，未合并 main、未生产部署、未正式发布。**
 > 本 PR 是开发分支 `feat/aoking-direct-v1-complete` → `main` 的唯一 Draft PR。**不得合并、不得部署生产、不得创建正式 tag/release**，除非 Owner 明确批准。
-> 候选 HEAD：`f7c8b5f`（2026-12-16；迁移 001–016，`schema_version=v1.0`）。最终以 PR 页面 head SHA 与 `RC_TEST_REPORT.md`/`ARCHITECT_RC_REVIEW.md` 为准。
-> 结论：**RC1 内部工程收尾 → CONDITIONAL GO 提交 Owner 验收；生产/合并/正式发布 = NO-GO（Owner 门禁未完成）**。详见 [GO_NO_GO.md](docs/v1/GO_NO_GO.md)。
+> 候选 HEAD：`c63dcc7`（2026-12-16；`f7c8b5f` + roles 列授权 + G-24 payload 修复 + 文档；迁移 001–016，`schema_version=v1.0`）。最终以 PR 页面 head SHA 与 `RC_TEST_REPORT.md`/`ARCHITECT_RC_REVIEW.md` 为准。
+> 结论：**RC1 内部工程收尾 → CONDITIONAL GO 提交 Owner 验收（Architect 独立复核 `c63dcc7` 为 Go 附残留/条件）；生产/合并/正式发布 = NO-GO（Owner 门禁未完成）**。详见 [GO_NO_GO.md](docs/v1/GO_NO_GO.md)。
 
 ## 1. 基线与范围
 

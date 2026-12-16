@@ -1,4 +1,4 @@
-# Isolated RC Real stack (akdv1-v1-rc / 8089 / 55492). Supplied by scripts/v1/rc-stack.sh.
+# Isolated RC Real stack (akdv1-v1-rc / 8090 / 55492). Supplied by scripts/v1/rc-stack.sh.
 # Every resource is labeled so QA scripts can refuse to adopt foreign volumes.
 x-qa-labels: &qa-labels
   com.aoking.direct.rc: ${QA_INSTANCE:?Use scripts/v1/qa-stack.sh}

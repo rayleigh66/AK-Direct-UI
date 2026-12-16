@@ -65,10 +65,10 @@
 
 ## 5. UAT 综合测试包（Test Kit）状态
 
-- 交接包 `test-kit/AOKING_UAT_Test_Kit.zip` 为**历史证据**，仅兼容 009 基线（drops/guards 校验 009 checksum），不得直接用于 010–015 RC。
-- V1 Test Kit v2 已交付（`test-kit/v2/**`、`scripts/v1/testkit-stack.sh`、`scripts/v1/testkit.compose.yml`、[TEST_KIT_V2.md](TEST_KIT_V2.md)、[TEST_KIT_V2_TEST_REPORT.md](TEST_KIT_V2_TEST_REPORT.md)）：与 010–015 RC 匹配，含真实 TOTP、新权限组合、13 内部账户/5 客户企业/10 产品/71 合成图、业务闭环、幂等安装、生产禁用、带交易拒绝物理卸载与安全停用；**仅限隔离非生产栈**（`akdv1-testkit-v2`，18092/55493）。
+- 交接包 `test-kit/AOKING_UAT_Test_Kit.zip` 为**历史证据**，仅兼容 009 基线（drops/guards 校验 009 checksum），不得直接用于 010–016 RC。
+- V1 Test Kit v2 已交付（`test-kit/v2/**`、`scripts/v1/testkit-stack.sh`、`scripts/v1/testkit.compose.yml`、[TEST_KIT_V2.md](TEST_KIT_V2.md)、[TEST_KIT_V2_TEST_REPORT.md](TEST_KIT_V2_TEST_REPORT.md)）：与 010–016 RC 匹配（Test Kit v2 基线说明见其文档），含真实 TOTP、新权限组合、13 内部账户/5 客户企业/10 产品/71 合成图、业务闭环、幂等安装、生产禁用、带交易拒绝物理卸载与安全停用；**仅限隔离非生产栈**（`akdv1-testkit-v2`，18092/55493）。
 - 真实业务数据禁止；测试凭据随机生成、0600 保存、不写进 Git/PR/日志/ZIP；安装仅允许确认隔离的 UAT/RC 环境；有交易依赖时拒绝物理删除，转安全停用；禁止按前缀删/清表/删卷/回滚真实订单。
-- 旧 009 包仍为历史证据，不得用于 010–015；Test Kit v2 已实测结果见 `TEST_KIT_V2_TEST_REPORT.md`，未运行项以该报告与 `RC_TEST_REPORT.md` 为准。
+- 旧 009 包仍为历史证据，不得用于 010–016；Test Kit v2 已实测结果见 `TEST_KIT_V2_TEST_REPORT.md`，未运行项以该报告与 `RC_TEST_REPORT.md` 为准。
 
 ## 6. P40 试运行与正式发布（Owner 门禁）
 
