@@ -1,0 +1,216 @@
+
+== Phase 1 · Target verification (schema 001–014, ownership, guards) ==
+  ok  database akdv1_testkit_v2 · owner akdv1_tk2_owner · PostgreSQL 16.4 · 14 migrations (001–014) · schema_version=v1.0
+  previous installing batch TK2-20261216-563CF1 archived under /Users/hermes/Desktop/work/aoking-v1/.testkit-02d118a-run/test-kit/v2/.state/archive-akdv1-testkit-v2-TK2-20261216-563CF1-2026-12-16T15-10-37-611Z-*; starting a new batch
+  ok  new synthetic batch TK2-20261216-269EAF (install 90baa213-aec1-4823-a390-2572bc320430)
+
+== Phase 2 · Internal accounts (bootstrap CLI + real TOTP enrollment + RBAC grants) ==
+  admin: bootstrapped (tk2-20261216-269eaf-admin@testkit.invalid)
+  admin: real TOTP enrolled (enrollment_required → enroll/start → enroll/verify)
+  ok  admin: TK2 Admin (Bootstrap) · roles=[admin] · MFA enrolled · login verified
+  bizadmin: bootstrapped (tk2-20261216-269eaf-bizadmin-a@testkit.invalid)
+  bizadmin: real TOTP enrolled (enrollment_required → enroll/start → enroll/verify)
+  ok  bizadmin: TK2 Business Admin A (Default) · roles=[business_admin] · MFA enrolled · login verified
+  bizadmin_ops: bootstrapped (tk2-20261216-269eaf-bizadmin-b@testkit.invalid)
+  bizadmin_ops: real TOTP enrolled (enrollment_required → enroll/start → enroll/verify)
+  ok  bizadmin_ops: TK2 Business Admin B (Catalog + Stock) · roles=[business_admin] · MFA enrolled · login verified
+  customer_approver: bootstrapped (tk2-20261216-269eaf-customer-approver@testkit.invalid)
+  customer_approver: real TOTP enrolled (enrollment_required → enroll/start → enroll/verify)
+  ok  customer_approver: TK2 Customer Approver (Onboarding) · roles=[auditor] · MFA enrolled · login verified
+  sales_a: bootstrapped (tk2-20261216-269eaf-sales-a@testkit.invalid)
+  sales_a: real TOTP enrolled (enrollment_required → enroll/start → enroll/verify)
+  ok  sales_a: TK2 Sales A (Read-only, Onboarding) · roles=[sales] · MFA enrolled · login verified
+  sales_b: bootstrapped (tk2-20261216-269eaf-sales-b@testkit.invalid)
+  sales_b: real TOTP enrolled (enrollment_required → enroll/start → enroll/verify)
+  ok  sales_b: TK2 Sales B (Sales Writer role) · roles=[sales, sales_writer] · MFA enrolled · login verified
+  sales_c: bootstrapped (tk2-20261216-269eaf-sales-c@testkit.invalid)
+  sales_c: real TOTP enrolled (enrollment_required → enroll/start → enroll/verify)
+  ok  sales_c: TK2 Sales C (Direct sales.write) · roles=[sales] · MFA enrolled · login verified
+  sales_writer: bootstrapped (tk2-20261216-269eaf-sales-writer@testkit.invalid)
+  sales_writer: real TOTP enrolled (enrollment_required → enroll/start → enroll/verify)
+  ok  sales_writer: TK2 Sales Writer (Role only) · roles=[sales_writer] · MFA enrolled · login verified
+  auditor: bootstrapped (tk2-20261216-269eaf-auditor@testkit.invalid)
+  auditor: real TOTP enrolled (enrollment_required → enroll/start → enroll/verify)
+  ok  auditor: TK2 Auditor · roles=[auditor] · MFA enrolled · login verified
+  finance: bootstrapped (tk2-20261216-269eaf-finance@testkit.invalid)
+  finance: real TOTP enrolled (enrollment_required → enroll/start → enroll/verify)
+  ok  finance: TK2 Finance Operator (Independent Finance Grants) · roles=[sales] · MFA enrolled · login verified
+  warehouse: bootstrapped (tk2-20261216-269eaf-warehouse@testkit.invalid)
+  warehouse: real TOTP enrolled (enrollment_required → enroll/start → enroll/verify)
+  ok  warehouse: TK2 Warehouse Operator (Pack / Docs / Logistics) · roles=[sales] · MFA enrolled · login verified
+  dispatcher: bootstrapped (tk2-20261216-269eaf-dispatcher@testkit.invalid)
+  dispatcher: real TOTP enrolled (enrollment_required → enroll/start → enroll/verify)
+  ok  dispatcher: TK2 Dispatch Operator (Independent Dispatch + Correction Request) · roles=[sales] · MFA enrolled · login verified
+  corrections: bootstrapped (tk2-20261216-269eaf-corrections@testkit.invalid)
+  corrections: real TOTP enrolled (enrollment_required → enroll/start → enroll/verify)
+  ok  corrections: TK2 Correction Approver / Executor · roles=[sales] · MFA enrolled · login verified
+  bizadmin_ops: direct permissions set [catalog.publish, catalog.write, inventory.adjust, media.write] (step-up ACCESS_CHANGE, real TOTP)
+  customer_approver: direct permissions set [customers.approve, customers.read_all, followups.write, notifications.read] (step-up ACCESS_CHANGE, real TOTP)
+  sales_b: roles set to [sales, sales_writer] (step-up ACCESS_CHANGE, real TOTP)
+  sales_c: direct permissions set [sales.write] (step-up ACCESS_CHANGE, real TOTP)
+  finance: direct permissions set [finance.export, finance.fee.approve, finance.read, finance.receipt.write, finance.reconcile, finance.refund.execute, finance.refund.request, orders.read_all] (step-up ACCESS_CHANGE, real TOTP)
+  warehouse: direct permissions set [after_sales.register, fulfillment.document.write, fulfillment.logistics.write, fulfillment.pack, inventory.adjust, inventory.discrepancy.manage, orders.read_all] (step-up ACCESS_CHANGE, real TOTP)
+  dispatcher: direct permissions set [after_sales.register, fulfillment.dispatch, fulfillment.document.write, inventory.correction.request, orders.read_all] (step-up ACCESS_CHANGE, real TOTP)
+  corrections: direct permissions set [inventory.adjust, inventory.correction.approve, inventory.correction.execute, inventory.correction.request, inventory.discrepancy.manage, orders.read_all] (step-up ACCESS_CHANGE, real TOTP)
+  bizadmin_ops: session refreshed after RBAC change (real TOTP)
+  customer_approver: session refreshed after RBAC change (real TOTP)
+  sales_b: session refreshed after RBAC change (real TOTP)
+  sales_c: session refreshed after RBAC change (real TOTP)
+  finance: session refreshed after RBAC change (real TOTP)
+  warehouse: session refreshed after RBAC change (real TOTP)
+  dispatcher: session refreshed after RBAC change (real TOTP)
+  corrections: session refreshed after RBAC change (real TOTP)
+
+== Phase 3 · Customer companies, accounts, buyer confirmations, onboarding requests ==
+  ok  cust_a: C719801 · 3 account(s) · buyer confirmations: a1, a2 (not authorized: a3)
+  ok  cust_b: C630287 · 1 account(s) · buyer confirmations: b1
+  ok  cust_c: C452759 · 1 account(s) · buyer confirmations: c1
+  ok  cust_d: C465265 · 1 account(s) · buyer confirmations: none
+  ok  cust_e: profile created by sales_a; request A approved, request B rejected then resubmitted+approved by customer_approver
+  ok  cust_d: company + account suspended (login must be rejected)
+
+== Phase 4 · Catalogue: 10 synthetic products × 6 studio angles + colour views, SKUs, stock, publish ==
+  warehouse created: TK2-WH-EAST
+  warehouse created: TK2-WH-WEST
+  ok  TK2-URBAN-01: product created (brand TK2, Business Backpacks, 3 colours)
+  TK2-URBAN-01: uploaded front.jpg (1200x1200, 103 KB, 8c0759a73f)
+  TK2-URBAN-01: uploaded angle45.jpg (1200x1200, 121 KB, e079ea809c)
+  TK2-URBAN-01: uploaded side.jpg (1200x1200, 144 KB, 9c51203d19)
+  TK2-URBAN-01: uploaded back.jpg (1200x1200, 101 KB, 5322ec8dae)
+  TK2-URBAN-01: uploaded detail-material.jpg (1200x1200, 250 KB, e25cb2b1d6)
+  TK2-URBAN-01: uploaded detail-function.jpg (1200x1200, 165 KB, 73de5fe5fb)
+  TK2-URBAN-01: uploaded front-slate.jpg (1200x1200, 113 KB, 5da4630cc9)
+  TK2-URBAN-01: uploaded front-navy.jpg (1200x1200, 108 KB, 3bad2fafe3)
+  TK2-URBAN-01-OBSIDIAN: SKU created (Obsidian Black, $49.00, image front)
+  TK2-URBAN-01-SLATE: SKU created (Slate Grey, $49.00, image color-slate-front)
+  TK2-URBAN-01-NAVY: SKU created (Deep Navy, $51.00, image color-navy-front)
+  ok  TK2-URBAN-01: published (primary image + 3 active SKU images bound)
+  ok  TK2-TREK-02: product created (brand TK2, Outdoor Packs, 2 colours)
+  TK2-TREK-02: uploaded front.jpg (1200x1200, 115 KB, b13eb85622)
+  TK2-TREK-02: uploaded angle45.jpg (1200x1200, 124 KB, 2f4d43b36a)
+  TK2-TREK-02: uploaded side.jpg (1200x1200, 140 KB, cb8b3b9eae)
+  TK2-TREK-02: uploaded back.jpg (1200x1200, 103 KB, dd219d4c11)
+  TK2-TREK-02: uploaded detail-material.jpg (1200x1200, 235 KB, 1aea69e6d3)
+  TK2-TREK-02: uploaded detail-function.jpg (1200x1200, 162 KB, 4872453c14)
+  TK2-TREK-02: uploaded front-sand.jpg (1200x1200, 123 KB, 4b5d569fab)
+  TK2-TREK-02-MOSS: SKU created (Moss Green, $79.00, image front)
+  TK2-TREK-02-SAND: SKU created (Sandstone, $79.00, image color-sand-front)
+  ok  TK2-TREK-02: published (primary image + 2 active SKU images bound)
+  ok  TK2-VOYAGE-03: product created (brand TK2, Travel Luggage, 2 colours)
+  TK2-VOYAGE-03: uploaded front.jpg (1200x1200, 85 KB, 697aba0dbe)
+  TK2-VOYAGE-03: uploaded angle45.jpg (1200x1200, 94 KB, b00baad8a2)
+  TK2-VOYAGE-03: uploaded side.jpg (1200x1200, 78 KB, a266ddb29e)
+  TK2-VOYAGE-03: uploaded back.jpg (1200x1200, 81 KB, 73075dd5b1)
+  TK2-VOYAGE-03: uploaded detail-material.jpg (1200x1200, 94 KB, 826c6b41c2)
+  TK2-VOYAGE-03: uploaded detail-function.jpg (1200x1200, 73 KB, 8b6e651547)
+  TK2-VOYAGE-03: uploaded front-champagne.jpg (1200x1200, 88 KB, c3e1b52b4e)
+  TK2-VOYAGE-03-SILVER: SKU created (Pearl Silver, $129.00, image front)
+  TK2-VOYAGE-03-CHAMPAGNE: SKU created (Champagne, $135.00, image color-champagne-front)
+  ok  TK2-VOYAGE-03: published (primary image + 2 active SKU images bound)
+  ok  TK2-EXPAND-04: product created (brand TK2, Travel Luggage, 2 colours)
+  TK2-EXPAND-04: uploaded front.jpg (1200x1200, 90 KB, ebc19d2dd3)
+  TK2-EXPAND-04: uploaded angle45.jpg (1200x1200, 100 KB, 707e4c37bd)
+  TK2-EXPAND-04: uploaded side.jpg (1200x1200, 80 KB, d71b28d549)
+  TK2-EXPAND-04: uploaded back.jpg (1200x1200, 86 KB, c7eb446e9c)
+  TK2-EXPAND-04: uploaded detail-material.jpg (1200x1200, 104 KB, 7f5e220870)
+  TK2-EXPAND-04: uploaded detail-function.jpg (1200x1200, 85 KB, 74d9bbea20)
+  TK2-EXPAND-04: uploaded front-ivory.jpg (1200x1200, 93 KB, 13dcf9edbc)
+  TK2-EXPAND-04-GRAPHITE: SKU created (Graphite, $169.00, image front)
+  TK2-EXPAND-04-IVORY: SKU created (Ivory, $169.00, image color-ivory-front)
+  ok  TK2-EXPAND-04: published (primary image + 2 active SKU images bound)
+  ok  TK2-MEET-05: product created (brand TK2, Business Bags, 2 colours)
+  TK2-MEET-05: uploaded front.jpg (1200x1200, 112 KB, 8e70aab0fa)
+  TK2-MEET-05: uploaded angle45.jpg (1200x1200, 123 KB, e2b8cb9ab9)
+  TK2-MEET-05: uploaded side.jpg (1200x1200, 138 KB, d48e2f31f2)
+  TK2-MEET-05: uploaded back.jpg (1200x1200, 112 KB, fba2500052)
+  TK2-MEET-05: uploaded detail-material.jpg (1200x1200, 331 KB, 816bbb9397)
+  TK2-MEET-05: uploaded detail-function.jpg (1200x1200, 288 KB, 5c1bcba2c2)
+  TK2-MEET-05: uploaded front-charcoal.jpg (1200x1200, 110 KB, 6d3cd60364)
+  TK2-MEET-05-ESPRESSO: SKU created (Espresso Brown, $69.00, image front)
+  TK2-MEET-05-CHARCOAL: SKU created (Charcoal, $69.00, image color-charcoal-front)
+  ok  TK2-MEET-05: published (primary image + 2 active SKU images bound)
+  ok  TK2-DUFFEL-06: product created (brand TK2, Duffel & Gym, 2 colours)
+  TK2-DUFFEL-06: uploaded front.jpg (1200x1200, 122 KB, 4aa0555307)
+  TK2-DUFFEL-06: uploaded angle45.jpg (1200x1200, 140 KB, abe8e30a78)
+  TK2-DUFFEL-06: uploaded side.jpg (1200x1200, 166 KB, d4c5c8d496)
+  TK2-DUFFEL-06: uploaded back.jpg (1200x1200, 122 KB, f806e9ee53)
+  TK2-DUFFEL-06: uploaded detail-material.jpg (1200x1200, 349 KB, 47cce146a9)
+  TK2-DUFFEL-06: uploaded detail-function.jpg (1200x1200, 347 KB, c2d36ec264)
+  TK2-DUFFEL-06: uploaded front-black.jpg (1200x1200, 116 KB, 66421f3ba3)
+  TK2-DUFFEL-06-OLIVE: SKU created (Olive, $78.00, image front)
+  TK2-DUFFEL-06-BLACK: SKU created (Classic Black, $78.00, image color-black-front)
+  ok  TK2-DUFFEL-06: published (primary image + 2 active SKU images bound)
+  ok  TK2-SLING-07: product created (brand TK2, Everyday Carry, 2 colours)
+  TK2-SLING-07: uploaded front.jpg (1200x1200, 125 KB, 7e63b8531b)
+  TK2-SLING-07: uploaded angle45.jpg (1200x1200, 134 KB, 1d7511f6be)
+  TK2-SLING-07: uploaded side.jpg (1200x1200, 147 KB, 152bc0fe40)
+  TK2-SLING-07: uploaded back.jpg (1200x1200, 125 KB, 957b35ce85)
+  TK2-SLING-07: uploaded detail-material.jpg (1200x1200, 267 KB, c0df43500b)
+  TK2-SLING-07: uploaded detail-function.jpg (1200x1200, 237 KB, a44d3d1f18)
+  TK2-SLING-07: uploaded front-jet.jpg (1200x1200, 110 KB, 73504bed76)
+  TK2-SLING-07-SIGNAL: SKU created (Signal Orange, $32.00, image front)
+  TK2-SLING-07-JET: SKU created (Jet Black, $34.00, image color-jet-front)
+  ok  TK2-SLING-07: published (primary image + 2 active SKU images bound)
+  ok  TK2-ORGANIZER-08: product created (brand TK2, Accessories, 2 colours)
+  TK2-ORGANIZER-08: uploaded front.jpg (1200x1200, 120 KB, 9b5b70c75f)
+  TK2-ORGANIZER-08: uploaded angle45.jpg (1200x1200, 138 KB, 6f9fe53088)
+  TK2-ORGANIZER-08: uploaded side.jpg (1200x1200, 157 KB, 9a6a3bd1a2)
+  TK2-ORGANIZER-08: uploaded back.jpg (1200x1200, 120 KB, a493d283d5)
+  TK2-ORGANIZER-08: uploaded detail-material.jpg (1200x1200, 248 KB, d2ee381ebc)
+  TK2-ORGANIZER-08: uploaded detail-function.jpg (1200x1200, 199 KB, 1568725dea)
+  TK2-ORGANIZER-08: uploaded front-graphite.jpg (1200x1200, 118 KB, f07958c3c6)
+  TK2-ORGANIZER-08-SLATEBLUE: SKU created (Slate Blue, $22.00, image front)
+  TK2-ORGANIZER-08-GRAPHITE: SKU created (Graphite, $22.00, image color-graphite-front)
+  ok  TK2-ORGANIZER-08: published (primary image + 2 active SKU images bound)
+  ok  TK2-COOLER-09: product created (brand TK2, Outdoor Packs, 2 colours)
+  TK2-COOLER-09: uploaded front.jpg (1200x1200, 100 KB, fa19f25a3d)
+  TK2-COOLER-09: uploaded angle45.jpg (1200x1200, 108 KB, ba4e922bcb)
+  TK2-COOLER-09: uploaded side.jpg (1200x1200, 119 KB, 9651997c4e)
+  TK2-COOLER-09: uploaded back.jpg (1200x1200, 99 KB, 542feee3a4)
+  TK2-COOLER-09: uploaded detail-material.jpg (1200x1200, 151 KB, 97eec202fb)
+  TK2-COOLER-09: uploaded detail-function.jpg (1200x1200, 135 KB, 834658af77)
+  TK2-COOLER-09: uploaded front-cream.jpg (1200x1200, 102 KB, b655de03f6)
+  TK2-COOLER-09-FOREST: SKU created (Forest, $54.00, image front)
+  TK2-COOLER-09-CREAM: SKU created (Cream, $54.00, image color-cream-front)
+  TK2-COOLER-09: kept as unpublished draft (unpublished_draft, publish_ready, multi_warehouse)
+  ok  TK2-KIDS-10: product created (brand TK2, Kids & School, 2 colours)
+  TK2-KIDS-10: uploaded front.jpg (1200x1200, 124 KB, 1573053222)
+  TK2-KIDS-10: uploaded angle45.jpg (1200x1200, 148 KB, c3af59a1a9)
+  TK2-KIDS-10: uploaded side.jpg (1200x1200, 181 KB, bcc866fbb3)
+  TK2-KIDS-10: uploaded back.jpg (1200x1200, 111 KB, 0f25d11ff8)
+  TK2-KIDS-10: uploaded detail-material.jpg (1200x1200, 296 KB, 97fa5e2243)
+  TK2-KIDS-10: uploaded detail-function.jpg (1200x1200, 239 KB, 1532db3b4a)
+  TK2-KIDS-10: uploaded front-coral.jpg (1200x1200, 125 KB, 9fb529c2b3)
+  TK2-KIDS-10-SKY: SKU created (Sky Blue, $38.00, image front)
+  TK2-KIDS-10-CORAL: SKU created (Coral Pink, $38.00, image color-coral-front)
+  TK2-KIDS-10: kept as unpublished draft (unpublished_abnormal, discontinued_sku, out_of_stock, multi_colour)
+  ok  10 products, 71 uploaded images, 21 SKUs
+
+== Phase 5 · Pricing: tiers, promotions, floor prices, scoped BELOW_FLOOR exception, engine quotes ==
+  tier created: tk2-basic (0 bp, min $0.00)
+  tier created: tk2-silver (800 bp, min $1500.00)
+  tier created: tk2-gold (1500 bp, min $3000.00)
+  promotion promo_duffel: TK2 Weekender 15% Off (30 days) · ACTIVE
+  promotion promo_sling: TK2 Sling Fixed $26.00 (below floor, exception required) · ACTIVE
+  promotion promo_expired: TK2 Expired Hiking Promo (ended 2 days ago) · DRAFT
+  ok  TK2-SLING-07-SIGNAL: floor price $29.00 set with FLOOR_PRICE_CHANGE step-up (real TOTP, business_admin)
+  ok  TK2-DUFFEL-06-OLIVE: floor price $62.00 set with FLOOR_PRICE_CHANGE step-up (real TOTP, business_admin)
+  ok  TK2-MEET-05-ESPRESSO: floor price $59.00 set with FLOOR_PRICE_CHANGE step-up (real TOTP, business_admin)
+  ok  TK2-VOYAGE-03-SILVER: floor price $115.00 set with FLOOR_PRICE_CHANGE step-up (real TOTP, business_admin)
+  ok  floor exception ACTIVE (ee687543-df49-4b5b-a427-04d4fc6f5f2d) for sling signal, Customer A + promo, min $26.00 (step-up FLOOR_EXCEPTION_APPROVE, admin)
+  ok  pricing quote: Customer A sling → ok via scoped floor exception (BELOW_FLOOR allowed); Customer B/C → blocked below_floor_price
+  pricing quote: Customer A tier 8% + duffel 15% promo → TK2-DUFFEL-06-OLIVE=ok:6630(promotion), TK2-MEET-05-ESPRESSO=ok:6348(tier), TK2-URBAN-01-OBSIDIAN=ok:4508(tier), TK2-VOYAGE-03-SILVER=ok:11868(tier)
+
+== Phase 6 · Business scenarios (real API: orders, pricing outcome, finance, fulfilment, after-sales, inventory, notifications, audit) ==
+  warn  runtime compatibility grant applied (baseline 02d118a gap): v1_action_idempotency.update — provision-runtime-role.ts grants only SELECT/INSERT on v1_action_idempotency; finishIdempotency() (fulfilment P24–P29) needs UPDATE of resource_type/resource_id/result
+  warn  runtime compatibility grant applied (baseline 02d118a gap): document_required_rules.delete — putDocumentRules() deletes+reinserts document_required_rules but provision-runtime-role.ts grants no DELETE
+  warn  runtime compatibility grant applied (baseline 02d118a gap): packing_cartons.delete — savePacking() deletes+reinserts cartons (packing_carton_items has DELETE, packing_cartons does not)
+  warn  runtime compatibility grant applied (baseline 02d118a gap): order_reservation_lines.update — postDispatch() locks order_reservation_lines with SELECT ... FOR UPDATE; runtime has SELECT/INSERT only, so PostgreSQL demands UPDATE on at least one column (least-privilege: quantity only)
+  document rules matrix saved through the admin API (Air/PI required)
+  o1: Customer A (Silver) · 10× Urban backpack + 10× Weekender duffel (MOQ 10) · East dispatch → COMPLETED
+  ok  o1: OD-261216-0001 · settled $1,270.00 (2 receipts $700+$570) · PI issued/published · 3 cartons · East dispatch · logistics · SIGNED_POD → COMPLETED
+  o2: Customer A · 10× Executive briefcase · overpayment $10.00 → refund (admin approve + finance execute)
+  ok  o2: OD-261216-0002 · overpayment $10.00 refunded (4-eyes: admin approve + finance execute, real TOTP step-ups) → financialState=SETTLED; left ready for dispatch
+  o3: Customer B (Gold) · 10× Carry-On (MOQ 10) · price-change approval · fee $6.00 · dispatch + after-sales + correction
+  FAIL  POST /api/admin/inventory/corrections -> 409 permission: The fulfilment/inventory operation was rejected by the database guard.
+exit=1

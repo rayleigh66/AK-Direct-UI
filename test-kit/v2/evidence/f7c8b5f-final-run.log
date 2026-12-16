@@ -1,0 +1,56 @@
+=== full install (f7c8b5f / 001-016; single-warehouse dispatch because F6 still present) ===
+install_exit=0
+  ok  database akdv1_testkit_v2 · owner akdv1_tk2_owner · PostgreSQL 16.4 · 16 migrations (001–016) · schema_version=v1.0
+  ok  new synthetic batch TK2-20261216-D3B23E (install 3f2066f8-7bd9-409b-9782-8dd13cde5dba)
+  ok  analytics: admin_overview=ok, admin_orders=ok, bizadmin_performance=ok, sales_b_overview=ok
+  warn  outbox dead letters: PRICE_FLOOR_CHANGED×3 (config_error: Template data error for PRICE_FLOOR_CHANGED: Missing required field "actorName" for PRICE_FLOOR_CHANGED.)
+  ok  orders=6 (COMPLETED:2, CONFIRMED:3, PENDING_CONFIRMATION:1)
+  ok  fulfilment: dispatches=2 cartons=5 docs=2 POD=2
+  ok  after-sales: cases=1 corrections=1 executed=1
+  ok  inventory: freezes ACTIVE=1 RELEASED=1 open discrepancies=2
+  ok  notifications=163 outbox=46 audit rows since install=437
+  batch TK2-20261216-D3B23E · install 3f2066f8-7bd9-409b-9782-8dd13cde5dba · kit v2.0.0
+=== verify ===
+verify_exit=1
+  ok  schema: migrations applied (001–016), checksums match, schema_version=v1.0 — 16 migrations · v1.0
+  FAIL  scenario.o1: order 1: receipts $600+$513.80 → settled $1,113.80 (tier 8% + promo 15%) → PI/packing/2-warehouse dispatch (East+West)/POD → COMPLETED — OD-261216-0001 COMPLETED/SETTLED/COMPLETED
+  ok  scenario.o2: order 2: overpayment $644.80 on $634.80 goods (tier 8%) → OVERPAID_PENDING_REFUND → refund approved+executed → SETTLED — refund=executed final=SETTLED
+  FAIL  scenario.o3: order 3: PRICE_CHANGE approval ($115×10 vs $109.65 tier reference) → fee $6 → settled $1,150 → 2-warehouse dispatch (East+West)/POD → COMPLETED — OD-261216-0003 COMPLETED/SETTLED approval=APPROVED
+  FAIL  notifications: outbox worker ran (in-app only, no external send) and notifications were delivered — notifications=0 deliveredOutbox=0 endpoints={"admin":{"status":200,"count":20,"unread":39},"sales_b":{"status":200,"count":20,"unread":34},"finance":{"status":200,"count":2,"unread":2},"customer_a1":{"status":200,"count":10,"unread":10}}
+  FAIL  notifications.dead_letters: no outbox dead letters (PRICE_FLOOR_CHANGED registered; G-24 fixed in f7c8b5f) — PRICE_FLOOR_CHANGED×3
+== Verify result: 45/49 checks passed, 4 failed ==
+  FAIL  scenario.o1: order 1: receipts $600+$513.80 → settled $1,113.80 (tier 8% + promo 15%) → PI/packing/2-warehouse dispatch (East+West)/POD → COMPLETED — OD-261216-0001 COMPLETED/SETTLED/COMPLETED
+  FAIL  scenario.o3: order 3: PRICE_CHANGE approval ($115×10 vs $109.65 tier reference) → fee $6 → settled $1,150 → 2-warehouse dispatch (East+West)/POD → COMPLETED — OD-261216-0003 COMPLETED/SETTLED approval=APPROVED
+  FAIL  notifications: outbox worker ran (in-app only, no external send) and notifications were delivered — notifications=0 deliveredOutbox=0 endpoints={"admin":{"status":200,"count":20,"unread":39},"sales_b":{"status":200,"count":20,"unread":34},"finance":{"status":200,"count":2,"unread":2},"customer_a1":{"status":200,"count":10,"unread":10}}
+  FAIL  notifications.dead_letters: no outbox dead letters (PRICE_FLOOR_CHANGED registered; G-24 fixed in f7c8b5f) — PRICE_FLOOR_CHANGED×3
+=== idempotent reinstall ===
+reinstall_exit=0
+  o2: already exists; skipping
+  o3: order already exists; reconciling after-sales/correction stage only
+  o4: order already exists; reconciling no-freeze discrepancy stage only
+  o6: order already exists; reconciling freeze/release stage only
+  o7: already exists; skipping
+  ok  products=10 (published 8, drafts 2) · images=71 · SKUs=21
+  ok  internal accounts=13 · customer companies=5 · customer accounts=8
+  batch TK2-20261216-D3B23E · install 3f2066f8-7bd9-409b-9782-8dd13cde5dba · kit v2.0.0
+=== uninstall with transactions ===
+uninstall_refused_exit=4
+  non-kit data (never touched): products=0 internal users=0 customer companies=0 orders=0 audit rows=508
+  warn  REFUSING physical deletion: this batch has business transactions / associated records (orders/finance/fulfilment/after-sales/corrections).
+  warn  Use `--retire` for safe deactivation/archive. Transactions, audit, tables and volumes are preserved.
+  No rows were deleted; the target is unchanged.
+=== retire ===
+retire_exit=0
+
+== Test Kit v2 · retire (safe deactivation/archive; no physical deletion of transactions) ==
+  ok  suspended internal users=13, customer companies=5, customer accounts=8; revoked their sessions
+  ok  products unpublished=8 (drafts remain); promotions disabled=3; floor exceptions revoked=1
+  ok  preserved transactions: orders=6 receipts=6 settlements=3 refunds=1 reversals=1 dispatches=2 after-sales=1 corrections=1
+  ok  non-kit data unchanged (products=0, users=0, companies=0, orders=0)
+  ok  audit marker TESTKIT_V2_RETIRE appended (audit rows preserved: 509); state retired; credentials guide kept 0600 (accounts are disabled)
+  re-installing on a retired batch is refused; use a fresh isolated stack for a new batch.
+=== install on retired ===
+retired_install_exit=1
+  FAIL  This target holds a RETIRED Test Kit batch (TK2-20261216-D3B23E). Retired data is preserved by design; provision a fresh isolated stack to run a clean kit, or keep using the retired batch for archival evidence.
+=== status --json ===
+json: retired batch TK2-20261216-D3B23E internal 13 products 10 published 0 images 71 orders 6 MFA 13

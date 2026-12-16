@@ -1,0 +1,4 @@
+
+== Phase 1 · Target verification (schema 001–014, ownership, guards) ==
+  ok  database akdv1_testkit_v2 · owner akdv1_tk2_owner · PostgreSQL 16.4 · 16 migrations (001–016) · schema_version=v1.0
+  FAIL  This target holds a RETIRED Test Kit batch (TK2-20261216-D3B23E). Retired data is preserved by design; provision a fresh isolated stack to run a clean kit, or keep using the retired batch for archival evidence.

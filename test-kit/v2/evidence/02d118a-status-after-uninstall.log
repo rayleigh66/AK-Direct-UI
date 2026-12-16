@@ -1,0 +1,14 @@
+
+== Test Kit v2 · status (read-only, no secrets printed) ==
+  target: http://127.0.0.1:18092 · project akdv1-testkit-v2 · db akdv1_testkit_v2
+  ok  batch TK2-20261216-DCD3FD · install 51bd6508-3fb7-444c-98d9-0b4a3f2f123f · status=uninstalled
+  ok  schema: 14 migrations · schema_version=v1.0 · http ready=ready
+  ok  accounts: internal=0 (MFA ACTIVE=0) · customer companies=0 · customer accounts=0 (suspended=0)
+  ok  catalogue: products=0 (published=0) · images=0/71 (manifest SHA match=0) · SKUs=0
+  media volume files: present (kit images found=0, volume files=0)
+  ok  transactions: orders=0 ({}) · settlements=0 · refunds=0 · reversals=0 · dispatches=0 · after-sales=0 · corrections=0
+  ok  inventory: freezes=0 · discrepancies=0 · notifications=0
+  ok  uninstall: physical delete allowed (no business transactions)
+  credentials: /Users/hermes/Desktop/work/aoking-v1/.testkit-02d118a-run/test-kit/v2/.state/credentials-akdv1-testkit-v2.json (present 0600, not printed)
+  login guide: /Users/hermes/Desktop/work/aoking-v1/.testkit-02d118a-run/test-kit/v2/.state/LOGIN_GUIDE-akdv1-testkit-v2.md
+  non-kit data: products=0 internal users=0 companies=0 orders=0

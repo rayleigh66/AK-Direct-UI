@@ -1,0 +1,8 @@
+
+== Test Kit v2 · uninstall (impact check → physical cleanup only when transaction-free) ==
+  impact: orders=6 receipts=6 settlements=3 refunds=1 reversals=1 feeApprovals=1 dispatches=2 documents=2 POD=2 after-sales=1 corrections=1
+  kit rows: internal users=13 customer companies=5 customer users=8 products=10 images=71 SKUs=21
+  non-kit data (never touched): products=0 internal users=0 customer companies=0 orders=0 audit rows=508
+  warn  REFUSING physical deletion: this batch has business transactions / associated records (orders/finance/fulfilment/after-sales/corrections).
+  warn  Use `--retire` for safe deactivation/archive. Transactions, audit, tables and volumes are preserved.
+  No rows were deleted; the target is unchanged.

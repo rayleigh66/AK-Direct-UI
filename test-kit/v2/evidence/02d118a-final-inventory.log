@@ -1,0 +1,60 @@
+=== deliverable files (main repo, untracked) ===
+?? apps/api/tests/security/testkitGuards.test.ts
+?? docs/v1/TEST_KIT_V2.md
+?? docs/v1/TEST_KIT_V2_TEST_REPORT.md
+?? scripts/v1/testkit-stack.sh
+?? scripts/v1/testkit.compose.yml
+?? test-kit/
+
+=== test-kit/v2 tree summary ===
+  test-kit/v2/.gitignore
+  test-kit/v2/README.md
+  test-kit/v2/assets/products/TK2-COOLER-09/angle45.jpg
+  test-kit/v2/assets/products/TK2-COOLER-09/back.jpg
+  test-kit/v2/assets/products/TK2-COOLER-09/detail-function.jpg
+  test-kit/v2/assets/products/TK2-COOLER-09/detail-material.jpg
+  test-kit/v2/assets/products/TK2-COOLER-09/front-cream.jpg
+  test-kit/v2/assets/products/TK2-COOLER-09/front.jpg
+  test-kit/v2/assets/products/TK2-COOLER-09/side.jpg
+  test-kit/v2/assets/products/TK2-DUFFEL-06/angle45.jpg
+  test-kit/v2/assets/products/TK2-DUFFEL-06/back.jpg
+  test-kit/v2/assets/products/TK2-DUFFEL-06/detail-function.jpg
+  test-kit/v2/assets/products/TK2-DUFFEL-06/detail-material.jpg
+  test-kit/v2/assets/products/TK2-DUFFEL-06/front-black.jpg
+  test-kit/v2/assets/products/TK2-DUFFEL-06/front.jpg
+  test-kit/v2/assets/products/TK2-DUFFEL-06/side.jpg
+  test-kit/v2/assets/products/TK2-EXPAND-04/angle45.jpg
+  test-kit/v2/assets/products/TK2-EXPAND-04/back.jpg
+  test-kit/v2/assets/products/TK2-EXPAND-04/detail-function.jpg
+  test-kit/v2/assets/products/TK2-EXPAND-04/detail-material.jpg
+  ... (100 files total)
+
+=== sizes ===
+ 11M	test-kit/v2
+ 10M	test-kit/v2/assets/products
+116K	test-kit/v2/evidence
+
+=== key SHA-256 ===
+03de3dea66e3ecf2491a51e7a1dccb20ece4cf866939cb75ffb71aab2f604bb0  test-kit/v2/assets/products/manifest.json
+1b8434880f3cf2f7bcb25ade182b426f9d8043fbb01f1a09e95e5161fd6357b8  test-kit/v2/bin/testkit.mjs
+1db6899c32dd82a067e8814d7a146c98a6494ad2dfde426c07fab08f403aa8d4  test-kit/v2/lib/core.mjs
+adec4a9722e15f33f70a0f41df32004f64a3db7ce0f0f76e96ca39d2a6579e9e  test-kit/v2/lib/install.mjs
+78a3797cfdbdf3c69bdbf197b0d66e515307a650636dfa345a14d4f6c35d6e9e  test-kit/v2/lib/scenarios.mjs
+95b435b213c5646bb68e82a09f546bfee27737f65f8b160d541cd9b876b33219  test-kit/v2/lib/lifecycle.mjs
+f5299bbe51f614e6b6d5653dea339dd8a2d5a63a0aa97bc6daf5f3911735a903  test-kit/v2/tools/generate-product-images.py
+77e40434a5581e5df2f6ed36ad86e02ee85d14f635a5f931cd93538a99ef353e  scripts/v1/testkit-stack.sh
+c109066533a935234d323c83f22e9b08d7b9194042f5253fd1337e13ca429896  scripts/v1/testkit.compose.yml
+6342181cd8540fad2c1816a509a0b27923be9c9ee982a0aa7954309a77435647  docs/v1/TEST_KIT_V2.md
+2d7a934883caa0ca3e2c0904d4648d46ee4ab8ff2650ef5cbea388a8922d6310  docs/v1/TEST_KIT_V2_TEST_REPORT.md
+
+=== ensure no secrets/temp state in main repo deliverables ===
+(empty above = clean)
+
+=== image stats ===
+products: 10 images: 71 total bytes: 10440395
+dims: Counter({(1200, 1200): 71})
+angles/primary per product: {'TK2-URBAN-01': 8, 'TK2-TREK-02': 7, 'TK2-VOYAGE-03': 7, 'TK2-EXPAND-04': 7, 'TK2-MEET-05': 7, 'TK2-DUFFEL-06': 7, 'TK2-SLING-07': 7, 'TK2-ORGANIZER-08': 7, 'TK2-COOLER-09': 7, 'TK2-KIDS-10': 7}
+primary count: 10
+
+=== evidence secret scan (final) ===
+(empty = clean)
