@@ -27,7 +27,6 @@ import { FinanceBadge, financeErrorMessage, inputClass, usd } from '../v1Finance
 interface ItemDraft {
   skuId: string;
   quantity: string;
-  description: string;
 }
 
 interface CartonDraft {
@@ -51,6 +50,11 @@ export interface PackingEditorProps {
   scope?: V1FinanceScope;
   initial?: PackingDto | null;
   lines?: ReservationLineViewDto[];
+  /**
+   * Packing is frozen once a carton is saved as PACKED (backend locks the
+   * packing) or once goods were dispatched. Editing is view-only in that case.
+   */
+  locked?: boolean;
   onSaved?: (packing: PackingDto) => void;
 }
 
@@ -78,6 +82,7 @@ export const PackingEditor: React.FC<PackingEditorProps> = ({
   scope = 'admin',
   initial,
   lines = [],
+  locked = false,
   onSaved,
 }) => {
   const { t } = useInternalLanguage();
@@ -105,7 +110,6 @@ export const PackingEditor: React.FC<PackingEditorProps> = ({
         items: carton.items.map(item => ({
           skuId: item.skuId,
           quantity: String(item.quantity),
-          description: item.description ?? '',
         })),
       })),
     [initial]
@@ -194,7 +198,7 @@ export const PackingEditor: React.FC<PackingEditorProps> = ({
         netWeightKg: '',
         measuredWeightKg: '',
         shippingMarks: '',
-        items: [{ skuId: skuOptions[0]?.skuId ?? '', quantity: '', description: '' }],
+        items: [{ skuId: skuOptions[0]?.skuId ?? '', quantity: '' }],
       },
     ]);
   };
@@ -206,7 +210,7 @@ export const PackingEditor: React.FC<PackingEditorProps> = ({
   const addItem = (cartonIndex: number) => {
     setCartons(prev =>
       prev.map((carton, i) =>
-        i === cartonIndex ? { ...carton, items: [...carton.items, { skuId: skuOptions[0]?.skuId ?? '', quantity: '', description: '' }] } : carton
+        i === cartonIndex ? { ...carton, items: [...carton.items, { skuId: skuOptions[0]?.skuId ?? '', quantity: '' }] } : carton
       )
     );
   };
@@ -270,7 +274,7 @@ export const PackingEditor: React.FC<PackingEditorProps> = ({
   };
 
   const save = async () => {
-    if (busy) return;
+    if (busy || locked) return;
     setError('');
     setNotice('');
     const validation = validate();
@@ -292,10 +296,10 @@ export const PackingEditor: React.FC<PackingEditorProps> = ({
       shippingMarks: carton.shippingMarks.trim(),
       items: carton.items
         .filter(item => item.skuId && Number(item.quantity) > 0)
+        // 013 has no per-item description/measured-weight columns; only SKU + quantity persist.
         .map(item => ({
           skuId: item.skuId,
           quantity: Math.trunc(Number(item.quantity)),
-          ...(item.description.trim() ? { description: item.description.trim() } : {}),
         })),
     }));
     setBusy(true);
@@ -313,13 +317,21 @@ export const PackingEditor: React.FC<PackingEditorProps> = ({
 
   return (
     <div data-testid="packing-editor" className="space-y-3">
+      {locked && (
+        <InlineAlert tone="warning" testId="packing-locked-note">
+          {t(
+            'Packing is locked: a carton was saved as PACKED, goods were dispatched, or an issued document uses this packing. Saving further changes is disabled; use an inventory correction or a new document version instead of rewriting packing facts.',
+            '装箱已锁定：已有箱保存为已装箱（PACKED）、货物已出库，或正式单据已使用该装箱。保存修改已禁用；如需变更请通过库存更正或新单据版本处理，不能改写已装箱事实。'
+          )}
+        </InlineAlert>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-xs font-bold">{t('Actual packing (cartons)', '实际装箱（箱）')}</h3>
           <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--muted)]">
             {t(
-              'Full / tail / mixed cartons; CBM = L × W × H (cm) / 1,000,000. Actual measured weight takes precedence in documents. Marking a carton PACKED requires dimensions and gross/net weights.',
-              '整箱/尾箱/混装；CBM = 长×宽×高（cm）/ 1,000,000；单据以实际称重优先。装箱标记为 PACKED 需填写尺寸与毛净重。'
+              'Full / tail / mixed cartons; CBM = L × W × H (cm) / 1,000,000. Actual measured weight takes precedence in documents. Marking a carton PACKED requires dimensions and gross/net weights and freezes the packing after saving.',
+              '整箱/尾箱/混装；CBM = 长×宽×高（cm）/ 1,000,000；单据以实际称重优先。装箱标记为 PACKED 需填写尺寸与毛净重，保存后装箱即锁定。'
             )}
           </p>
         </div>
@@ -458,7 +470,7 @@ export const PackingEditor: React.FC<PackingEditorProps> = ({
                 ) : (
                   <ul className="space-y-2">
                     {carton.items.map((item, itemIndex) => (
-                      <li key={`${carton.key}-item-${itemIndex}`} className="grid gap-2 rounded-xl border border-[var(--line)] bg-[var(--subtle-bg)]/40 p-2 sm:grid-cols-[minmax(0,1.6fr)_110px_minmax(0,1fr)_auto]">
+                      <li key={`${carton.key}-item-${itemIndex}`} className="grid gap-2 rounded-xl border border-[var(--line)] bg-[var(--subtle-bg)]/40 p-2 sm:grid-cols-[minmax(0,1.6fr)_110px_auto]">
                         <FormField id={`${cardId}-item-${itemIndex}-sku`} label={t('SKU', 'SKU')} required>
                           {skuOptions.length > 0 ? (
                             <select
@@ -480,7 +492,7 @@ export const PackingEditor: React.FC<PackingEditorProps> = ({
                               id={`${cardId}-item-${itemIndex}-sku`}
                               value={item.skuId}
                               onChange={event => updateItem(index, itemIndex, { skuId: event.target.value })}
-                              placeholder={t('SKU ID', 'SKU ID')}
+                              placeholder={t('SKU UUID', 'SKU UUID')}
                               className={inputClass}
                               data-testid={`packing-item-sku-${index}-${itemIndex}`}
                             />
@@ -496,15 +508,6 @@ export const PackingEditor: React.FC<PackingEditorProps> = ({
                             onChange={event => updateItem(index, itemIndex, { quantity: event.target.value })}
                             className={inputClass}
                             data-testid={`packing-item-qty-${index}-${itemIndex}`}
-                          />
-                        </FormField>
-                        <FormField id={`${cardId}-item-${itemIndex}-desc`} label={t('Note', '备注')}>
-                          <input
-                            id={`${cardId}-item-${itemIndex}-desc`}
-                            value={item.description}
-                            onChange={event => updateItem(index, itemIndex, { description: event.target.value })}
-                            className={inputClass}
-                            data-testid={`packing-item-desc-${index}-${itemIndex}`}
                           />
                         </FormField>
                         <div className="flex items-end">
@@ -545,19 +548,20 @@ export const PackingEditor: React.FC<PackingEditorProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-white p-3">
         <div className="text-[11px] leading-relaxed text-[var(--muted)]">
           {t(
-            'Saving replaces the draft carton set for this order. Packing freezes once goods are dispatched or a formal document is issued (409 packing_locked).',
-            '保存将替换本订单草稿箱集合；出库或正式单据出具后装箱会冻结（409 packing_locked）。'
+            'Saving replaces the carton set for this order. Packing freezes as soon as any carton is saved as PACKED, goods are dispatched, or a formal document is issued (409 packing_locked).',
+            '保存将替换本订单箱集合；任一箱保存为 PACKED、货物出库或正式单据出具后，装箱即冻结（409 packing_locked）。'
           )}
         </div>
         <button
           type="button"
           onClick={() => void save()}
-          disabled={busy}
+          disabled={busy || locked}
+          title={locked ? t('Packing is locked and cannot be saved.', '装箱已锁定，无法保存。') : undefined}
           className="fo-btn fo-btn-primary min-h-[42px] inline-flex items-center gap-1.5 disabled:opacity-50"
           data-testid="packing-save"
         >
           {busy ? <RefreshCw className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Box className="h-3.5 w-3.5" aria-hidden="true" />}
-          {t('Save packing', '保存装箱')}
+          {locked ? t('Packing locked', '装箱已锁定') : t('Save packing', '保存装箱')}
         </button>
       </div>
       {lines.length === 0 && (

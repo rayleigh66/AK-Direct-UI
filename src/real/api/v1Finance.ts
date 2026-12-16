@@ -744,7 +744,7 @@ function normalizeCarton(raw: unknown): CartonDto {
   };
 }
 
-function normalizePacking(raw: unknown): PackingDto {
+export function normalizePacking(raw: unknown): PackingDto {
   const source = rec(raw);
   const packing = source.packing && typeof source.packing === 'object' ? rec(source.packing) : source;
   const cartons = arr(packing.cartons).map(normalizeCarton);
@@ -760,7 +760,7 @@ function normalizePacking(raw: unknown): PackingDto {
   };
 }
 
-function normalizeOrderDocument(raw: unknown): OrderDocumentDto {
+export function normalizeOrderDocument(raw: unknown): OrderDocumentDto {
   const source = rec(raw);
   return {
     id: pickString(source, ['id', 'documentId']),
@@ -866,7 +866,13 @@ function normalizeEvidence(raw: unknown): DeliveryEvidenceDto {
     fileMimeType: pickNullableString(source, ['fileMimeType']),
     fileByteSize: pickOptNumber(source, ['fileByteSize']),
     fileSha256: pickNullableString(source, ['fileSha256']),
-    hasFile: pickBool(source, ['hasFile'], Boolean(pickOptString(source, ['fileStorageKey', 'fileSha256']))),
+    // Internal completion always requires a stored evidence file; the detail
+    // projection omits file metadata, so infer it from confirmedByType.
+    hasFile: pickBool(
+      source,
+      ['hasFile'],
+      Boolean(pickOptString(source, ['fileStorageKey', 'fileSha256'])) || pickString(source, ['confirmedByType']) === 'internal'
+    ),
     capturedAt: pickNullableString(source, ['capturedAt']),
     createdAt: pickString(source, ['createdAt']),
   };
@@ -969,7 +975,7 @@ export function normalizeOrderFulfillmentDetail(raw: unknown): OrderFulfillmentD
     reservationLines: linesRaw.map(normalizeReservationLine),
     dispatches: arr(source.dispatches).map(normalizeDispatch),
     packing,
-    documents: arr(source.documents ?? packing).length && !Array.isArray(source.documents) ? [] : arr(source.documents).map(normalizeOrderDocument),
+    documents: arr(source.documents).map(normalizeOrderDocument),
     logistics,
     logisticsHistory: arr(source.logisticsHistory ?? rec(source.logistics).history).map(normalizeLogisticsHistory),
     deliveryEvidence: arr(source.deliveryEvidence ?? source.deliveryEvidenceList ?? source.evidence).map(normalizeEvidence),
@@ -1062,6 +1068,7 @@ function normalizeStatsRow(raw: unknown): AfterSalesStatsRowDto {
     issueType: pickOptString(source, ['issueType']),
     salesUserId: pickOptString(source, ['salesUserId']),
     salesUserName: pickOptString(source, ['salesUserName', 'salesName']),
+    liabilityStatus: pickOptString(source, ['liabilityStatus']),
     liabilityOwnerType: pickOptString(source, ['liabilityOwnerType']),
     date: pickOptString(source, ['date', 'period']),
     caseCount: pickOptNumber(source, ['caseCount']),
@@ -1224,7 +1231,9 @@ export function normalizeCustomerTimeline(raw: unknown): CustomerTimelineDto {
 }
 
 export function normalizeCustomerDocuments(raw: unknown): CustomerDocumentDto[] {
-  return arr(raw ?? rec(raw).documents).map(item => {
+  // Backend envelopes: `{ documents: [...] }` (also tolerate a bare array).
+  const list = Array.isArray(raw) ? raw : arr(rec(raw).documents ?? rec(raw).items);
+  return list.map(item => {
     const source = rec(item);
     return {
       id: pickString(source, ['id', 'documentId']),
@@ -1269,7 +1278,9 @@ export function normalizeCustomerLogistics(raw: unknown): CustomerLogisticsDto {
 }
 
 export function normalizeCustomerAfterSales(raw: unknown): CustomerAfterSalesCaseDto[] {
-  return arr(raw ?? rec(raw).cases).map(item => {
+  // Backend envelope: `{ cases: [...] }` (also tolerate a bare array).
+  const list = Array.isArray(raw) ? raw : arr(rec(raw).cases ?? rec(raw).afterSalesCases ?? rec(raw).items);
+  return list.map(item => {
     const source = rec(item);
     return {
       id: pickString(source, ['id', 'caseId']),
@@ -1960,6 +1971,41 @@ export async function listFulfillmentQueue(query: FulfillmentQueueQuery = {}): P
   }
 }
 
+/**
+ * Recent orders from the legacy order lists (`GET /api/admin/orders` or
+ * `/api/sales/orders`). The dispatch queue only lists CONFIRMED orders, but
+ * logistics updates, delivery-with-evidence and new document versions are also
+ * needed after shipment, so the documents/logistics workbench tabs merge these
+ * rows in (the order detail panel loads full V1 fulfilment state on demand).
+ */
+export async function listRecentOrdersForFulfillment(scope: FinanceScope = 'admin'): Promise<FulfillmentQueueRowDto[]> {
+  const path = scope === 'sales' ? '/api/sales/orders' : '/api/admin/orders';
+  try {
+    const body = await apiJson<unknown>('GET', path);
+    return listFrom(body, ['orders', 'items'])
+      .map(raw => {
+        const source = rec(raw);
+        const company = rec(source.company);
+        const orderId = pickString(source, ['id', 'orderId']);
+        if (!orderId) return null;
+        return {
+          orderId,
+          orderNo: pickString(source, ['orderNo'], orderId),
+          companyId: pickOptString(company, ['id']) ?? pickOptString(source, ['companyId']),
+          companyName: pickOptString(company, ['shortName', 'name']) ?? pickOptString(source, ['companyName']),
+          customerName: pickOptString(source, ['submittedByUsername']),
+          status: pickOptString(source, ['status']),
+          promisedShipDate: pickNullableString(source, ['promisedShipDate', 'expectedShipDate']),
+          expectedShipDate: pickNullableString(source, ['expectedShipDate']),
+          orderTotalCents: pickOptNumber(source, ['finalTotalCents', 'referenceTotalCents']),
+        } as FulfillmentQueueRowDto;
+      })
+      .filter((row): row is FulfillmentQueueRowDto => row !== null);
+  } catch {
+    return [];
+  }
+}
+
 export async function getOrderFulfillment(
   orderId: string,
   scope: FinanceScope = 'admin'
@@ -2636,7 +2682,29 @@ export interface SalesUserOptionDto {
  * viewer lacks `companies.manage`, falls back to the distinct companies
  * visible in the finance reconciliation scope.
  */
+async function companiesFromOrders(path: string): Promise<CompanyOptionDto[]> {
+  try {
+    const body = await apiJson<unknown>('GET', path);
+    const map = new Map<string, CompanyOptionDto>();
+    for (const item of listFrom(body, ['orders', 'items'])) {
+      const order = rec(item);
+      const company = rec(order.company);
+      const id = pickString(company, ['id']) || pickString(order, ['companyId']);
+      if (!id || map.has(id)) continue;
+      map.set(id, {
+        id,
+        name: pickString(company, ['shortName', 'name', 'nameEn'], pickString(order, ['companyName'], id)),
+        code: pickOptString(company, ['customerCode', 'code']) ?? pickOptString(order, ['customerCode']),
+      });
+    }
+    return [...map.values()];
+  } catch {
+    return [];
+  }
+}
+
 export async function listCompanyOptions(): Promise<CompanyOptionDto[]> {
+  // 1) Admin company master (requires companies.manage).
   try {
     const body = await apiJson<unknown>('GET', '/api/admin/companies');
     const companies = listFrom(body, ['companies', 'items']).map(item => {
@@ -2649,8 +2717,15 @@ export async function listCompanyOptions(): Promise<CompanyOptionDto[]> {
     });
     if (companies.length) return companies;
   } catch {
-    /* fall through to reconciliation scope */
+    /* fall through */
   }
+  // 2) Manager/admin order scope: derive companies from visible orders
+  //    (orders.read_all / sales.read_all), then sales scope (assigned orders).
+  const fromAdminOrders = await companiesFromOrders('/api/admin/orders');
+  if (fromAdminOrders.length) return fromAdminOrders;
+  const fromSalesOrders = await companiesFromOrders('/api/sales/orders');
+  if (fromSalesOrders.length) return fromSalesOrders;
+  // 3) Finance reconciliation scope (finance.read).
   try {
     const recon = await getReconciliation({});
     const map = new Map<string, CompanyOptionDto>();

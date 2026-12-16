@@ -49,6 +49,7 @@ export const AFTER_SALES_VIEW_PERMISSIONS: string[] = [
   'after_sales.read',
   'analytics.read',
   'orders.read_all',
+  'sales.read_all',
   'sales.read_assigned',
 ];
 
@@ -80,10 +81,19 @@ interface DraftLine {
 const AfterSalesView: React.FC<AfterSalesViewProps> = ({ can, scope = 'admin', initialTab = 'cases' }) => {
   const { t } = useInternalLanguage();
   const readScope: V1FinanceScope = scope === 'sales' ? 'sales' : 'admin';
-  const canRegister = can('after_sales.register') || can('orders.read_all');
-  const canConfirm = can('after_sales.liability.confirm') || can('orders.read_all');
-  const canRead = canRegister || canConfirm || can('after_sales.read') || can('sales.read_assigned');
-  const canStats = can('analytics.read') || can('orders.read_all') || can('after_sales.read') || can('after_sales.liability.confirm');
+  // Writes require their dedicated permission; reads mirror backend
+  // AFTER_SALES_READ_PERMISSIONS (plus legacy sales.read_assigned).
+  const canRegister = can('after_sales.register');
+  const canConfirm = can('after_sales.liability.confirm');
+  const canRead =
+    canRegister ||
+    canConfirm ||
+    can('after_sales.read') ||
+    can('orders.read_all') ||
+    can('sales.read_all') ||
+    can('sales.read_assigned') ||
+    can('analytics.read');
+  const canStats = can('analytics.read') || can('orders.read_all') || can('sales.read_all') || can('after_sales.read') || canConfirm;
 
   const [tab, setTab] = useState<'cases' | 'stats'>(initialTab);
   const [notice, setNotice] = useState('');
@@ -282,7 +292,15 @@ const AfterSalesView: React.FC<AfterSalesViewProps> = ({ can, scope = 'admin', i
               {(rows ?? []).map((row, index) => (
                 <tr key={row.key ?? row.skuId ?? row.issueType ?? row.salesUserId ?? row.date ?? index}>
                   <td className="font-semibold">
-                    {row.skuCode ?? row.salesUserName ?? row.issueType ?? row.liabilityOwnerType ?? row.date ?? row.label ?? row.key ?? '—'}
+                    {row.skuCode ??
+                      row.salesUserName ??
+                      row.issueType ??
+                      row.liabilityOwnerType ??
+                      row.liabilityStatus ??
+                      row.date ??
+                      row.label ??
+                      row.key ??
+                      '—'}
                     {row.productCode ? <span className="ml-1 text-[var(--muted)]">· {row.productCode}</span> : null}
                   </td>
                   <td className="text-right tabular-nums">{row.caseCount ?? '—'}</td>

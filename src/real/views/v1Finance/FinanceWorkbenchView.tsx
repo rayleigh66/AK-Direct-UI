@@ -946,13 +946,16 @@ const RefundsPanel: React.FC<{
   const canRead = can('finance.read');
   const state = useAsyncData(async () => {
     const safe = <T,>(promise: Promise<T>, fallback: T) => promise.catch(() => fallback);
+    const canRequest = can('finance.refund.request');
     const [refunds, accounts, recon] = await Promise.all([
-      listRefunds({}).catch(() => null as RefundRequestDto[] | null),
+      // Listing refunds requires finance.read; a requester-only user may still
+      // submit a new request (caps are validated server-side).
+      canRead ? listRefunds({}).catch(() => null as RefundRequestDto[] | null) : Promise.resolve(null),
       can('finance.refund.execute') ? safe(listBankAccounts(), [] as BankAccountDto[]) : Promise.resolve([] as BankAccountDto[]),
       canRead ? safe(getReconciliation({}), null as Awaited<ReturnType<typeof getReconciliation>> | null) : Promise.resolve(null),
     ]);
-    if (refunds === null) throw new Error('Refund list failed.');
-    return { refunds, accounts, orderOptions: recon ? optionsFromRows(recon.rows) : [] };
+    if (refunds === null && !canRequest) throw new Error('Refund list failed.');
+    return { refunds: refunds ?? [], listFailed: refunds === null, accounts, orderOptions: recon ? optionsFromRows(recon.rows) : [] };
   }, [canRead]);
 
   const [statusFilter, setStatusFilter] = useState('');
@@ -1038,6 +1041,14 @@ const RefundsPanel: React.FC<{
         </InlineAlert>
       )}
       {state.error ? <PanelError error={state.error} onRetry={state.reload} testId="finance-refunds-error" /> : null}
+      {state.data?.listFailed && (
+        <InlineAlert tone="info" testId="finance-refunds-list-limited">
+          {t(
+            'Listing refund requests requires finance.read. You can still submit a new refund request; when no order list is available, open the order in Orders and request the refund from its Finance panel.',
+            '查看退款申请列表需要 finance.read 权限；你仍可提交新的退款申请；若无法选择订单，请从订单列表打开订单，在其财务面板中申请退款。'
+          )}
+        </InlineAlert>
+      )}
 
       <SectionCard
         title={t('Refund requests', '退款申请与实退')}
@@ -1075,16 +1086,22 @@ const RefundsPanel: React.FC<{
             '批准需管理员 refund.approve 权限 + 再次认证；执行需 refund.execute + 再次认证。商品退款按实际退款日写负向采购/业绩；超付退款不冲减台账；退款不自动变更库存。'
           )}
         </InlineAlert>
-        <DataTable
-          columns={columns}
-          rows={filtered}
-          rowKey={refund => refund.id}
-          caption={t('Refund list', '退款列表')}
-          loading={state.loading && !state.data}
-          loadingLabel={t('Loading refunds…', '正在加载退款申请…')}
-          empty={<EmptyState title={statusFilter ? t('No refunds match the filter.', '没有符合筛选条件的退款。') : t('No refund requests yet.', '暂无退款申请。')} testId="finance-refunds-empty" />}
-          testId="finance-refunds-table"
-        />
+        {state.data?.listFailed ? (
+          <EmptyBlock testId="finance-refunds-list-hidden">
+            {t('Refund history is hidden without finance.read; the request form is still available above.', '未持有 finance.read 时不显示退款历史；上方仍可提交退款申请。')}
+          </EmptyBlock>
+        ) : (
+          <DataTable
+            columns={columns}
+            rows={filtered}
+            rowKey={refund => refund.id}
+            caption={t('Refund list', '退款列表')}
+            loading={state.loading && !state.data}
+            loadingLabel={t('Loading refunds…', '正在加载退款申请…')}
+            empty={<EmptyState title={statusFilter ? t('No refunds match the filter.', '没有符合筛选条件的退款。') : t('No refund requests yet.', '暂无退款申请。')} testId="finance-refunds-empty" />}
+            testId="finance-refunds-table"
+          />
+        )}
       </SectionCard>
 
       {requestOpen && (

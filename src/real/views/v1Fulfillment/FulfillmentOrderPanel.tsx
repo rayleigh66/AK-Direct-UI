@@ -73,6 +73,9 @@ export interface FulfillmentOrderPanelProps {
   onChanged?: () => void;
 }
 
+// Mirrors backend FULFILLMENT_READ_PERMISSIONS (routes.ts) so any viewer who
+// may read the order detail sees the panel; write actions stay gated by their
+// dedicated permission below.
 const FULFILLMENT_PERMISSIONS = [
   'fulfillment.dispatch',
   'fulfillment.pack',
@@ -80,10 +83,15 @@ const FULFILLMENT_PERMISSIONS = [
   'fulfillment.logistics.write',
   'fulfillment.template.manage',
   'fulfillment.defaults.manage',
-  'orders.read_all',
-  'sales.read_assigned',
-  'inventory.correction.request',
   'after_sales.register',
+  'after_sales.liability.confirm',
+  'inventory.correction.request',
+  'inventory.correction.approve',
+  'inventory.correction.execute',
+  'orders.read_all',
+  'sales.read_all',
+  'sales.read_assigned',
+  'orders.operate_on_behalf',
 ];
 
 /* -------------------------------------------------------------------------- */
@@ -659,9 +667,10 @@ export const FulfillmentOrderPanel: React.FC<FulfillmentOrderPanelProps> = ({ or
   const remainingLines = detail.reservationLines.filter(line => line.remainingQuantity > 0);
   const warehouses = [...new Set(detail.reservationLines.map(line => line.warehouseCode ?? line.warehouseId))];
   const dispatchedWarehouses = new Set(detail.dispatches.filter(dispatch => dispatch.status === 'POSTED').map(dispatch => dispatch.warehouseCode ?? dispatch.warehouseId));
-  const canDispatch = can('fulfillment.dispatch') || can('orders.read_all');
-  const canPack = can('fulfillment.pack') || can('orders.read_all');
-  const canLogistics = can('fulfillment.logistics.write') || can('orders.read_all');
+  // Writes require their dedicated backend permission (orders.read_all is read-only).
+  const canDispatch = can('fulfillment.dispatch');
+  const canPack = can('fulfillment.pack');
+  const canLogistics = can('fulfillment.logistics.write');
   const shipped = detail.status === 'SHIPPED' || detail.fulfillmentState === 'DISPATCHED' || detail.fulfillmentState === 'DELIVERED' || detail.fulfillmentState === 'COMPLETED';
   const completed = detail.status === 'COMPLETED' || detail.fulfillmentState === 'COMPLETED';
   const docsReadyForDispatch =
@@ -730,7 +739,9 @@ export const FulfillmentOrderPanel: React.FC<FulfillmentOrderPanelProps> = ({ or
           {detail.riskState && <FinanceBadge kind="risk" value={detail.riskState} />}
           {detail.inventoryState && <FinanceBadge kind="inventory" value={detail.inventoryState} />}
           {detail.fulfillmentState && <FinanceBadge kind="fulfillment" value={detail.fulfillmentState} />}
-          {detail.customerName && <span className="text-[11px] text-[var(--muted)]">{detail.customerName}</span>}
+          {(detail.companyName ?? detail.customerName) && (
+            <span className="text-[11px] text-[var(--muted)]">{detail.companyName ?? detail.customerName}</span>
+          )}
         </div>
 
         <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
@@ -871,8 +882,8 @@ export const FulfillmentOrderPanel: React.FC<FulfillmentOrderPanelProps> = ({ or
       <SectionCard
         title={t('Packing & cartons', '装箱与箱规')}
         description={t(
-          'Whole/tail/mixed cartons, dimensions, gross/net/actual weight and CBM (L×W×H cm / 1,000,000). Actual packing never writes back to product packaging defaults; issued documents freeze a snapshot.',
-          '整箱/尾箱/混装、尺寸、毛/净重/实际称重与 CBM（长×宽×高 cm / 1,000,000）；实际装箱不反写产品包装默认值；正式单据冻结快照。'
+          'Whole/tail/mixed cartons, dimensions, gross/net/actual weight and CBM (L×W×H cm / 1,000,000). Actual packing never writes back to product packaging defaults; saving any carton as PACKED, dispatch or an issued document locks the packing.',
+          '整箱/尾箱/混装、尺寸、毛/净重/实际称重与 CBM（长×宽×高 cm / 1,000,000）；实际装箱不反写产品包装默认值；任一箱保存为 PACKED、出库或正式单据出具后装箱锁定。'
         )}
         actions={
           canPack ? (
@@ -897,7 +908,7 @@ export const FulfillmentOrderPanel: React.FC<FulfillmentOrderPanelProps> = ({ or
           <div className="mt-3">
             {packingLocked && (
               <InlineAlert tone="warning" className="mb-2">
-                {t('Packing is locked because goods were dispatched or an issued document uses it. A correction or new version is required; the editor may be rejected with 409 packing_locked.', '因已出库或已用于正式单据，装箱已锁定；需通过更正或新版本处理，编辑保存可能返回 409 packing_locked。')}
+                {t('Packing is locked because a carton was saved as PACKED, goods were dispatched, or an issued document uses it. The editor is view-only; corrections or a new document version are required instead of rewriting packing facts.', '因已有箱保存为 PACKED、已出库或已用于正式单据，装箱已锁定；当前仅可查看，变更需通过更正或新单据版本处理，不能改写已装箱事实。')}
               </InlineAlert>
             )}
             <PackingEditor
@@ -905,6 +916,7 @@ export const FulfillmentOrderPanel: React.FC<FulfillmentOrderPanelProps> = ({ or
               scope={readScope}
               initial={detail.packing}
               lines={detail.reservationLines}
+              locked={packingLocked}
               onSaved={() => {
                 setNotice(t('Packing saved.', '装箱已保存。'));
                 state.reload();

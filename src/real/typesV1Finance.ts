@@ -923,6 +923,7 @@ export interface AfterSalesStatsRowDto {
   issueType?: IssueType | string;
   salesUserId?: string;
   salesUserName?: string;
+  liabilityStatus?: LiabilityStatus | string;
   liabilityOwnerType?: LiabilityOwnerType | string;
   date?: string;
   caseCount?: number;

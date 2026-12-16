@@ -149,9 +149,21 @@ type PendingAction =
 export const DocumentsOrderPanel: React.FC<DocumentsOrderPanelProps> = ({ orderId, scope = 'admin', can, onChanged }) => {
   const { t } = useInternalLanguage();
   const customerMode = scope === 'customer';
-  const canRead = can('finance.read') || can('orders.read_all') || can('fulfillment.document.write') || can('fulfillment.pack') || can('fulfillment.dispatch') || can('sales.read_assigned');
-  const canWrite = can('fulfillment.document.write') || can('orders.read_all');
-  const canDownload = canWrite || can('finance.read') || can('fulfillment.pack') || can('fulfillment.dispatch');
+  // Read gate mirrors backend FULFILLMENT_READ_PERMISSIONS; writes/downloads
+  // require fulfillment.document.write (or orders.read_all for internal download).
+  const canRead =
+    can('fulfillment.document.write') ||
+    can('fulfillment.dispatch') ||
+    can('fulfillment.pack') ||
+    can('fulfillment.logistics.write') ||
+    can('fulfillment.template.manage') ||
+    can('fulfillment.defaults.manage') ||
+    can('orders.read_all') ||
+    can('sales.read_all') ||
+    can('sales.read_assigned') ||
+    can('orders.operate_on_behalf');
+  const canWrite = can('fulfillment.document.write');
+  const canDownload = canWrite || can('orders.read_all') || can('fulfillment.dispatch') || can('fulfillment.pack') || can('fulfillment.logistics.write');
 
   const state = useAsyncData(async () => {
     const [documents, detail, templates] = await Promise.all([

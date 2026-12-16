@@ -44,6 +44,7 @@ vi.mock('../src/real/api/v1Finance', async importOriginal => {
     decideAfterSalesLiability: vi.fn(),
     updateAfterSalesStatus: vi.fn(),
     listFulfillmentQueue: vi.fn(),
+    listRecentOrdersForFulfillment: vi.fn(),
     createCorrection: vi.fn(),
     decideCorrection: vi.fn(),
     executeCorrection: vi.fn(),
@@ -194,6 +195,7 @@ beforeEach(() => {
       dispatchedWarehouseCount: 0,
     } as FulfillmentQueueRowDto,
   ]);
+  vi.mocked(api.listRecentOrdersForFulfillment).mockResolvedValue([]);
   vi.mocked(api.listInventoryPickerRows).mockResolvedValue([
     { skuId: 'sku-1', skuCode: 'SKU-A', productCode: 'P-001', colorName: 'Black', warehouseId: 'wh-1', warehouseCode: 'WH-A', warehouseName: 'Shanghai', onHand: 500, reserved: 200, available: 300 },
   ]);
@@ -599,5 +601,131 @@ describe('FulfillmentWorkbenchView · permissions & tabs', () => {
     expect(screen.queryByTestId('fulfillment-subtab-documents')).toBeNull();
     expect(await screen.findByTestId('corrections-panel')).toBeTruthy();
     expect(api.listFulfillmentQueue).not.toHaveBeenCalled();
+  });
+});
+
+describe('Packing lock & backend-alignment UI behaviours', () => {
+  it('treats PACKED / dispatched packing as locked: shows the lock note and disables saving', async () => {
+    vi.mocked(api.getOrderFulfillment).mockResolvedValue(
+      detail({
+        packing: {
+          locked: true,
+          cartons: [
+            {
+              id: 'carton-1',
+              cartonNo: 'C1',
+              cartonType: 'FULL',
+              status: 'PACKED',
+              lengthCm: 60,
+              widthCm: 40,
+              heightCm: 40,
+              grossWeightKg: 12,
+              netWeightKg: 10,
+              measuredWeightKg: null,
+              cbm: 0.096,
+              shippingMarks: '',
+              items: [{ id: 'item-1', skuId: 'sku-1', skuCode: 'SKU-A', quantity: 10 }],
+            },
+          ],
+        },
+      })
+    );
+    renderWithProviders(<FulfillmentOrderPanel orderId="order-1" scope="admin" can={canAll} />);
+    await screen.findByTestId('fulfillment-order-panel');
+    fireEvent.click(screen.getByTestId('fulfillment-packing-open'));
+    expect(await screen.findByTestId('packing-locked-note')).toBeTruthy();
+    const save = screen.getByTestId('packing-save') as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    expect(save.textContent).toContain('Packing locked');
+  });
+
+  it('shows an executed correction (status APPROVED + executedAt) as Executed with no further execute action', async () => {
+    vi.mocked(api.listCorrections).mockResolvedValue([
+      {
+        id: 'corr-done',
+        requestType: 'DISPATCH_ERROR',
+        orderId: 'order-1',
+        orderNo: 'OD2612000001',
+        reason: 'Wrong warehouse',
+        status: 'APPROVED',
+        executedAt: '2026-12-15T10:00:00.000Z',
+        executedByLabel: 'warehouse1',
+        requestedByLabel: 'sales1',
+        requestedAt: '2026-12-15T08:00:00.000Z',
+        lines: [
+          {
+            id: 'line-1',
+            lineNumber: 1,
+            skuId: 'sku-1',
+            skuCode: 'SKU-A',
+            warehouseId: 'wh-1',
+            warehouseCode: 'WH-A',
+            lineKind: 'REVERSE_DISPATCH',
+            quantity: 5,
+            deltaOnHand: 5,
+            deltaReserved: 5,
+            referenceDispatchLineId: 'dl-1',
+          },
+        ],
+      },
+    ]);
+    renderWithProviders(<CorrectionsPanel can={canAll} />);
+    const table = await screen.findByTestId('corrections-table');
+    expect(within(table).getByText('Executed')).toBeTruthy();
+    expect(screen.queryByTestId('correction-execute-corr-done')).toBeNull();
+  });
+
+  it('activates required-document rules when saving the matrix (backend enforces only active=true)', async () => {
+    vi.mocked(api.saveDocumentRules).mockResolvedValue([]);
+    renderWithProviders(<FulfillmentWorkbenchView can={canAll} initialTab="documents" />);
+    const rule = await screen.findByTestId('doc-rule-Sea-CI');
+    fireEvent.click(rule);
+    fireEvent.click(screen.getByTestId('doc-rules-save'));
+    await waitFor(() => expect(api.saveDocumentRules).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveDocumentRules).mock.calls[0][0];
+    expect(payload).toHaveLength(15);
+    expect(payload.every(item => item.active === true)).toBe(true);
+    expect(payload.find(item => item.shippingMethod === 'Sea' && item.docType === 'CI')).toMatchObject({ required: true, active: true });
+    expect(payload.find(item => item.shippingMethod === 'Sea' && item.docType === 'PI')).toMatchObject({ required: false, active: true });
+  });
+});
+
+describe('Logistics tab includes shipped orders (delivery completion with evidence)', () => {
+  it('merges recent shipped orders into the queue and exposes evidence-based delivery completion', async () => {
+    vi.mocked(api.listRecentOrdersForFulfillment).mockResolvedValue([
+      { orderId: 'order-2', orderNo: 'OD2612000002', companyName: 'Beta Ltd', status: 'SHIPPED', expectedShipDate: '2026-12-18' },
+    ]);
+    vi.mocked(api.getOrderFulfillment).mockResolvedValue(
+      detail({
+        orderId: 'order-2',
+        orderNo: 'OD2612000002',
+        companyName: 'Beta Ltd',
+        status: 'SHIPPED',
+        inventoryState: 'EXHAUSTED',
+        fulfillmentState: 'DISPATCHED',
+        shippedAt: '2026-12-19T08:00:00.000Z',
+        reservationLines: [
+          {
+            id: 'rl-2',
+            reservationLineId: 'rl-2',
+            skuId: 'sku-1',
+            skuCode: 'SKU-A',
+            warehouseId: 'wh-1',
+            warehouseCode: 'WH-A',
+            reservedQuantity: 200,
+            dispatchedQuantity: 200,
+            remainingQuantity: 0,
+            unitPriceCents: 500,
+          },
+        ],
+      })
+    );
+    renderWithProviders(<FulfillmentWorkbenchView can={canAll} initialTab="logistics" />);
+    const queue = await screen.findByTestId('fulfillment-queue-table');
+    expect(within(queue).getByText('OD2612000002')).toBeTruthy();
+    expect(api.listRecentOrdersForFulfillment).toHaveBeenCalledWith('admin');
+    fireEvent.click(screen.getByTestId('fulfillment-queue-select-order-2'));
+    expect(await screen.findByTestId('fulfillment-order-panel')).toBeTruthy();
+    expect(await screen.findByTestId('fulfillment-delivery-open')).toBeTruthy();
   });
 });

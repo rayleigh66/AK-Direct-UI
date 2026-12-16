@@ -113,3 +113,58 @@ UAT 工具初验基于 562397d 加 scripts/v1，构建指纹 b5e6e1937b1dc40f57e
 | P02.2 真实浏览器 | QA `akdv1-p022-qa` 隔离栈，旧镜像 `6ee3c81`，迁移 001–009 | **49 项：40 通过 + 9 视口跳过 + 0 非预期失败**；10 个 `test.fail` 复现 5 个已知缺陷；详见上方 QA 章节；AT-I18N-01/03 仍部分通过，缺陷由 task-15 修复后复测 |
 
 说明：截至本节记录时，P03–P38 后端/前端模块仍在集成中；`npm run api:test` 与集成测试在最终合并提交上重新全量执行，结果见后续“最终回归”章节与 PR 说明。未执行真实企业微信/邮件/WS、异地备份、目标服务器压测、真实设备、生产部署或 Owner 验收。
+
+## 集成回归 39d6785（P09 2FA / P08 Drawer / P02.2 收口 / P03–P38 基线，QA 2026-12-15）
+
+本节记录 QA 在集成提交 `39d6785` 上重建隔离栈后的真实浏览器与隔离测试库回归；只追加，不修改历史。审计范围：P09 真实 2FA、P02.2 四语言收口、P08 统一 Drawer、P03–P08 发布条件与基础链路；财务/履约/经营新 UI 工作流未纳入本轮 Real 浏览器覆盖（见“未运行/缺口”）。
+
+### 环境与构建
+
+- **构建快照**：clean git worktree 固定在 `39d6785`（避免混入当时未提交的 2 个前端文件）；镜像 `akdv1-p022-qa-{web,api,migrate}:39d6785`，源码 `HEAD 39d6785 (clean)`。重建仅作用于本项目 `akdv1-p022-qa`：先 `docker compose down`（**不带 `-v`**），卷保留并原地升级；`/api/health`、`/api/ready` 通过，匿名 session 401，`schema_migrations` 与 14 个 SQL 文件 SHA-256 一致（`migrate`: 5 applied / 9 skipped）。8087、8088、18889、55489 未触碰。
+- **本机 HTTP 与 P37 Cookie 守卫**：`apps/api/src/config/env.ts:95-96` 在 `NODE_ENV=production` 时拒绝 `COOKIE_SECURE=false`，而本机 QA/UAT 为 `127.0.0.1` HTTP。QA 在 `scripts/v1/qa.compose.yml` 仅对 api 覆盖 `NODE_ENV: development`（仍强制 `SECURITY_ENCRYPTION_KEY`、真实 TOTP、`VITE_REAL_AUTH=true` 构建；生产 overlay/基础 compose 仍 `NODE_ENV=production`+`COOKIE_SECURE=true`）。**新 UAT 栈**（`uat.py` 的 production + `COOKIE_SECURE=false`、`uat.compose.yml` 不在 QA 写域）会遇到同一启动失败，已报 Lead，需 UAT 侧明确本机 HTTP 模式或改 HTTPS；8088 旧栈/旧 env 未动。
+- **P09 真实 2FA 种子**：`scripts/v1/qa-e2e.sh` 经真实 `/api/auth/mfa/enroll/start` → RFC 6238 TOTP → `enroll/verify` 注册 admin/sales/business_admin，写入 0600 状态文件（`TMPDIR` 下，路径写入 accounts 文件）；另建未绑定 `REAL_E2E_FRESH_ADMIN_*`（must-change）；captured `REAL_E2E_ADMIN_COOKIE/CSRF` 供 P02.2 夹具复用真实会话。`internalAuth.ts`/`mfaState.ts` 处理 enroll/challenge/recovery/首登提醒与严格单调防重放（同账户每 30s 窗口最多 2 次、自动用 +1 步或等下一窗口）。
+- **测试库**：`qa-testdb.sh run` 使用独立测试 PG `127.0.0.1:55491`（`aoking_direct_test`/`aoking_test`，独立卷），不触碰 Real 库 55490 或 55433/55489。
+
+### 实际命令与结果
+
+| 命令 | 实际结果 |
+|---|---|
+| clean `39d6785`：`scripts/v1/qa-stack.sh up` | **通过**：构建 `39d6785`、db/api/web healthy、migrate exit 0、14 迁移校验匹配、18090/55490、health/ready/401/Real bundle |
+| `scripts/v1/qa-e2e.sh --seed-only` | **通过**：3 个内部账户真实 TOTP 绑定成功、fresh admin 创建、companies/客户/订单公司/buyer 授权与 accounts/state 文件生成 |
+| `scripts/v1/qa-e2e.sh tests/e2e-real/real-p09-mfa.spec.ts` | **1 通过 / 1 跳过**（desktop 通过；mobile 因每轮仅 1 个 fresh 账户跳过） |
+| `scripts/v1/qa-e2e.sh tests/e2e-real/real-catalog.spec.ts` | 修正夹具后 **2 通过**（desktop 8.9s、mobile 18.8s；首次失败为 `getByText('PRIMARY')` 与新增 PublishChecklist 文案 strict 冲突，改 `{exact:true}` 并更新 SKU 绑图后的相册断言） |
+| `scripts/v1/qa-e2e.sh tests/e2e-real/real-orders.spec.ts` | **2 通过**（P08 客户 Drawer、SKU 绑图、2FA 管理员/销售登录；含 TOTP 等待） |
+| `scripts/v1/qa-e2e.sh tests/e2e-real/real-p022-gaps.spec.ts` | 5 个已修缺陷 **全部通过**（桌面+移动）；新增“确认弹窗 reference total”`test.fail` 按预期失败；mobile 该新增用例跳过 |
+| `scripts/v1/qa-e2e.sh` 全量（53 项，14.1m） | **41 通过 + 11 跳过 + 1 失败**；唯一失败 `round2-admin.spec.ts:83`：新 URL 深链接在刷新后恢复 `?tab=tiers`，旧断言仍期待回到 Products。已在 spec 修正（先断言 tiers 恢复，再点击 Products 继续网格/列表断言）；`--project=real-desktop-1440` 复跑 **2 通过**（10.1s）。即修正后有效结果 **42 通过 + 11 跳过 + 0 非预期失败**（含 1 个 `test.fail` 预期失败） |
+| `npm run lint` | **通过** |
+| `npm test` | **54 文件 / 758 测试通过** |
+| `npm run api:lint` | **通过** |
+| `npm run api:test` | **19 文件 / 426 测试通过** |
+| `scripts/v1/qa-testdb.sh run`（55491） | **16 文件 / 194 测试通过**（0 失败；含 p09Security 11、p10Rbac 3、p11Orders 2、finance、catalogV1、pricingV1、notifications 等） |
+
+全量 14.1m 主要来自真实 TOTP 防重放：同一内部账户 30s 内第 3 次登录需等下一时间窗；属 P09 安全设计，非缺陷。`--seed-only` 后单独跑指定 spec 更快（P09 MFA 3.3s、核心 P02.2/P08 约 30s–2min）。全量运行期间共享工作树 HEAD 前进到 `43db468`（P12–P29 后续提交），本轮 E2E 栈仍为 `39d6785`；最新提交需再次 `qa-stack.sh up` 重建后复测。
+
+### 通过覆盖
+
+- **P09 真实 2FA（`real-p09-mfa.spec.ts`）**：fresh 内部管理员密码 → `real-auth-mfa-enroll`（一次性 secret 真算 TOTP 验证）→ `recovery-codes-panel` 10 码格式/唯一、未勾选禁用、勾选后继续 → 首登改密提醒（已验证 2FA，提示 12 位）→ 跳过 → workspace；错误 TOTP 被拒 → 正确 TOTP 通过；恢复码登录成功 → 同一恢复码复用被拒。无固定码/后门/测试绕过。既有全部内部登录（admin/sales/business_admin，桌面+移动）改为真实 TOTP challenge，均通过。
+- **P02.2 收口**：此前 5 项缺陷真实浏览器复测全部通过——订单页标题/副标题四语言、西语 `Todas las características`、购物车 `N 件/pièces/... disponibles`、日历 `Annuler`、登录前设备语言延续到 NULL 偏好新账户；账户级持久化/重登/同企业隔离/预览不写偏好与购物车/四语言空态/购物车 USD 与行保留继续通过；客户侧方案/审批/接受/预占/历史改用四语言标签，`real-order-confirmation` 用 `[data-plan-status]`/`[data-reservation-status]` 锚点断言通过；内部 `PENDING` 原始状态保留。
+- **P08 统一订单 Drawer**：`real-orders`/`real-order-confirmation` 客户订单详情在 `order-detail-drawer` 内操作（改数量/接受/取消/查看确认），关闭清理 `?order=`，客户登出前关闭抽屉；管理员订单/客户资料 Drawer、焦点返回、Esc、移动端行为通过。
+- **P03–P08 基础链路**：产品创建/图片上传/主图/每 active SKU 绑图/发布、库存登记、导入模板下载与提交、客户目录与购物车下单在 `real-catalog`/`real-orders`/`real-customers`/`real-order-confirmation`/`warehouse-registration` 真实栈通过；后端 `catalogV1` 5/5、`catalogInventory`、`inventoryImportP1`、`finance`、`p09–p11` 等 194 项 PG 集成通过。
+- **通用质量门禁**：`npm run lint`、`npm test` 758、`api:lint`、`api:test` 426 全通过。
+
+### 缺陷、缺口与未运行项
+
+1. **本机 HTTP 与 P37 生产 Cookie 守卫冲突（需 Lead 裁决）**：`apps/api/src/config/env.ts:95-96` 要求 production 下 `COOKIE_SECURE=true`；本机 HTTP 的 QA/UAT 使用 `COOKIE_SECURE=false`。QA 栈以 `qa.compose.yml` 的 `NODE_ENV: development` 解除（已提交）；**新 UAT 栈**仍需在 `uat.compose.yml`/`uat.py` 处理（或 HTTPS），否则 API 启动失败。`test_uat.py --docker` 未运行（8088 未触碰；新 UAT 项目待裁决）。
+2. **P02.2 剩余缺口**（`test.fail` 复现，未修）：`src/real/views/CartView.tsx:570` 确认弹窗仍硬编码 `reference total` 且固定复数 `1 lignes`（fr/es 语法），期望 `Total indicatif`/单复数；当前仅低优先级文案缺口。`real-p022-gaps.spec.ts` 保留该 `test.fail`。
+3. **登录错误口径**：`RealAuthGate` 对含 `@` 的用户名提示英/中双语（内部提示），客户式用户名按所选客户语言显示；`real-p022-i18n` 已改用 `AK000000Z` 断言法语错误。非缺陷，记录口径。
+4. **未纳入 Real E2E 的 P03–P38 新工作流**：图片工作台（`media`）、产品导入（`product-import`）、库存差异/冻结 UI、财务工作台/核销/退款/冲销、履约出库/装箱/单据、售后、通知中心/工作台、经营看板、安全中心等新页面仅有组件/单测与后端 194 项集成覆盖，**未做真实浏览器端到端**；本轮仅验证发布条件、基础目录/订单/仓库、统一 Drawer、2FA 与既有回归。
+5. **移动端 2FA**：移动端登录/挑战已在各 spec 真实覆盖；**首次绑定 + 恢复码展示/继续仅 desktop 1440**（每轮仅 1 个 fresh 内部账户），未做移动端绑定专项。
+6. **测试数据**：沿用并升级 P02.2 卷后，DB 中累计多轮合成公司/产品/订单/账户（仅合成数据）；未删卷。全量 TOTP 等待使运行时间较长（14.1m），后续可拆分子集或复用种子会话减少等待。
+7. 运行期间共享工作树出现新提交（`b2a77c6`、`43db468` 等 P12–P29）；`39d6785` 回归结果不代表这些后续提交；接受前需在最新集成 SHA 重建复测。
+
+### P03–P40 建议
+
+- 下一轮集成后先 `qa-stack.sh up` 重建（确认 14 迁移、`status` 通过），全量 `qa-e2e.sh` 建议预留 ≥15 分钟或按域拆分运行；`qa-testdb.sh run` 可独立并行（55491）。
+- 为 P12–P38 新页面补 `tests/e2e-real/` 真实浏览器用例：财务（收款/核销/退款/step-up）、履约（出库/装箱/单据下载）、库存差异/冻结、图片工作台/产品导入、通知/工作台、经营看板；复用 `internalAuth.ts`（真实 TOTP）与 `p022Support.ts` 自建公司模式，避免依赖全局计数。
+- 继续使用 `test.fail` 管理已知缺口；`CartView.tsx:570` 修复后移除对应标注。
+- `scripts/v1/uat.py`/`test_uat.py` 已注入 `SECURITY_ENCRYPTION_KEY`/0.5h/真实 2FA 并通过 7/7 静态测试；待 UAT 本地 HTTP Cookie 模式确定后，用**新项目/new env** 跑 `test_uat.py --docker`（不动 8088 旧 env）。

@@ -554,3 +554,50 @@ describe('FinanceOrderPanel · fee approver without finance.read', () => {
     expect(vi.mocked(api.decideFeeApproval).mock.calls[0][0]).toBe('fee-9');
   });
 });
+
+describe('Refund requesters without finance.read (default sales/manager refund.request)', () => {
+  it('lets an order-drawer refund requester submit a refund without calling read-only finance endpoints', async () => {
+    const canRequestOnly = (permission: string) => ['finance.refund.request'].includes(permission);
+    vi.mocked(api.createRefund).mockResolvedValue({
+      id: 'refund-new',
+      orderId: 'order-1',
+      orderNo: 'OD2612000001',
+      refundKind: 'OVERPAYMENT',
+      amountCents: 2000,
+      reason: 'Overpayment refund',
+      status: 'PENDING',
+      requestedAt: '2026-12-15T10:00:00.000Z',
+    });
+    renderWithProviders(<FinanceOrderPanel orderId="order-1" scope="sales" can={canRequestOnly} />);
+    expect(await screen.findByTestId('finance-order-panel-limited')).toBeTruthy();
+    expect(api.getOrderLedger).not.toHaveBeenCalled();
+    expect(api.getReconciliation).not.toHaveBeenCalled();
+    expect(api.listFeeApprovals).not.toHaveBeenCalled();
+    expect(api.listRefunds).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('finance-order-request-refund'));
+    await screen.findByTestId('finance-refund-request-dialog');
+    // No order picker: the order is fixed to the drawer order.
+    expect(screen.queryByTestId('refund-order-select')).toBeNull();
+    fireEvent.change(screen.getByTestId('finance-refund-kind'), { target: { value: 'OVERPAYMENT' } });
+    fireEvent.change(screen.getByTestId('finance-refund-amount'), { target: { value: '20.00' } });
+    fireEvent.change(screen.getByTestId('finance-refund-reason'), { target: { value: 'Overpayment refund' } });
+    fireEvent.click(screen.getByTestId('finance-refund-request-submit'));
+
+    await waitFor(() => expect(api.createRefund).toHaveBeenCalledTimes(1));
+    const [input, scope] = vi.mocked(api.createRefund).mock.calls[0];
+    expect(input).toMatchObject({ orderId: 'order-1', refundKind: 'OVERPAYMENT', amountCents: 2000, reason: 'Overpayment refund' });
+    expect(input.idempotencyKey).toMatch(/^refund-/);
+    expect(scope).toBe('sales');
+    expect(await screen.findByTestId('finance-order-notice')).toBeTruthy();
+  });
+
+  it('shows a limited refunds tab for a requester-only user instead of an error wall', async () => {
+    const canRequestOnly = (permission: string) => ['finance.refund.request'].includes(permission);
+    renderWithProviders(<FinanceWorkbenchView can={canRequestOnly} initialTab="refunds" />);
+    expect(await screen.findByTestId('finance-refunds-list-limited')).toBeTruthy();
+    expect(api.listRefunds).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('finance-refund-request-open'));
+    expect(await screen.findByTestId('finance-refund-request-no-orders')).toBeTruthy();
+  });
+});

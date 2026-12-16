@@ -346,9 +346,18 @@ export const AfterSalesOrderPanel: React.FC<AfterSalesOrderPanelProps> = ({ orde
   const { t } = useInternalLanguage();
   const customerMode = scope === 'customer';
   const readScope: V1FinanceScope = scope === 'sales' ? 'sales' : 'admin';
-  const canRead = can('after_sales.register') || can('after_sales.liability.confirm') || can('orders.read_all') || can('sales.read_assigned') || can('after_sales.read');
-  const canRegister = can('after_sales.register') || can('orders.read_all');
-  const canConfirmLiability = can('after_sales.liability.confirm') || can('orders.read_all');
+  // Read gate mirrors backend AFTER_SALES_READ_PERMISSIONS; writes require their
+  // dedicated permission (orders.read_all is read-only).
+  const canRead =
+    can('after_sales.register') ||
+    can('after_sales.liability.confirm') ||
+    can('orders.read_all') ||
+    can('sales.read_all') ||
+    can('sales.read_assigned') ||
+    can('analytics.read') ||
+    can('after_sales.read');
+  const canRegister = can('after_sales.register');
+  const canConfirmLiability = can('after_sales.liability.confirm');
 
   const state = useAsyncData(async () => {
     const [cases, orderItems, corrections] = await Promise.all([

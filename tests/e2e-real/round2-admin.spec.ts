@@ -80,8 +80,14 @@ test('round 2 admin visual, language, CSV, product views and tier preview', asyn
   await expect(page.getByTestId('tier-preview')).toBeVisible();
   await expect(page.getByText(/UI preview only/i).first()).toBeVisible();
   await page.reload();
-  await expect(page.getByTestId('real-tab-products')).toHaveAttribute('aria-current', 'page');
+  // P30/RealWorkspace URL deep-link: a reload restores the current tab (tiers)
+  // and its language, instead of resetting to Products.
+  await expect(page.getByTestId('real-tab-tiers')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('tier-preview')).toBeVisible();
   await expect(page.getByTestId('internal-language-toggle').getByRole('button', { name: 'EN' })).toHaveAttribute('aria-pressed', 'true');
+  // Return to Products for the grid/list assertions below.
+  await page.getByTestId('real-tab-products').click();
+  await expect(page.getByTestId('real-tab-products')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('admin-product-search')).toHaveAttribute(
     'placeholder',
     'Search product code, name or brand'

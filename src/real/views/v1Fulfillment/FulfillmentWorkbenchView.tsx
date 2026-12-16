@@ -36,6 +36,7 @@ import {
   getOrderFulfillment,
   listDocumentTemplates,
   listFulfillmentQueue,
+  listRecentOrdersForFulfillment,
   makeIdempotencyKey,
   publishTemplateVersion,
   saveBusinessDefaults,
@@ -79,14 +80,16 @@ export const FULFILLMENT_VIEW_PERMISSIONS: string[] = [
   'inventory.correction.approve',
   'inventory.correction.execute',
   'orders.read_all',
+  'sales.read_all',
+  'orders.operate_on_behalf',
 ];
 
 export const FULFILLMENT_TAB_PERMISSIONS: Record<FulfillmentTabKey, string[]> = {
-  dispatch: ['fulfillment.dispatch', 'orders.read_all', 'fulfillment.pack', 'fulfillment.logistics.write'],
-  packing: ['fulfillment.pack', 'fulfillment.dispatch', 'orders.read_all'],
-  documents: ['fulfillment.document.write', 'fulfillment.template.manage', 'fulfillment.defaults.manage', 'orders.read_all'],
-  logistics: ['fulfillment.logistics.write', 'fulfillment.dispatch', 'orders.read_all'],
-  corrections: ['inventory.correction.request', 'inventory.correction.approve', 'inventory.correction.execute', 'orders.read_all'],
+  dispatch: ['fulfillment.dispatch', 'fulfillment.pack', 'fulfillment.logistics.write', 'fulfillment.document.write', 'orders.read_all', 'sales.read_all', 'orders.operate_on_behalf'],
+  packing: ['fulfillment.pack', 'fulfillment.dispatch', 'fulfillment.logistics.write', 'orders.read_all', 'sales.read_all'],
+  documents: ['fulfillment.document.write', 'fulfillment.template.manage', 'fulfillment.defaults.manage', 'orders.read_all', 'sales.read_all'],
+  logistics: ['fulfillment.logistics.write', 'fulfillment.dispatch', 'orders.read_all', 'sales.read_all'],
+  corrections: ['inventory.correction.request', 'inventory.correction.approve', 'inventory.correction.execute', 'orders.read_all', 'sales.read_all', 'inventory.read'],
 };
 
 const TAB_ORDER: FulfillmentTabKey[] = ['dispatch', 'packing', 'documents', 'logistics', 'corrections'];
@@ -115,12 +118,32 @@ const TAB_LABELS: Record<FulfillmentTabKey, { en: string; zh: string }> = {
 
 const OrderQueue: React.FC<{
   can: (permission: string) => boolean;
+  scope: V1FinanceScope;
   selectedOrderId: string | null;
   onSelect: (orderId: string) => void;
   refreshKey: number;
-}> = ({ selectedOrderId, onSelect, refreshKey }) => {
+  /**
+   * Include shipped/completed/cancelled orders from the order list. Used by the
+   * logistics and documents tabs: delivery confirmation and post-shipment
+   * document versions target orders that left the CONFIRMED-only dispatch queue.
+   */
+  includeRecent?: boolean;
+}> = ({ scope, selectedOrderId, onSelect, refreshKey, includeRecent = false }) => {
   const { t } = useInternalLanguage();
-  const state = useAsyncData(() => listFulfillmentQueue({}), [refreshKey]);
+  const state = useAsyncData(async () => {
+    const [queue, recent] = await Promise.all([
+      listFulfillmentQueue({}).catch(() => [] as FulfillmentQueueRowDto[]),
+      includeRecent ? listRecentOrdersForFulfillment(scope) : Promise.resolve([] as FulfillmentQueueRowDto[]),
+    ]);
+    const seen = new Set(queue.map(row => row.orderId));
+    const merged = [...queue];
+    for (const row of recent) {
+      if (seen.has(row.orderId)) continue;
+      seen.add(row.orderId);
+      merged.push(row);
+    }
+    return merged;
+  }, [refreshKey, includeRecent, scope]);
   const [search, setSearch] = useState('');
   const [overdueOnly, setOverdueOnly] = useState(false);
   const today = todayInput();
@@ -234,7 +257,7 @@ const OrderQueue: React.FC<{
 
   return (
     <SectionCard
-      title={t('Pending-dispatch queue', '待出库队列')}
+      title={includeRecent ? t('Orders in scope (includes shipped / completed)', '范围内订单（含已发货/已完成）') : t('Pending-dispatch queue', '待出库队列')}
       description={t(
         'Orders in finance settlement / fulfilment scope. Overdue is an internal reminder only — it never releases stock, auto-cancels or auto-completes delivery. Dispatch requires settled finance, normal risk, no active freeze, required documents and locked reservation.',
         '财务核销/履约范围内的订单；逾期仅为内部提醒，不释放库存、不自动取消、不自动完成签收；出库需满足已结清、风险正常、无生效冻结、必需单据齐备与预留锁定。'
@@ -301,6 +324,7 @@ const PackingWorkbench: React.FC<{ orderId: string; scope: V1FinanceScope }> = (
     return <LoadingState variant="section" label={t('Loading order packing…', '正在加载装箱信息…')} testId="packing-workbench-loading" />;
   }
   const detail = state.data;
+  const shipped = detail.status === 'SHIPPED' || ['DISPATCHED', 'DELIVERED', 'COMPLETED'].includes(detail.fulfillmentState ?? '');
   return (
     <SectionCard
       title={t('Actual packing', '实际装箱')}
@@ -330,6 +354,7 @@ const PackingWorkbench: React.FC<{ orderId: string; scope: V1FinanceScope }> = (
         scope={scope}
         initial={detail.packing}
         lines={detail.reservationLines}
+        locked={detail.packing.locked || shipped}
         onSaved={() => state.reload()}
       />
     </SectionCard>
@@ -345,9 +370,9 @@ const DOC_TYPES: DocType[] = ['PI', 'CI', 'PL'];
 
 const DocumentSettingsPanel: React.FC<{ can: (permission: string) => boolean }> = ({ can }) => {
   const { t } = useInternalLanguage();
-  const canTemplates = can('fulfillment.template.manage') || can('orders.read_all');
-  const canRules = can('fulfillment.template.manage') || can('orders.read_all');
-  const canDefaults = can('fulfillment.defaults.manage') || can('orders.read_all');
+  const canTemplates = can('fulfillment.template.manage');
+  const canRules = can('fulfillment.template.manage');
+  const canDefaults = can('fulfillment.defaults.manage');
 
   const state = useAsyncData(async () => {
     const safe = <T,>(promise: Promise<T>, fallback: T) => promise.catch(() => fallback);
@@ -369,34 +394,39 @@ const DocumentSettingsPanel: React.FC<{ can: (permission: string) => boolean }> 
   const [rulesBusy, setRulesBusy] = useState(false);
   const [defaultsDraft, setDefaultsDraft] = useState<Record<string, string>>({});
   const [defaultsBusy, setDefaultsBusy] = useState(false);
-  const [defaultsInit, setDefaultsInit] = useState(false);
   const templateKey = useRef(makeIdempotencyKey('doc-template'));
 
   const templates = state.data?.templates ?? [];
   const rules = state.data?.rules ?? [];
   const defaults = state.data?.defaults ?? { values: {} };
 
-  // Initialise editable drafts once data arrives.
+  // Rules and defaults are derived from server data plus local overrides, so
+  // no init effect can race with user edits. A post-save reload refreshes the
+  // baseline while clearing the overrides.
+  const ruleState = React.useCallback(
+    (method: TransportMode, docType: DocType): { required: boolean; active: boolean } => {
+      const key = `${method}::${docType}`;
+      const override = rulesDraft[key];
+      if (override) return override;
+      const existing = rules.find(item => item.shippingMethod === method && item.docType === docType);
+      // The backend defaults unconfigured rules to active=false; the matrix
+      // only exposes "required", so active is normalised to true on save.
+      return { required: existing?.required ?? false, active: true };
+    },
+    [rules, rulesDraft]
+  );
+
+  const serializeDefault = (value: unknown): string =>
+    typeof value === 'string' ? value : JSON.stringify(value ?? null, null, 2);
+  const defaultKeys = [...new Set([...Object.keys(defaults.values ?? {}), ...Object.keys(defaultsDraft)])];
+  const defaultValue = (key: string): string =>
+    Object.prototype.hasOwnProperty.call(defaultsDraft, key)
+      ? defaultsDraft[key]
+      : serializeDefault((defaults.values ?? {})[key]);
+
   React.useEffect(() => {
-    if (!state.data) return;
-    const nextRules: Record<string, { required: boolean; active: boolean }> = {};
-    for (const method of SHIPPING_METHODS) {
-      for (const docType of DOC_TYPES) {
-        const existing = state.data.rules.find(item => item.shippingMethod === method && item.docType === docType);
-        nextRules[`${method}::${docType}`] = { required: existing?.required ?? false, active: existing?.active ?? true };
-      }
-    }
-    setRulesDraft(nextRules);
-    if (!defaultsInit) {
-      const nextDefaults: Record<string, string> = {};
-      for (const [key, value] of Object.entries(state.data.defaults.values ?? {})) {
-        nextDefaults[key] = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
-      }
-      setDefaultsDraft(nextDefaults);
-      setDefaultsInit(true);
-    }
-    if (!templateId && state.data.templates.length > 0) setTemplateId(state.data.templates[0].id);
-  }, [state.data, defaultsInit, templateId]);
+    if (!templateId && templates.length > 0) setTemplateId(templates[0].id);
+  }, [templateId, templates]);
 
   const submitRuleSave = async () => {
     if (rulesBusy) return;
@@ -408,11 +438,14 @@ const DocumentSettingsPanel: React.FC<{ can: (permission: string) => boolean }> 
         DOC_TYPES.map(docType => ({
           shippingMethod: method,
           docType,
-          required: rulesDraft[`${method}::${docType}`]?.required ?? false,
-          active: rulesDraft[`${method}::${docType}`]?.active ?? true,
+          required: ruleState(method, docType).required,
+          // Ticking "required" must also activate the rule; the backend only
+          // enforces rules with active = true.
+          active: true,
         }))
       );
       await saveDocumentRules(payload);
+      setRulesDraft({});
       setNotice(t('Required-document rules saved. Required documents must be issued and published before dispatch.', '必需单据规则已保存；必需单据须在出库前出具并发布。'));
       state.reload();
     } catch (caught) {
@@ -468,21 +501,25 @@ const DocumentSettingsPanel: React.FC<{ can: (permission: string) => boolean }> 
     setNotice('');
     try {
       const values: Record<string, unknown> = {};
-      for (const [key, raw] of Object.entries(defaultsDraft)) {
+      for (const key of defaultKeys) {
         const trimmedKey = key.trim();
         if (!trimmedKey) continue;
-        const value = raw.trim();
+        const value = defaultValue(key).trim();
+        let parsedValue: unknown = value;
         if (value.startsWith('{') || value.startsWith('[')) {
           try {
-            values[trimmedKey] = JSON.parse(value);
-            continue;
+            parsedValue = JSON.parse(value);
           } catch {
             /* store as plain text */
           }
         }
-        values[trimmedKey] = value;
+        // The PUT replaces the full defaults set; keep existing descriptions
+        // so editing a value does not silently drop them.
+        const description = defaults.descriptions?.[trimmedKey];
+        values[trimmedKey] = description ? { value: parsedValue, description } : parsedValue;
       }
       await saveBusinessDefaults(values);
+      setDefaultsDraft({});
       setNotice(t('Business defaults saved. Already-issued documents keep their snapshotted data; no credentials may be stored here.', '业务默认资料已保存；已出具单据保留快照数据；此处不得存放凭据。'));
       state.reload();
     } catch (caught) {
@@ -538,7 +575,7 @@ const DocumentSettingsPanel: React.FC<{ can: (permission: string) => boolean }> 
                     <td className="font-semibold">{method}</td>
                     {DOC_TYPES.map(docType => {
                       const key = `${method}::${docType}`;
-                      const value = rulesDraft[key] ?? { required: false, active: true };
+                      const value = ruleState(method, docType);
                       return (
                         <td key={docType} className="text-center">
                           <input
@@ -632,7 +669,16 @@ const DocumentSettingsPanel: React.FC<{ can: (permission: string) => boolean }> 
                     <input id="doc-template-note" value={changeNote} onChange={event => setChangeNote(event.target.value)} maxLength={500} className={inputClass} data-testid="doc-template-note" />
                   </FormField>
                 </div>
-                <FormField id="doc-template-body" label={t('Template body (HTML/TEXT)', '模板正文（HTML/TEXT）')} required className="mt-2">
+                <FormField
+                  id="doc-template-body"
+                  label={t('Template body (HTML/TEXT)', '模板正文（HTML/TEXT）')}
+                  required
+                  className="mt-2"
+                  hint={t(
+                    'The backend renders this body verbatim into the snapshot HTML (no {{variable}} interpolation; the full snapshot JSON and line table are embedded separately). HTML is escaped; do not paste credentials.',
+                    '后端将把正文原样写入快照 HTML（不做 {{变量}} 插值；完整快照 JSON 与明细表另行嵌入）；HTML 会转义；请勿粘贴凭据。'
+                  )}
+                >
                   <textarea
                     id="doc-template-body"
                     value={bodyTemplate}
@@ -670,8 +716,9 @@ const DocumentSettingsPanel: React.FC<{ can: (permission: string) => boolean }> 
                 type="button"
                 className="fo-btn min-h-[38px] text-[11px]"
                 onClick={() => {
-                  const key = `custom_${Object.keys(defaultsDraft).length + 1}`;
-                  setDefaultsDraft(prev => ({ ...prev, [key]: '' }));
+                  let n = defaultKeys.length + 1;
+                  while (defaultKeys.includes(`custom_${n}`)) n += 1;
+                  setDefaultsDraft(prev => ({ ...prev, [`custom_${n}`]: '' }));
                 }}
                 data-testid="doc-defaults-add"
               >
@@ -684,13 +731,15 @@ const DocumentSettingsPanel: React.FC<{ can: (permission: string) => boolean }> 
           }
           testId="document-defaults"
         >
-          {Object.keys(defaultsDraft).length === 0 ? (
+          {defaultKeys.length === 0 ? (
             <EmptyBlock testId="document-defaults-empty">
               {t('No business defaults configured yet. Add fields such as exporter_name, notify_party, bank_reference, default_terms.', '尚未配置业务默认资料；可添加 exporter_name、notify_party、bank_reference、default_terms 等字段。')}
             </EmptyBlock>
           ) : (
             <ul className="space-y-2">
-              {Object.entries(defaultsDraft).map(([key, value]) => (
+              {defaultKeys.map(key => {
+                const value = defaultValue(key);
+                return (
                 <li key={key} className="grid gap-2 sm:grid-cols-[minmax(0,200px)_minmax(0,1fr)]">
                   <FormField id={`default-key-${key}`} label={t('Key', '字段名')}>
                     <input
@@ -711,7 +760,8 @@ const DocumentSettingsPanel: React.FC<{ can: (permission: string) => boolean }> 
                     />
                   </FormField>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
           {defaults.updatedByLabel && (
@@ -797,7 +847,14 @@ export const FulfillmentWorkbenchView: React.FC<FulfillmentWorkbenchViewProps> =
       <div role="tabpanel" id={`v1ops-panel-${effectiveTab}`} aria-labelledby={`v1ops-tab-${effectiveTab}`}>
         {(effectiveTab === 'dispatch' || effectiveTab === 'logistics') && (
           <div className="space-y-4">
-            <OrderQueue can={can} selectedOrderId={selectedOrderId} onSelect={setSelectedOrderId} refreshKey={queueRefreshKey} />
+            <OrderQueue
+              can={can}
+              scope={scope}
+              selectedOrderId={selectedOrderId}
+              onSelect={setSelectedOrderId}
+              refreshKey={queueRefreshKey}
+              includeRecent={effectiveTab === 'logistics'}
+            />
             {selectedOrderId ? (
               <SectionCard
                 title={t('Selected order', '已选订单')}
@@ -829,7 +886,7 @@ export const FulfillmentWorkbenchView: React.FC<FulfillmentWorkbenchViewProps> =
 
         {effectiveTab === 'packing' && (
           <div className="space-y-4">
-            <OrderQueue can={can} selectedOrderId={selectedOrderId} onSelect={setSelectedOrderId} refreshKey={queueRefreshKey} />
+            <OrderQueue can={can} scope={scope} selectedOrderId={selectedOrderId} onSelect={setSelectedOrderId} refreshKey={queueRefreshKey} />
             {selectedOrderId ? (
               <PackingWorkbench key={selectedOrderId} orderId={selectedOrderId} scope={readScope} />
             ) : (
@@ -840,7 +897,14 @@ export const FulfillmentWorkbenchView: React.FC<FulfillmentWorkbenchViewProps> =
 
         {effectiveTab === 'documents' && (
           <div className="space-y-4">
-            <OrderQueue can={can} selectedOrderId={selectedOrderId} onSelect={setSelectedOrderId} refreshKey={queueRefreshKey} />
+            <OrderQueue
+              can={can}
+              scope={scope}
+              selectedOrderId={selectedOrderId}
+              onSelect={setSelectedOrderId}
+              refreshKey={queueRefreshKey}
+              includeRecent
+            />
             {selectedOrderId ? (
               <SectionCard
                 title={t('Documents for selected order', '已选订单单据')}
@@ -862,7 +926,7 @@ export const FulfillmentWorkbenchView: React.FC<FulfillmentWorkbenchViewProps> =
             ) : (
               <EmptyBlock testId="documents-select-hint">{t('Select an order to generate, issue, publish or download PI/CI/PL versions.', '请选择订单以生成、出具、发布或下载 PI/CI/PL 版本。')}</EmptyBlock>
             )}
-            {(can('fulfillment.template.manage') || can('fulfillment.defaults.manage') || can('orders.read_all')) && (
+            {(can('fulfillment.template.manage') || can('fulfillment.defaults.manage')) && (
               <DocumentSettingsPanel can={can} />
             )}
           </div>

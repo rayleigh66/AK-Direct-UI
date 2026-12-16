@@ -364,11 +364,14 @@ export const FinanceOrderPanel: React.FC<OrderPanelProps> = ({ orderId, scope = 
     }
   };
 
-  /* Fee approvers without finance.read: show only fee approvals for this order
-     (GET /fee-approvals permits finance.fee.approve); never call read-only endpoints. */
+  /* Fee approvers / refund requesters without finance.read: show only the
+     actions their dedicated permissions allow; never call read-only endpoints
+     (GET /fee-approvals permits finance.fee.approve; POST /refunds permits
+     finance.refund.request and validates refundable caps server-side). */
   if (!canRead) {
     const canFeeRequest = can('finance.fee.approve') || can('finance.receipt.write') || can('finance.reconcile');
-    if (!canFeeRequest) return <AccessDenied required="finance.read" />;
+    const canRefundRequest = can('finance.refund.request');
+    if (!canFeeRequest && !canRefundRequest) return <AccessDenied required="finance.read" />;
     if (state.error && !data) {
       return (
         <ErrorState
@@ -386,8 +389,8 @@ export const FinanceOrderPanel: React.FC<OrderPanelProps> = ({ orderId, scope = 
       <div data-testid="finance-order-panel-limited" className="space-y-4">
         <InlineAlert tone="info" testId="finance-order-limited-note">
           {t(
-            'Your account can review fee requests for this order but does not hold finance.read, so receipts, settlement, refunds and risk details are hidden.',
-            '当前账户可审批本订单的手续费申请，但未持有 finance.read 权限，因此不显示到账、核销、退款与风险明细。'
+            'Your account can act on fee approvals and/or refund requests for this order but does not hold finance.read, so receipts, settlement, risk details and refund history are hidden.',
+            '当前账户可处理本订单的手续费审批和/或退款申请，但未持有 finance.read 权限，因此不显示到账、核销、风险明细与退款历史。'
           )}
         </InlineAlert>
         {notice && (
@@ -395,6 +398,29 @@ export const FinanceOrderPanel: React.FC<OrderPanelProps> = ({ orderId, scope = 
             {notice}
           </InlineAlert>
         )}
+        {canRefundRequest && (
+          <SectionCard
+            title={t('Request a refund for this order', '为本订单申请退款')}
+            description={t(
+              'Overpayment refunds and goods refunds are separate. Requests are validated server-side against the refundable amount (overpayment due or effective goods cash) and require admin approval + actual execution. Refunds never change stock automatically.',
+              '超付退款与商品退款分开；申请金额由服务端按可退额度（待退超付或有效货款到账）校验，需管理员批准并登记实退；退款不自动变更库存。'
+            )}
+            actions={
+              <button type="button" className="fo-btn fo-btn-primary min-h-[38px] text-[11px]" data-testid="finance-order-request-refund" onClick={() => setRefundRequest({})}>
+                <Undo2 className="h-3.5 w-3.5" aria-hidden="true" /> {t('Request refund', '申请退款')}
+              </button>
+            }
+            testId="finance-order-limited-refund"
+          >
+            <div className="text-[11px] leading-relaxed text-[var(--muted)]">
+              {t(
+                'The refundable amount is checked when you submit; if the amount exceeds what is refundable the server returns the remaining refundable amount. Checking the full payment history requires finance.read.',
+                '提交时会校验可退额度；若超过可退金额，服务端会返回剩余可退额度。查看完整收付历史需要 finance.read 权限。'
+              )}
+            </div>
+          </SectionCard>
+        )}
+        {canFeeRequest && (
         <SectionCard
           title={t('Bank-fee approvals', '手续费审批')}
           description={t('Approval does not settle the order; fees never count toward personal performance.', '批准不会自动核销；手续费不计入个人业绩。')}
@@ -445,6 +471,21 @@ export const FinanceOrderPanel: React.FC<OrderPanelProps> = ({ orderId, scope = 
             </ul>
           )}
         </SectionCard>
+        )}
+        {refundRequest && (
+          <RefundRequestDialog
+            orderId={orderId}
+            orderOptions={orderOptions}
+            defaultKind={refundRequest.kind}
+            defaultAmountCents={refundRequest.amountCents}
+            scope={scope}
+            onClose={() => setRefundRequest(null)}
+            onDone={() => {
+              setRefundRequest(null);
+              refresh(t('Refund request submitted for admin approval.', '退款申请已提交管理员审批。'));
+            }}
+          />
+        )}
         {feeRequestOpen && (
           <FeeRequestDialog
             orderId={orderId}

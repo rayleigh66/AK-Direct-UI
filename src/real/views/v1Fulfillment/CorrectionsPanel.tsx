@@ -91,6 +91,9 @@ interface RefBundle {
 interface DraftLine {
   lineKind: CorrectionLineKind;
   inventoryKey: string;
+  /** Used only when no inventory list is readable (e.g. a requester without inventory.read). */
+  manualSkuId: string;
+  manualWarehouseId: string;
   quantity: string;
   direction: 'INCREASE' | 'DECREASE';
   referenceId: string;
@@ -102,10 +105,20 @@ const EMPTY_REFS: RefBundle = { dispatchLines: [], reservationLines: [], afterSa
 export const CorrectionsPanel: React.FC<CorrectionsPanelProps> = ({ can }) => {
   const { t } = useInternalLanguage();
   const stepUp = useStepUp();
-  const canApprove = can('inventory.correction.approve') || can('orders.read_all');
+  // Writes require their dedicated permission; reads mirror backend
+  // CORRECTION_READ_PERMISSIONS.
+  const canApprove = can('inventory.correction.approve');
   const canExecute = can('inventory.correction.execute');
-  const canRequest = can('inventory.correction.request') || can('orders.read_all');
-  const canAny = canRequest || canApprove || canExecute || can('inventory.manage') || can('inventory.read');
+  const canRequest = can('inventory.correction.request');
+  const canAny =
+    canRequest ||
+    canApprove ||
+    canExecute ||
+    can('orders.read_all') ||
+    can('sales.read_all') ||
+    can('sales.read_assigned') ||
+    can('inventory.manage') ||
+    can('inventory.read');
 
   const state = useAsyncData(async () => {
     const safe = <T,>(promise: Promise<T>, fallback: T) => promise.catch(() => fallback);
@@ -125,7 +138,8 @@ export const CorrectionsPanel: React.FC<CorrectionsPanelProps> = ({ can }) => {
   const [orderId, setOrderId] = useState('');
   const [reason, setReason] = useState('');
   const [evidence, setEvidence] = useState<AttachmentRefDto | null>(null);
-  const [draftLines, setDraftLines] = useState<DraftLine[]>([{ lineKind: 'REVERSE_DISPATCH', inventoryKey: '', quantity: '1', direction: 'DECREASE', referenceId: '', note: '' }]);
+  const [draftLines, setDraftLines] = useState<DraftLine[]>([{ lineKind: 'REVERSE_DISPATCH', inventoryKey: '', manualSkuId: '', manualWarehouseId: '', quantity: '1', direction: 'DECREASE', referenceId: '', note: '' }]);
+  const [refInventory, setRefInventory] = useState<InventoryPickerRowDto[]>([]);
   const [refs, setRefs] = useState<RefBundle>(EMPTY_REFS);
   const [refsLoading, setRefsLoading] = useState(false);
   const [refsError, setRefsError] = useState('');
@@ -158,7 +172,11 @@ export const CorrectionsPanel: React.FC<CorrectionsPanelProps> = ({ can }) => {
   const inventoryOptions = useMemo(() => {
     const seen = new Set<string>();
     const options: Array<{ key: string; row: InventoryPickerRowDto; label: string }> = [];
-    for (const row of inventory) {
+    // Inventory list rows come first (include on-hand figures); reservation lines
+    // loaded from the order fill in SKU/warehouse choices for requesters who
+    // may not read the inventory list (e.g. a salesperson with only
+    // inventory.correction.request + fulfillment read permissions).
+    for (const row of [...inventory, ...refInventory]) {
       const key = `${row.skuId}::${row.warehouseId}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -169,7 +187,7 @@ export const CorrectionsPanel: React.FC<CorrectionsPanelProps> = ({ can }) => {
       });
     }
     return options;
-  }, [inventory]);
+  }, [inventory, refInventory]);
 
   const openCreate = () => {
     createKey.current = makeIdempotencyKey('correction');
@@ -179,9 +197,10 @@ export const CorrectionsPanel: React.FC<CorrectionsPanelProps> = ({ can }) => {
     setEvidence(null);
     setAfterSalesCaseId('');
     setRefs(EMPTY_REFS);
+    setRefInventory([]);
     setRefsError('');
     setCaseOptions([]);
-    setDraftLines([{ lineKind: 'REVERSE_DISPATCH', inventoryKey: '', quantity: '1', direction: 'DECREASE', referenceId: '', note: '' }]);
+    setDraftLines([{ lineKind: 'REVERSE_DISPATCH', inventoryKey: '', manualSkuId: '', manualWarehouseId: '', quantity: '1', direction: 'DECREASE', referenceId: '', note: '' }]);
     setCreateError('');
     setCreateOpen(true);
   };
@@ -237,6 +256,22 @@ export const CorrectionsPanel: React.FC<CorrectionsPanelProps> = ({ can }) => {
         }
       }
       setRefs({ dispatchLines, reservationLines, afterSalesLines });
+      if (detail) {
+        setRefInventory(
+          detail.reservationLines
+            .filter(line => line.skuId && line.warehouseId)
+            .map(line => ({
+              skuId: line.skuId,
+              skuCode: line.skuCode,
+              productCode: line.productCode,
+              colorName: line.colorName,
+              warehouseId: line.warehouseId,
+              warehouseCode: line.warehouseCode,
+              warehouseName: line.warehouseName,
+              available: line.remainingQuantity,
+            }))
+        );
+      }
       setCaseOptions(cases);
       if (cases.length > 0 && !afterSalesCaseId) setAfterSalesCaseId(cases[0].id);
       if (dispatchLines.length === 0 && reservationLines.length === 0 && afterSalesLines.length === 0) {
@@ -268,7 +303,14 @@ export const CorrectionsPanel: React.FC<CorrectionsPanelProps> = ({ can }) => {
     }
     const lines = draftLines
       .map(line => {
-        const inv = inventoryOptions.find(option => option.key === line.inventoryKey);
+        const found = inventoryOptions.find(option => option.key === line.inventoryKey);
+        const manualSkuId = line.manualSkuId.trim();
+        const manualWarehouseId = line.manualWarehouseId.trim();
+        const inv =
+          found ??
+          (manualSkuId && manualWarehouseId
+            ? { key: `${manualSkuId}::${manualWarehouseId}`, row: { skuId: manualSkuId, warehouseId: manualWarehouseId } as InventoryPickerRowDto }
+            : null);
         const quantity = Math.trunc(Number(line.quantity));
         if (!inv || !(quantity > 0)) return null;
         let deltaOnHand = 0;
@@ -641,7 +683,7 @@ export const CorrectionsPanel: React.FC<CorrectionsPanelProps> = ({ can }) => {
                   <button
                     type="button"
                     className="fo-btn min-h-[34px] px-2.5 text-[11px]"
-                    onClick={() => setDraftLines(prev => [...prev, { lineKind: KIND_BY_REQUEST[requestType][0], inventoryKey: '', quantity: '1', direction: 'DECREASE', referenceId: '', note: '' }])}
+                    onClick={() => setDraftLines(prev => [...prev, { lineKind: KIND_BY_REQUEST[requestType][0], inventoryKey: '', manualSkuId: '', manualWarehouseId: '', quantity: '1', direction: 'DECREASE', referenceId: '', note: '' }])}
                     data-testid="corrections-add-line"
                   >
                     <Plus className="h-3.5 w-3.5" aria-hidden="true" /> {t('Add line', '添加行')}
@@ -675,22 +717,50 @@ export const CorrectionsPanel: React.FC<CorrectionsPanelProps> = ({ can }) => {
                               ))}
                             </select>
                           </FormField>
-                          <FormField id={`correction-inv-${index}`} label={t('SKU @ warehouse', 'SKU @ 仓库')} required>
-                            <select
+                          {inventoryOptions.length > 0 ? (
+                            <FormField id={`correction-inv-${index}`} label={t('SKU @ warehouse', 'SKU @ 仓库')} required>
+                              <select
+                                id={`correction-inv-${index}`}
+                                value={line.inventoryKey}
+                                onChange={event => setDraftLines(prev => prev.map((item, i) => (i === index ? { ...item, inventoryKey: event.target.value } : item)))}
+                                className={inputClass}
+                                data-testid={`corrections-line-inventory-${index}`}
+                              >
+                                <option value="">{t('Select SKU and warehouse…', '请选择 SKU 与仓库…')}</option>
+                                {inventoryOptions.map(option => (
+                                  <option key={option.key} value={option.key}>
+                                    {option.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </FormField>
+                          ) : (
+                            <FormField
                               id={`correction-inv-${index}`}
-                              value={line.inventoryKey}
-                              onChange={event => setDraftLines(prev => prev.map((item, i) => (i === index ? { ...item, inventoryKey: event.target.value } : item)))}
-                              className={inputClass}
-                              data-testid={`corrections-line-inventory-${index}`}
+                              label={t('SKU ID + warehouse ID', 'SKU ID + 仓库 ID')}
+                              required
+                              hint={t('Inventory list requires inventory.read. Load order references above, or paste the UUIDs from the order reservation/dispatch lines.', '库存列表需要 inventory.read 权限；请先加载上方订单引用，或粘贴订单预留/出库行中的 UUID。')}
                             >
-                              <option value="">{t('Select SKU and warehouse…', '请选择 SKU 与仓库…')}</option>
-                              {inventoryOptions.map(option => (
-                                <option key={option.key} value={option.key}>
-                                  {option.label}
-                                </option>
-                              ))}
-                            </select>
-                          </FormField>
+                              <div className="space-y-1.5">
+                                <input
+                                  id={`correction-inv-${index}`}
+                                  value={line.manualSkuId}
+                                  onChange={event => setDraftLines(prev => prev.map((item, i) => (i === index ? { ...item, manualSkuId: event.target.value } : item)))}
+                                  placeholder={t('SKU UUID', 'SKU UUID')}
+                                  className={`${inputClass} font-mono text-[11px]`}
+                                  data-testid={`corrections-line-sku-${index}`}
+                                />
+                                <input
+                                  value={line.manualWarehouseId}
+                                  onChange={event => setDraftLines(prev => prev.map((item, i) => (i === index ? { ...item, manualWarehouseId: event.target.value } : item)))}
+                                  placeholder={t('Warehouse UUID', '仓库 UUID')}
+                                  aria-label={t('Warehouse UUID', '仓库 UUID')}
+                                  className={`${inputClass} font-mono text-[11px]`}
+                                  data-testid={`corrections-line-warehouse-${index}`}
+                                />
+                              </div>
+                            </FormField>
+                          )}
                           <FormField id={`correction-qty-${index}`} label={t('Quantity', '数量')} required>
                             <input
                               id={`correction-qty-${index}`}
