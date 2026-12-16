@@ -471,7 +471,7 @@ test('admin creates catalogue and stock, customer browses authorised products', 
   await expect(page.getByTestId('cart-pieces')).toHaveText('2 lines · 23 PCS');
   await firstCartItem.getByTestId('cart-remove').click();
   await expect(page.getByTestId('cart-badge-count')).toHaveText('1');
-  await expect(page.getByTestId('cart-pieces')).toHaveText('1 lines · 10 PCS');
+  await expect(page.getByTestId('cart-pieces')).toHaveText('1 line · 10 PCS');
   await page.getByTestId('cart-item').filter({ hasText: skuCode2 }).getByTestId('cart-remove').click();
   await expect(page.getByTestId('cart-badge-count')).toHaveCount(0);
   await expect(page.getByTestId('cart-pieces')).toHaveText('0 lines · 0 PCS');

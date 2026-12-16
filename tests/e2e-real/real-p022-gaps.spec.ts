@@ -13,15 +13,12 @@ import {
 /**
  * P02.2 four-language regression guards.
  *
- * The first five tests reproduced gaps found during the 2026-12-15 QA pass and
- * were fixed by task-15/task-20 (Spanish spelling, cart availability label,
- * calendar Cancel, pre-login device language, customer Orders heading). They
- * now run as ordinary passing regressions.
- *
- * The remaining known gap is marked `test.fail(...)` with the file/line: it
- * runs the real browser flow, fails on the current build as expected, and will
- * turn into an "unexpected pass" (failing the run) once the business code is
- * fixed, prompting removal of the annotation.
+ * Every test here reproduces a gap found during the 2026-12-15 QA pass and now
+ * runs as an ordinary passing regression (no `test.fail` annotations remain):
+ * Spanish spelling, cart availability label, calendar Cancel, pre-login device
+ * language, customer Orders heading and the cart confirmation summary
+ * (localized reference total + singular/plural line count) — fixed by
+ * task-15/task-20/task-27.
  */
 
 const ADMIN_EMAIL = process.env.REAL_E2E_ADMIN_EMAIL ?? '';
@@ -125,7 +122,7 @@ test('pre-login device language applies to a first-time account', async ({
   await expect(picker).toHaveValue('fr');
 });
 
-test('[known P02.2 gap] cart confirmation summary localizes the reference total', async ({
+test('cart confirmation summary localizes the reference total and line plural', async ({
   page,
   request,
 }, testInfo) => {
@@ -146,13 +143,21 @@ test('[known P02.2 gap] cart confirmation summary localizes the reference total'
   const dialog = page.getByTestId('cart-submit-confirm');
   await expect(dialog).toBeVisible({ timeout: 15_000 });
 
-  // CartView.tsx:570 still renders raw English "reference total" (and the fixed
-  // plural "1 lignes") inside the French confirmation summary. The dialog
-  // should use the existing "Reference total" translation ("Total indicatif").
-  test.fail(
-    true,
-    'P02.2 gap: src/real/views/CartView.tsx:570 renders raw "reference total" (and "1 lignes") in the customer confirmation dialog.'
-  );
+  // Fixed by task-27: the confirmation summary uses the translated "Reference
+  // total" ("Total indicatif") and singular/plural line counts ("1 ligne"),
+  // never raw English "reference total" or the hard-coded plural "1 lignes".
+  const summary = dialog.getByTestId('cart-confirm-summary');
+  await expect(summary).toContainText('1 ligne');
+  await expect(summary).not.toContainText('1 lignes');
+  await expect(summary).toContainText('Total indicatif');
   await expect(dialog).not.toContainText('reference total');
-  await expect(dialog).toContainText('Total indicatif');
+  // USD amount stays unchanged by the locale switch.
+  await expect(summary).toContainText(customerUsdFr(prepared!.sku.basePriceCents * 10));
 });
+
+/** Same USD "code" formatting the customer UI uses outside English. */
+function customerUsdFr(cents: number): string {
+  return new Intl.NumberFormat('fr', { style: 'currency', currency: 'USD', currencyDisplay: 'code' })
+    .format(cents / 100)
+    .replace(/[\s\u00a0\u202f]+/g, ' ');
+}

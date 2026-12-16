@@ -1,5 +1,5 @@
 import { useCustomerLanguage } from '../../i18n/customerLanguage';
-import { customerUsd, customerDate, customerMessage, customerCountryName, customerContent, customerPriceNote } from '../../i18n/customerMessages';
+import { customerUsd, customerDate, customerMessage, customerCountryName, customerContent, customerPriceNote, customerLineCount } from '../../i18n/customerMessages';
 import { customerErrorMessage, customerIssueText } from '../../i18n/customerErrors';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -278,7 +278,7 @@ export const CartView: React.FC<{
             className="ml-auto text-[11px] font-bold px-2 py-1 rounded-full bg-slate-100 text-slate-700"
             data-testid="cart-pieces"
           >
-            {cart.itemCount} {t('lines')} · {totalPieces} PCS
+            {customerLineCount(locale, cart.itemCount)} · {totalPieces} PCS
           </span>
           {cart.itemCount > 0 && (
             <button
@@ -566,8 +566,8 @@ export const CartView: React.FC<{
         >
           <div className="bg-white w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl p-5 space-y-3">
             <h3 className="text-base font-extrabold">{t("Confirm order submission")}</h3>
-            <p className="text-xs text-slate-600">
-              {cart.itemCount} {t('lines')} · {totalPieces} PCS · reference total{' '}
+            <p className="text-xs text-slate-600" data-testid="cart-confirm-summary">
+              {customerLineCount(locale, cart.itemCount)} · {totalPieces} PCS · {t('Reference total')}{' '}
               <strong>{customerUsd(locale, cart.referenceTotalCents)}</strong>
             </p>
             <p className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">

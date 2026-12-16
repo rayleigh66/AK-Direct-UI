@@ -780,6 +780,16 @@ const messages: Record<string, Partial<Record<CustomerLocale, string>>> = {
     "es": "líneas",
     "fr": "lignes"
   },
+  "{count} line": {
+    "zh-CN": "{count} 行",
+    "es": "{count} línea",
+    "fr": "{count} ligne"
+  },
+  "{count} lines": {
+    "zh-CN": "{count} 行",
+    "es": "{count} líneas",
+    "fr": "{count} lignes"
+  },
   "expected ship": {
     "zh-CN": "预计发货",
     "es": "envío previsto",
@@ -1205,6 +1215,16 @@ export function customerDate(locale: CustomerLocale, value: string | null | unde
 
 export function customerMessage(locale: CustomerLocale, english: string, values: Record<string, string | number>): string {
   return customerText(locale, english).replace(/\{(\w+)\}/g, (match, key: string) => Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : match);
+}
+
+/**
+ * Locale-aware cart line count: "1 line" / "2 lines" (English), "1 ligne" /
+ * "2 lignes" (French), "1 línea" / "2 líneas" (Spanish), "1 行"/"2 行" (Chinese).
+ * Zero uses the plural form, matching Intl.PluralRules for en/es/fr.
+ */
+export function customerLineCount(locale: CustomerLocale, count: number): string {
+  const safe = Number.isFinite(count) ? Math.max(0, Math.trunc(count)) : 0;
+  return customerMessage(locale, safe === 1 ? '{count} line' : '{count} lines', { count: safe });
 }
 
 /**

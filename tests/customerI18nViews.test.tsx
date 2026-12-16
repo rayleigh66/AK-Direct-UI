@@ -10,7 +10,8 @@ import {
   PreviewLanguageProvider,
   useCustomerLanguage,
 } from '../src/i18n/customerLanguage';
-import { customerText, customerMessage, type CustomerLocale } from '../src/i18n/customerMessages';
+import { customerText, customerMessage, customerUsd, type CustomerLocale } from '../src/i18n/customerMessages';
+import { DRAFT_VERSION, shippingDraftKey } from '../src/real/shippingDraft';
 import { customerIssueText } from '../src/i18n/customerErrors';
 import type { CartDto, CustomerProductDto } from '../src/real/types';
 
@@ -243,8 +244,8 @@ describe('CartView four-language data and errors', () => {
     expect(text).not.toContain('This SKU is discontinued.');
     expect(text).not.toMatch(/\d+ PCS available/);
     expect(text).not.toContain('Obsidian Black');
-    // The line-count badge keeps the trade unit PCS (QA/legacy assertions).
-    expect(screen.getByTestId('cart-pieces').textContent).toContain('12 PCS');
+    // The line-count badge keeps the trade unit PCS and uses singular/plural lines.
+    expect(screen.getByTestId('cart-pieces').textContent).toBe('1 行 · 12 PCS');
     // Legacy note with the internal phase name is replaced by business copy.
     expect(document.body.textContent ?? '').toContain(
       customerText('zh-CN', 'Reference quote only, pending sales confirmation.')
@@ -273,7 +274,7 @@ describe('CartView four-language data and errors', () => {
     expect(text).not.toMatch(/\d+ PCS available/);
     expect(text).toContain(customerIssueText('fr', 'Only 5 PCS are currently available for this line.'));
     expect(text).not.toContain('Only 5 PCS are currently available');
-    expect(screen.getByTestId('cart-pieces').textContent).toContain('12 PCS');
+    expect(screen.getByTestId('cart-pieces').textContent).toBe('1 ligne · 12 PCS');
     expect(document.body.textContent ?? '').toContain(
       'Devis indicatif uniquement, en attente de confirmation commerciale.'
     );
@@ -329,6 +330,77 @@ describe('CartView four-language data and errors', () => {
     fireEvent.click(air);
     expect(air.getAttribute('aria-pressed')).toBe('true');
     expect(sea.getAttribute('aria-pressed')).toBe('false');
+  });
+});
+
+describe('CartView line pluralization and confirmation summary', () => {
+  it('uses singular/plural cart line counts in every locale', () => {
+    const cases: Array<{ locale: CustomerLocale; one: string; two: string }> = [
+      { locale: 'en', one: '1 line', two: '2 lines' },
+      { locale: 'zh-CN', one: '1 行', two: '2 行' },
+      { locale: 'es', one: '1 línea', two: '2 líneas' },
+      { locale: 'fr', one: '1 ligne', two: '2 lignes' },
+    ];
+    for (const { locale, one, two } of cases) {
+      mockCart({ cart: cartFixture([visibleCartItem()]) });
+      const first = renderCustomer(
+        <CartView user={customerUser} onBrowse={vi.fn()} onViewOrders={vi.fn()} />,
+        locale
+      );
+      expect(screen.getByTestId('cart-pieces').textContent, `${locale} singular`).toBe(`${one} · 12 PCS`);
+      first.unmount();
+
+      mockCart({
+        cart: cartFixture([
+          visibleCartItem(),
+          visibleCartItem({ skuId: 'sku-2', skuCode: 'AK-100-NVY', quantity: 10, lineTotalCents: 42000 }),
+        ]),
+      });
+      renderCustomer(
+        <CartView user={customerUser} onBrowse={vi.fn()} onViewOrders={vi.fn()} />,
+        locale
+      );
+      expect(screen.getByTestId('cart-pieces').textContent, `${locale} plural`).toBe(`${two} · 22 PCS`);
+      cleanup();
+    }
+  });
+
+  it('localizes the confirmation summary total and line plural in all four locales', async () => {
+    const cases: Array<{ locale: CustomerLocale; line: string; total: string; usd: string }> = [
+      { locale: 'en', line: '1 line', total: 'Reference total', usd: customerUsd('en', 50400) },
+      { locale: 'zh-CN', line: '1 行', total: '参考总额', usd: customerUsd('zh-CN', 50400) },
+      { locale: 'es', line: '1 línea', total: 'Total de referencia', usd: customerUsd('es', 50400) },
+      { locale: 'fr', line: '1 ligne', total: 'Total indicatif', usd: customerUsd('fr', 50400) },
+    ];
+    for (const { locale, line, total, usd } of cases) {
+      window.localStorage.setItem(
+        shippingDraftKey(customerUser.companyId),
+        JSON.stringify({
+          version: DRAFT_VERSION,
+          shippingMethod: 'Sea',
+          destinationCountryAlpha3: 'USA',
+          expectedShipDate: '2026-12-20',
+          shippingRequirements: '',
+        })
+      );
+      mockCart({ cart: cartFixture([visibleCartItem()]) });
+      renderCustomer(
+        <CartView user={customerUser} onBrowse={vi.fn()} onViewOrders={vi.fn()} />,
+        locale
+      );
+      fireEvent.click(screen.getByTestId('cart-submit-open'));
+      const summary = await screen.findByTestId('cart-confirm-summary');
+      const text = summary.textContent ?? '';
+      expect(text, `${locale} line count`).toContain(line);
+      expect(text, `${locale} total label`).toContain(total);
+      expect(text, `${locale} USD`).toContain(usd);
+      expect(text).not.toContain('reference total');
+      if (locale !== 'en') expect(text).not.toMatch(/reference total/i);
+      expect(text).not.toContain('1 lignes');
+      expect(document.body.textContent ?? '').not.toContain('PENDING_CONFIRMATION');
+      cleanup();
+      window.localStorage.clear();
+    }
   });
 });
 

@@ -10,6 +10,7 @@ import {
   customerEnumLabel,
   customerHistoryEventDetail,
   customerHistoryEventLabel,
+  customerLineCount,
   customerMessage,
   customerMessageEntry,
   customerPriceNote,
@@ -195,6 +196,12 @@ describe('customer UI source guards', () => {
     expect(cart).toContain('aria-pressed={draft.shippingMethod === method}');
     expect(cart).not.toContain('PENDING_CONFIRMATION');
     expect(cart).not.toContain('item.issues.join(');
+    // P02.2 tail: pluralized cart lines + localized confirmation total.
+    expect(cart).toContain("customerLineCount(locale, cart.itemCount)");
+    expect(cart).toContain("t('Reference total')");
+    expect(cart).toContain('cart-confirm-summary');
+    expect(cart).not.toContain('reference total'); // lowercase raw literal is the bug; 'Reference total' is the translated key
+    expect(cart).not.toContain("{cart.itemCount} {t('lines')}");
 
     const gallery = readSource('src/real/views/ProductGallery.tsx');
     expect(gallery).toContain("customerMessage(locale, '{count} PCS available'");
@@ -214,6 +221,7 @@ describe('customer UI source guards', () => {
     const handoffKeys = [
       // OrdersView customer-visible copy (frontend-admin integrates; see UI_UX_V1 §2.9 F1).
       'updated', 'Revision', 'Order', 'Qty', 'Close', 'Reference', 'Reference total', 'Order details',
+      '{count} line', '{count} lines',
       'Loading orders…', 'My company orders', 'All accounts of your company can see these orders.',
       'No orders yet.', 'The price change was declined. Sales must submit a new price state.',
       'The buyer returned this plan to sales.',
@@ -752,6 +760,31 @@ describe('P23/P27/P28 customer transaction copy (merged into shared dictionary)'
     expect(missing).toEqual([]);
     const knownKinds = new Set(ENUM_CASES.map(([kind]) => kind));
     for (const kind of kinds) expect(knownKinds.has(kind as CustomerTxEnumKind), `unknown customerTxEnum kind: ${kind}`).toBe(true);
+  });
+});
+
+describe('cart line count pluralization (P02.2 tail)', () => {
+  it('uses singular for 1 and plural for 0/2+ in all four locales', () => {
+    expect(customerLineCount('en', 0)).toBe('0 lines');
+    expect(customerLineCount('en', 1)).toBe('1 line');
+    expect(customerLineCount('en', 2)).toBe('2 lines');
+    expect(customerLineCount('zh-CN', 1)).toBe('1 行');
+    expect(customerLineCount('zh-CN', 2)).toBe('2 行');
+    expect(customerLineCount('es', 0)).toBe('0 líneas');
+    expect(customerLineCount('es', 1)).toBe('1 línea');
+    expect(customerLineCount('es', 2)).toBe('2 líneas');
+    expect(customerLineCount('fr', 0)).toBe('0 lignes');
+    expect(customerLineCount('fr', 1)).toBe('1 ligne');
+    expect(customerLineCount('fr', 2)).toBe('2 lignes');
+    // Defensive handling of invalid input: rounding/clamping, never NaN/undefined.
+    expect(customerLineCount('en', Number.NaN)).toBe('0 lines');
+    expect(customerLineCount('en', -3)).toBe('0 lines');
+  });
+
+  it('never renders the hard-coded plural "1 lignes" or English "reference total" in French', () => {
+    expect(customerLineCount('fr', 1)).not.toBe('1 lignes');
+    expect(customerText('fr', 'Reference total')).toBe('Total indicatif');
+    expect(customerText('fr', 'Reference total')).not.toMatch(/reference total/i);
   });
 });
 
